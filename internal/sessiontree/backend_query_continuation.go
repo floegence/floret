@@ -120,6 +120,9 @@ func (repo *BackendRepo) loadQueryContinuation(ctx context.Context, threadID str
 			return nil, err
 		}
 		compactQueryThread(continuation.state)
+		if continuation.memberRevision != nil {
+			continuation.state.lifecycle = continuation.state.lifecycle.summary()
+		}
 	}
 	return continuation, nil
 }

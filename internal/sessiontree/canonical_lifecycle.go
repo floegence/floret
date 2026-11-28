@@ -13,13 +13,21 @@ type CanonicalLifecycle struct {
 }
 
 func (l *CanonicalLifecycle) Observe(entry Entry, active bool) {
+	_ = l.observe(entry, active, nil)
+}
+
+func (l CanonicalLifecycle) summary() CanonicalLifecycle {
+	return CanonicalLifecycle{Status: l.Status, LatestTurnID: l.LatestTurnID, Recoverable: l.Recoverable}
+}
+
+func (l *CanonicalLifecycle) observe(entry Entry, active bool, unfinished func(string) (bool, error)) error {
 	if l.Status == "" {
 		l.Status = "idle"
 	}
 	if entry.Type != EntryTurnMarker || entry.TurnStatus == "" {
-		return
+		return nil
 	}
-	if l.started == nil {
+	if unfinished == nil && l.started == nil {
 		l.started = map[string]bool{}
 		l.terminal = map[string]bool{}
 	}
@@ -28,14 +36,18 @@ func (l *CanonicalLifecycle) Observe(entry Entry, active bool) {
 	}
 	switch entry.TurnStatus {
 	case TurnStarted:
-		l.started[entry.TurnID] = true
+		if unfinished == nil {
+			l.started[entry.TurnID] = true
+		}
 		l.Status = "interrupted"
 		if active {
 			l.Status = "running"
 		}
 		l.Recoverable = !active
 	case TurnCompleted, TurnWaiting, TurnFailed, TurnAborted:
-		l.terminal[entry.TurnID] = true
+		if unfinished == nil {
+			l.terminal[entry.TurnID] = true
+		}
 		l.Recoverable = false
 		switch entry.TurnStatus {
 		case TurnCompleted:
@@ -52,13 +64,25 @@ func (l *CanonicalLifecycle) Observe(entry Entry, active bool) {
 			}
 		}
 	}
-	if l.LatestTurnID != "" && (l.started[l.LatestTurnID] || l.baseStarted[l.LatestTurnID]) && !(l.terminal[l.LatestTurnID] || l.baseTerminal[l.LatestTurnID]) {
+	if l.LatestTurnID == "" || entry.TurnID != "" && (entry.TurnStatus == TurnStarted || entry.TurnStatus == TurnWaiting || terminalTurnMarker(entry.TurnStatus)) {
+		return nil
+	}
+	open := (l.started[l.LatestTurnID] || l.baseStarted[l.LatestTurnID]) && !(l.terminal[l.LatestTurnID] || l.baseTerminal[l.LatestTurnID])
+	if unfinished != nil {
+		var err error
+		open, err = unfinished(l.LatestTurnID)
+		if err != nil {
+			return err
+		}
+	}
+	if open {
 		l.Status = "interrupted"
 		if active {
 			l.Status = "running"
 		}
 		l.Recoverable = !active
 	}
+	return nil
 }
 
 func (l CanonicalLifecycle) transactionCopy() CanonicalLifecycle {

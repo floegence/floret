@@ -24,6 +24,9 @@ func projectCanonicalQuery(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) 
 		return nil, err
 	}
 	projector.finish(state, meta.ID, meta)
+	if member.From(tx) != nil {
+		state.lifecycle = state.lifecycle.summary()
+	}
 	return state, nil
 }
 
@@ -94,6 +97,26 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 	projector := &queryProjector{metadataOnly: true, changed: map[string]*queryRecord{}, lookup: func(key string) (*queryRecord, error) {
 		return canonicalQueryRecordForAppend(ctx, tx, before.ID, key)
 	}}
+	if member.From(tx) != nil {
+		state.lifecycle = state.lifecycle.summary()
+		projector.unfinishedTurn = func(turn string) (bool, error) {
+			if before.LeafID == "" {
+				return false, nil
+			}
+			leaf, err := readEntryLocator(tx, before.ID, before.LeafID)
+			if err != nil {
+				return false, err
+			}
+			var started, closed bool
+			err = visitMemberSelection(ctx, tx, before, leaf, member.SourceSelection{Turn: turn, Flag: member.WindowTurn, Kinds: []string{string(EntryTurnMarker)}, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+				status := TurnMarkerStatus(event.Marker)
+				started = started || status == TurnStarted
+				closed = status == TurnWaiting || terminalTurnMarker(status)
+				return closed, nil
+			})
+			return started && !closed, err
+		}
+	}
 	projectedEntry, err := canonicalQueryProjectionEntry(ctx, tx, entry, false)
 	if err != nil {
 		return nil, err

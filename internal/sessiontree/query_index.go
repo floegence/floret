@@ -40,9 +40,10 @@ type queryThread struct {
 // queryProjector is the only canonical-to-search projection. It owns no
 // inverted index; its records are disposable source views for one thread.
 type queryProjector struct {
-	metadataOnly bool
-	changed      map[string]*queryRecord
-	lookup       func(string) (*queryRecord, error)
+	metadataOnly   bool
+	changed        map[string]*queryRecord
+	lookup         func(string) (*queryRecord, error)
+	unfinishedTurn func(string) (bool, error)
 }
 
 func (projector *queryProjector) replace(state *queryThread, record *queryRecord) {
@@ -152,7 +153,9 @@ func (projector *queryProjector) observe(state *queryThread, threadID string, en
 	if err != nil {
 		return err
 	}
-	state.lifecycle.Observe(entry, true)
+	if err := state.lifecycle.observe(entry, true, projector.unfinishedTurn); err != nil {
+		return err
+	}
 	base := threadquery.Record{ThreadID: identity.ThreadID(threadID), TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID), Time: at.UTC(), Order: state.order}
 	normal := entry.Message.Kind == session.MessageKindNormal
 	switch entry.Type {

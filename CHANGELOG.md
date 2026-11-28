@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.138.1
+
+- Keep member query continuations bounded independently of the number of completed turns. Late savepoints resolve the selected turn's marker facts on its canonical branch; ordinary appends no longer cross a history-size cliff. The public API and disk format are unchanged.
+
 ## v7.138.0
 
 - Add `ThreadWindowInput.ReadingTail` for `ThreadSQLite` readers using hierarchical pages. The same ordered subscription carries controls, transient items and `ReadingLeaf` without including committed window members. Version-bound tool structure reads return the canonical `ToolCallID` on the first root or payload page.

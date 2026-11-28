@@ -3,6 +3,8 @@ package sessiontree
 import (
 	"context"
 	"time"
+
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 )
 
 func (repo *BackendRepo) MoveLeaf(ctx context.Context, threadID, entryID string) error {
@@ -29,7 +31,7 @@ func (repo *BackendRepo) MoveLeaf(ctx context.Context, threadID, entryID string)
 		}
 		var err error
 		mutation.query, err = rebuildCanonicalQuery(ctx, mutation.tx, mutation.meta)
-		if err != nil {
+		if err != nil || member.From(mutation.tx) != nil {
 			return err
 		}
 		return rebuildItemMembership(ctx, mutation.tx, mutation.meta)
