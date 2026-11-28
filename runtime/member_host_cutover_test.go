@@ -171,6 +171,9 @@ func TestMemberHostReadingPages(t *testing.T) {
 	if err != nil || len(children.Children) == 0 || children.RunID != page.Nodes[0].RunID {
 		t.Fatal("selected tool details", err)
 	}
+	if children.ToolCallID == "" || children.ToolCallID == key.ID {
+		t.Fatal("missing canonical call owner", children.ToolCallID, key)
+	}
 	version.Revision++
 	if _, err := structure.ActivityStructure(t.Context(), scope, activity); !errors.Is(err, threadquery.ErrRecordUnavailable) {
 		t.Fatal("stale revision", err)
@@ -190,5 +193,49 @@ func TestMemberHostReadingPages(t *testing.T) {
 		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Key != key {
 			t.Fatal("inclusive anchor", direction, page, err)
 		}
+	}
+}
+
+func TestMemberHostReadingTail(t *testing.T) {
+	fixture := newOutputRuntimeFixtureWithStorage(t, true, tools.Result{Text: "running"}, storage.ThreadSQLite)
+	thread := fixture.binding.ThreadID
+	scope := threadquery.Scope{Authority: "control", ThreadIDs: []identity.ThreadID{thread}}
+	for _, stage := range []string{"warm", "cold"} {
+		if stage == "cold" {
+			if err := fixture.host.Shutdown(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			fixture.reopen()
+		}
+		t.Run(stage, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			sub, err := fixture.service.(runtime.ThreadWindowSource).SubscribeWindowUpdates(ctx, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sub.Close()
+			input := runtime.ThreadWindowInput{ThreadID: thread, ReadingTail: true, IncludeSummary: true, ActivityFields: true}
+			if err := sub.SetWindow(ctx, threadquery.Scope{Authority: "control"}, input); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+				t.Fatalf("revocation: %v", err)
+			}
+			if err := sub.SetWindow(ctx, scope, input); err != nil {
+				t.Fatal(err)
+			}
+			for {
+				update, err := sub.Next(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if update.Window == nil {
+					continue
+				}
+				window := update.Window.Value
+				if window == nil || window.LeafID == "" || update.ReadingLeaf != window.LeafID || len(window.Items) != 0 || window.HasBefore || window.HasAfter || window.Summary == nil || update.Interactions == nil {
+					t.Fatalf("invalid reading control baseline: %+v / %+v", window, update)
+				}
+				break
+			}
+		})
 	}
 }

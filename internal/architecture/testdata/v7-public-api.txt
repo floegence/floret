@@ -1538,6 +1538,7 @@ field ThreadActivityStructureInput.Version string tag="json:\"version\""
 field ThreadActivityStructureInput.Offset int tag="json:\"offset\""
 field ThreadActivityStructureInput.Limit int tag="json:\"limit\""
 type ThreadActivityStructurePage struct
+field ThreadActivityStructurePage.ToolCallID string tag="json:\"tool_call_id,omitempty\""
 field ThreadActivityStructurePage.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadActivityStructurePage.ItemID string tag="json:\"item_id\""
 field ThreadActivityStructurePage.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id\""
@@ -2237,6 +2238,7 @@ const ThreadTurnFailureStorage github.com/floegence/floret/v7/runtime.ThreadTurn
 const ThreadTurnFailureToolArgumentCorrectionExhausted github.com/floegence/floret/v7/runtime.ThreadTurnFailureReason = "tool_argument_correction_exhausted"
 const ThreadTurnFailureToolDispatch github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "tool_dispatch"
 type ThreadUpdate struct
+field ThreadUpdate.ReadingLeaf string tag="json:\"reading_leaf,omitempty\""
 field ThreadUpdate.Window *github.com/floegence/floret/v7/runtime.ThreadComponent[*github.com/floegence/floret/v7/runtime.ThreadWindowSnapshot] tag="json:\"window,omitempty\""
 field ThreadUpdate.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadUpdate.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id,omitempty\""
@@ -2305,6 +2307,7 @@ const ThreadWindowAround github.com/floegence/floret/v7/runtime.ThreadWindowDire
 const ThreadWindowBefore github.com/floegence/floret/v7/runtime.ThreadWindowDirection = "before"
 type ThreadWindowDirection string
 type ThreadWindowInput struct
+field ThreadWindowInput.ReadingTail bool tag="json:\"reading_tail,omitempty\""
 field ThreadWindowInput.SkipRange *github.com/floegence/floret/v7/runtime.ThreadWindowRange tag="json:\"skip_range,omitempty\""
 field ThreadWindowInput.RetainItemIDs []string tag="json:\"retain_item_ids,omitempty\""
 field ThreadWindowInput.PreviewBytes int tag="json:\"preview_bytes,omitempty\""

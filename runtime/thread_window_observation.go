@@ -23,6 +23,9 @@ const (
 // subscription. Append preserves existing history anchors. A missing anchor
 // fails explicitly; callers can request the available tail with no AnchorID.
 type ThreadWindowInput struct {
+	// ReadingTail observes pending controls and uncommitted items. Committed
+	// content belongs to ReadPage; ReadingLeaf identifies canonical changes.
+	ReadingTail bool `json:"reading_tail,omitempty"`
 	// SkipRange reads beyond the maximal eligible canonical range at AnchorID.
 	// Both endpoints remain selected. This is one explicit navigation operation;
 	// the accepted interest retains identities and never repeats the skip.
@@ -152,6 +155,12 @@ func (subscription *ThreadUpdateSubscription) SetWindow(ctx context.Context, sco
 		}
 		if !allowed {
 			return threadquery.ErrRecordUnavailable
+		}
+		if input.ReadingTail {
+			reader, ok := service.host.store.repo.(interface{ SupportsReadingPages() bool })
+			if !ok || !reader.SupportsReadingPages() {
+				return ErrUnsupportedStoreCapability
+			}
 		}
 		if _, err := service.ensureThread(ctx, input.ThreadID); err != nil {
 			return err
@@ -288,11 +297,27 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 	if update.ViewVersion <= interest.version {
 		return ThreadUpdate{}, false
 	}
+	if interest.sourceInput.ReadingTail {
+		update.ReadingLeaf = update.canonicalLeaf
+	}
 	if reordered {
 		return subscription.replaceWindow(actor, update, interest)
 	}
 	for _, change := range items {
 		wanted := interest.items[change.ItemID]
+		if interest.sourceInput.ReadingTail && change.Item != nil {
+			if change.Item.CanonicalOrdinal != 0 && !change.Item.Live {
+				if wanted {
+					delete(interest.items, change.ItemID)
+					delete(interest.bodies, change.ItemID)
+					update.Items = append(update.Items, ThreadItemChange{Kind: ThreadItemRemoved, ItemID: change.ItemID})
+				}
+				continue
+			}
+			if !wanted && change.Kind == ThreadItemReplaced {
+				change.Kind = ThreadItemAdded
+			}
+		}
 		if !wanted && !(interest.tail && change.Kind == ThreadItemAdded) {
 			continue
 		}
@@ -441,7 +466,7 @@ func boundWindowSnapshot(snapshot ThreadWindowSnapshot, input ThreadWindowInput)
 		if changed {
 			continue
 		}
-		if snapshot.ItemSelection || len(snapshot.Items) <= 1 {
+		if input.ReadingTail || snapshot.ItemSelection || len(snapshot.Items) <= 1 {
 			return ThreadWindowSnapshot{}, errors.New("thread window metadata exceeds display budget")
 		}
 		// Keep an around target even when its neighbors have large metadata.
@@ -534,6 +559,9 @@ func (subscription *ThreadUpdateSubscription) replaceWindow(actor *threadRuntime
 	// at or below it is ignored. Never label current geometry with an old version.
 	base := update.BaseVersion
 	update = actor.windowBaseline()
+	if input.ReadingTail {
+		update.ReadingLeaf = snapshot.LeafID
+	}
 	update.BaseVersion = base
 	interest.bodies = windowBodyLocators(snapshot.Items)
 	interest.anchor, interest.version = snapshot.FirstItemID, snapshot.ViewVersion

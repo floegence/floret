@@ -128,6 +128,42 @@ func TestThreadWindowPreviewBoundedAndQueueRelease(t *testing.T) {
 	}
 }
 
+func TestReadingTailPublishesDraftGrowthThenCanonicalRemoval(t *testing.T) {
+	service, actor, sink, full := nativeUpdatesFixture(t)
+	full.Close()
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread-live"}}
+	sub, err := service.SubscribeWindowUpdates(t.Context(), scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	emitText(sink, "draft", "before")
+	nextUpdate(t, sub)
+	if err := sub.setActorWindow(t.Context(), actor, ThreadWindowInput{ThreadID: "thread-live", ReadingTail: true}); err != nil {
+		t.Fatal(err)
+	}
+	baseline := nextUpdate(t, sub)
+	if baseline.Window == nil || len(baseline.Window.Value.Items) != 1 || baseline.Window.Value.Items[0].ID != "draft" {
+		t.Fatal("missing active draft")
+	}
+	emitText(sink, "draft", " after")
+	delta := nextUpdate(t, sub)
+	if delta.BaseVersion != baseline.ViewVersion || len(delta.Items) != 1 || delta.Items[0].Append == nil || delta.Items[0].Append.Text != " after" {
+		t.Fatal("draft discontinuity", delta)
+	}
+	actor.mu.Lock()
+	defer actor.mu.Unlock()
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	settled, ok := sub.projectWindowUpdate(actor, ThreadUpdate{ThreadID: "thread-live", BaseVersion: delta.ViewVersion, ViewVersion: delta.ViewVersion + 1, canonicalLeaf: "leaf", Items: []ThreadItemChange{{Kind: ThreadItemReplaced, ItemID: "draft", Item: &ThreadItem{ID: "draft", CanonicalOrdinal: 12}}, {Kind: ThreadItemAdded, ItemID: "other", Item: &ThreadItem{ID: "other", CanonicalOrdinal: 13}}}})
+	if !ok || settled.ReadingLeaf != "leaf" || len(settled.Items) != 1 || settled.Items[0].Kind != ThreadItemRemoved || settled.Items[0].ItemID != "draft" {
+		t.Fatal("committed history leaked into overlay", settled)
+	}
+	if withoutWindowDetail(settled).ReadingLeaf != "" {
+		t.Fatal("retired interest retained leaf")
+	}
+}
+
 func TestThreadWindowOverflowUsesPublishedExtentBeforeNextMutation(t *testing.T) {
 	service, actor, sink, full := nativeUpdatesFixture(t)
 	full.Close()

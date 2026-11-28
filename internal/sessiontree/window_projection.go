@@ -147,6 +147,9 @@ func readWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, o
 	if member.From(tx) != nil {
 		return readMemberWindowProjection(ctx, tx, meta, options, fields, parentEvents)
 	}
+	if options.ReadingTail {
+		return result, ErrUnsupportedStoreCapability
+	}
 	tx = newProjectionSourceTx(tx)
 	if options.SummaryOnly {
 		return readSummaryProjection(ctx, tx, meta, fields, options.Summary)
@@ -301,6 +304,9 @@ func readWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, o
 // Memory repositories freeze complete canonical entries under their existing
 // lock. Persistent repositories alone need source indexes to bound disk reads.
 func (repo *MemoryRepo) ReadWindowProjection(ctx context.Context, options ItemMembershipWindowOptions, fields func(PathMetadata, bool) []string) (WindowProjection, error) {
+	if options.ReadingTail {
+		return WindowProjection{}, ErrUnsupportedStoreCapability
+	}
 	if ctx == nil || fields == nil || options.Limit < 1 || options.Limit > 256 {
 		return WindowProjection{}, spi.ErrInvalidArgument
 	}

@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.138.0
+
+- Add `ThreadWindowInput.ReadingTail` for `ThreadSQLite` readers using hierarchical pages. The same ordered subscription carries controls, transient items and `ReadingLeaf` without including committed window members. Version-bound tool structure reads return the canonical `ToolCallID` on the first root or payload page.
+
 ## v7.137.0
 
 - Pin explicit text, tool structure, value and field reads to a reading node's parent, generation and revision. Committed reads never substitute the actor's current item for the selected version. Deferred message details include their accepted turn identity. No storage migration is required from v7.136.0.

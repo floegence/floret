@@ -807,6 +807,8 @@ transaction and does not claim to be the historical resolution at that leaf.
 
 ## Host-selected preview and presentation ranges
 
+Member journal readers using `ReadPage` select `ReadingTail` without membership or navigation arguments. The authorized subscription supplies pending controls and live items at the actor's normal `ViewVersion`; a committed item ceases to be an overlay. `ReadingLeaf` identifies the canonical state of that baseline or update, not a second actor version. Equal leaves do not require rereading pages. Other subscriptions do not receive this hint. Pinned structure pages at offset zero of the root or `/payload` expose the canonical call identity separately from the occurrence ID.
+
 ThreadWindowInput.PreviewBytes bounds per-item source reads before hydration;
 zero preserves the published default. The optional ThreadItemTextReader resolves
 one active item and returns exact presentation text, including normalized control

@@ -66,15 +66,16 @@ type ThreadActivityTextExtent struct {
 	EndBytes   int `json:"end_bytes"`
 }
 type ThreadActivityStructurePage struct {
-	ThreadID identity.ThreadID     `json:"thread_id"`
-	ItemID   string                `json:"item_id"`
-	TurnID   identity.TurnID       `json:"turn_id"`
-	RunID    identity.RunID        `json:"run_id"`
-	Version  string                `json:"version"`
-	Field    ThreadActivityField   `json:"field"`
-	Children []ThreadActivityField `json:"children"`
-	Next     int                   `json:"next"`
-	HasMore  bool                  `json:"has_more"`
+	ToolCallID string                `json:"tool_call_id,omitempty"`
+	ThreadID   identity.ThreadID     `json:"thread_id"`
+	ItemID     string                `json:"item_id"`
+	TurnID     identity.TurnID       `json:"turn_id"`
+	RunID      identity.RunID        `json:"run_id"`
+	Version    string                `json:"version"`
+	Field      ThreadActivityField   `json:"field"`
+	Children   []ThreadActivityField `json:"children"`
+	Next       int                   `json:"next"`
+	HasMore    bool                  `json:"has_more"`
 }
 
 // ThreadActivityStructureReader is an optional capability. Sources are resolved
@@ -178,7 +179,7 @@ func (service *threadRuntimeService) ActivityStructure(ctx context.Context, scop
 			if err != nil {
 				return ThreadActivityStructurePage{}, activityReadError(err)
 			}
-			result := ThreadActivityStructurePage{ThreadID: input.ThreadID, ItemID: input.ItemID, TurnID: identity.TurnID(page.Member.TurnID), RunID: identity.RunID(page.Member.RunID), Version: page.Version, Field: publicActivityField(page.Page.Field), Children: []ThreadActivityField{}, Next: page.Page.Next, HasMore: page.Page.HasMore}
+			result := ThreadActivityStructurePage{ThreadID: input.ThreadID, ItemID: input.ItemID, ToolCallID: page.ToolCallID, TurnID: identity.TurnID(page.Member.TurnID), RunID: identity.RunID(page.Member.RunID), Version: page.Version, Field: publicActivityField(page.Page.Field), Children: []ThreadActivityField{}, Next: page.Page.Next, HasMore: page.Page.HasMore}
 			for _, child := range page.Page.Children {
 				result.Children = append(result.Children, publicActivityField(child))
 			}

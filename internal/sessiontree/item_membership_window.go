@@ -11,6 +11,7 @@ import (
 )
 
 type ItemMembershipWindowOptions struct {
+	ReadingTail bool
 	// ItemsOnly omits unrelated context, queue and parent-event snapshots.
 	ItemsOnly bool
 	// AncestorLeafID validates path continuity while permitting append.

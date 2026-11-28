@@ -228,6 +228,9 @@ func (subscription *ThreadUpdateSubscription) prepareActorWindow(ctx context.Con
 			}
 			actor.service.flushUpdateLocked(actor)
 			baseline := actor.windowBaseline()
+			if input.ReadingTail {
+				baseline.ReadingLeaf = snapshot.LeafID
+			}
 			baseline.Items = nil
 			baseline.Window = &ThreadComponent[*ThreadWindowSnapshot]{Value: &snapshot}
 			baseline.Turns = &ThreadComponent[[]ThreadTurn]{Value: turns}
@@ -424,6 +427,9 @@ func normalizeWindowInput(input ThreadWindowInput) ThreadWindowInput {
 	return input
 }
 func sameWindowInterval(a, b ThreadWindowInput) bool {
+	if a.ReadingTail != b.ReadingTail {
+		return false
+	}
 	a, b = normalizeWindowInput(a), normalizeWindowInput(b)
 	return reflect.DeepEqual(a.SkipRange, b.SkipRange) && slices.Equal(a.RetainItemIDs, b.RetainItemIDs) && slices.Equal(a.ItemIDs, b.ItemIDs) && (a.ItemIDs == nil) == (b.ItemIDs == nil) && a.ActivityFields == b.ActivityFields && windowTextLimit(a) == windowTextLimit(b) && a.AnchorID == b.AnchorID && a.AnchorOffset == b.AnchorOffset && a.Direction == b.Direction && a.Limit == b.Limit
 }
@@ -466,6 +472,9 @@ func windowTextLimit(input ThreadWindowInput) int {
 }
 
 func validateWindowSelection(input ThreadWindowInput) error {
+	if input.ReadingTail && (input.Limit != 0 || input.AnchorID != "" || input.Direction != "" || input.ItemIDs != nil || input.RetainItemIDs != nil || input.SkipRange != nil || input.AnchorOffset != 0) {
+		return errors.New("reading tail cannot select committed items")
+	}
 	if input.SkipRange != nil || len(input.RetainItemIDs) > 0 {
 		if input.ItemIDs != nil || input.Limit < 1 || len(input.RetainItemIDs)+input.Limit+2 > threadDisplayPageItems {
 			return errors.New("invalid navigation window size")
@@ -519,6 +528,22 @@ func validateWindowSelection(input ThreadWindowInput) error {
 }
 
 func (actor *threadRuntimeState) selectWindowItems(input ThreadWindowInput) ([]ThreadItem, bool, bool, error) {
+	if input.ReadingTail {
+		var selected []ThreadItem
+		for id := range actor.observedItemIDs {
+			if index := actor.itemIndexByID(id); index >= 0 {
+				item := actor.state.view.Items[index]
+				if item.Live || item.CanonicalOrdinal == 0 {
+					selected = append(selected, item)
+				}
+			}
+		}
+		slices.SortFunc(selected, func(left, right ThreadItem) int { return actor.itemIndexByID(left.ID) - actor.itemIndexByID(right.ID) })
+		if len(selected) > input.Limit {
+			return nil, false, false, threadquery.ErrSnapshotLimit
+		}
+		return selected, false, false, nil
+	}
 	if input.ItemIDs == nil {
 		page, err := actor.selectItemWindow(threadItemWindowInput{anchor: input.AnchorID, anchorOffset: input.AnchorOffset, direction: threadWindowDirection(input.Direction), limit: input.Limit})
 		if err != nil {

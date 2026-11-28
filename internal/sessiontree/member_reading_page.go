@@ -43,6 +43,13 @@ type ReadingPageReader interface {
 	LocateReadingNode(context.Context, string, member.NodeKey) (int64, []member.NodeKey, error)
 }
 
+func (repo *BackendRepo) SupportsReadingPages() bool {
+	if delegate := repo.delegate.Load(); delegate != nil {
+		return delegate.SupportsReadingPages()
+	}
+	return member.Enabled(repo.backend)
+}
+
 func (repo *BackendRepo) LocateReadingNode(ctx context.Context, thread string, key member.NodeKey) (int64, []member.NodeKey, error) {
 	var generation int64
 	var ancestors []member.NodeKey

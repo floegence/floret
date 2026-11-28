@@ -323,10 +323,11 @@ func versionedActivityMember(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 }
 
 type ItemActivityPage struct {
-	Member  ItemMember
-	Version string
-	Page    ActivityStructurePage
-	Facts   ActivityFacts
+	ToolCallID string
+	Member     ItemMember
+	Version    string
+	Page       ActivityStructurePage
+	Facts      ActivityFacts
 }
 type ItemActivityReader interface {
 	ReadItemActivitySummary(context.Context, string, string) (ItemActivitySummary, error)
@@ -416,6 +417,13 @@ func (repo *BackendRepo) ItemActivityStructure(ctx context.Context, input ItemAc
 				return err
 			}
 			result = ItemActivityPage{Member: member, Version: version, Page: page, Facts: ActivityFacts{Renderer: fields["/renderer"].fact.Value, Action: fields["/payload/action"].fact.Value, HasError: fields["/payload/error"].fact.NonZero, UncertainEffect: fields["/chips"].fact.Value == "uncertain"}}
+			if input.Reading != nil && input.Offset == 0 && (input.Path == "" || input.Path == "/payload") {
+				source, err := memberSourceEntry(ctx, tx, meta, member.SourceID)
+				if err != nil {
+					return err
+				}
+				result.ToolCallID = source.Message.ToolCallID
+			}
 			return nil
 		}, func(*MemoryRepo) error { return ErrUnsupportedStoreCapability })
 	})

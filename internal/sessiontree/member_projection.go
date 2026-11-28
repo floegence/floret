@@ -123,7 +123,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 			return result, err
 		}
 	}
-	if !options.SummaryOnly {
+	if !options.SummaryOnly && !options.ReadingTail {
 		result.Membership, err = readItemMembershipWindow(ctx, tx, meta, options)
 		if errors.Is(err, ErrEntryNotFound) && options.MissingAnchorTail && options.AnchorID != "" {
 			options.AnchorID, options.AnchorOffset, options.Direction = "", 0, PathWindowBefore

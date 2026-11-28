@@ -1285,6 +1285,8 @@ Each freshly authorized call returns at most 16 KiB decoded and 64 KiB encoded,
 without assembling complete text. It preserves normalized control presentation.
 Recent frozen manifest pages are retained in a bounded in-memory cache; no new
 durable index is created. Source replacement requires refreshing the locator.
+`ThreadWindowInput.ReadingTail` selects transient items and controls on a `ThreadSQLite` subscription. Its baseline and subsequent updates carry `ReadingLeaf`; fetch committed content with `ReadPage`. Do not combine it with item IDs, interval bounds or a limit. Details for a pinned tool occurrence expose its canonical call ID on the first structure page at the root or `/payload`.
+
 ThreadWindowInput.PreviewBytes optionally bounds each item before hydration
 (128–65,536 bytes; zero preserves the existing default). Hosts can choose a
 viewport-sized initial window and fetch visible remaining text through ranges.

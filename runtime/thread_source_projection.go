@@ -192,10 +192,10 @@ func (service *threadRuntimeService) loadSourceWindowWithInterests(ctx context.C
 	if limit == 0 {
 		limit = threadDisplayPageItems
 	}
-	options := sessiontree.ItemMembershipWindowOptions{SkipRange: canonicalWindowRange(input.SkipRange), RetainItemIDs: input.RetainItemIDs, Summary: true, OmitMissing: omitMissing, ItemIDs: input.ItemIDs, ThreadID: input.ThreadID.String(), ActivityFields: input.ActivityFields, LeafID: leaf, AnchorID: input.AnchorID, AnchorOffset: input.AnchorOffset, Direction: sessiontree.PathWindowDirection(input.Direction), Limit: limit}
+	options := sessiontree.ItemMembershipWindowOptions{ReadingTail: input.ReadingTail, SkipRange: canonicalWindowRange(input.SkipRange), RetainItemIDs: input.RetainItemIDs, Summary: true, OmitMissing: omitMissing, ItemIDs: input.ItemIDs, ThreadID: input.ThreadID.String(), ActivityFields: input.ActivityFields, LeafID: leaf, AnchorID: input.AnchorID, AnchorOffset: input.AnchorOffset, Direction: sessiontree.PathWindowDirection(input.Direction), Limit: limit}
 	for _, interest := range interests {
 		value := normalizeWindowInput(interest.input)
-		options.Companions = append(options.Companions, sessiontree.ItemMembershipWindowOptions{Summary: true, OmitMissing: true, MissingAnchorTail: true, ItemIDs: value.ItemIDs, ThreadID: value.ThreadID.String(), ActivityFields: value.ActivityFields, AnchorID: value.AnchorID, AnchorOffset: value.AnchorOffset, Direction: sessiontree.PathWindowDirection(value.Direction), Limit: value.Limit})
+		options.Companions = append(options.Companions, sessiontree.ItemMembershipWindowOptions{ReadingTail: value.ReadingTail, Summary: true, OmitMissing: true, MissingAnchorTail: true, ItemIDs: value.ItemIDs, ThreadID: value.ThreadID.String(), ActivityFields: value.ActivityFields, AnchorID: value.AnchorID, AnchorOffset: value.AnchorOffset, Direction: sessiontree.PathWindowDirection(value.Direction), Limit: value.Limit})
 	}
 	window, err := reader.ReadWindowProjection(ctx, options, func(source sessiontree.PathMetadata, control bool) []string {
 		return coldProjectionFields(source, false, control)
