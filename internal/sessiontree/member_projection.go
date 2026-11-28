@@ -154,21 +154,11 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 		if err != nil {
 			return result, err
 		}
-		var interactions ItemMembership
-		err = read(member.SourceSelection{Flag: member.WindowInteraction}, func(event member.EntryEvent) (bool, error) {
-			e, err := materializeMemberEntry(journal, event)
-			if err != nil {
-				return false, err
-			}
-			_, err = interactions.Observe(e, uint64(e.PathDepth))
-			return false, err
-		})
+		pending, err := journal.PendingInteractionSources()
 		if err != nil {
 			return result, err
 		}
-		for _, id := range interactions.PendingSources {
-			seeds = append(seeds, id)
-		}
+		seeds = append(seeds, pending...)
 	}
 	for turn := range turns {
 		if turn == "" {

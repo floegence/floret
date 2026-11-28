@@ -54,6 +54,27 @@ func (journal *Journal) ReceiptPendingInteraction(turn, id string) (bool, error)
 	return pending, err
 }
 
+func (journal *Journal) PendingInteractionSources() ([]string, error) {
+	generation, err := journal.ReadingGeneration()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT source.event_id FROM `+journal.database+`read_items item JOIN `+journal.database+`history_events source ON source.seq=item.first_seq WHERE item.generation=? AND item.view_kind='pending' AND item.parent_key='' ORDER BY item.first_seq,item.position,item.node_kind,item.item_id`, generation)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var sources []string
+	for rows.Next() {
+		var source string
+		if err := rows.Scan(&source); err != nil {
+			return nil, err
+		}
+		sources = append(sources, source)
+	}
+	return sources, rows.Err()
+}
+
 func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status string, summary []byte) error {
 	if journal.readOnly || !key.valid() || key.Kind != "compaction" && key.Kind != "receipt" || entry == "" {
 		return spi.ErrInvalidArgument

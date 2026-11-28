@@ -406,6 +406,60 @@ func TestMemberBodyReadsOnlyIntersectingBlocks(t *testing.T) {
 	}
 }
 
+func TestMemberWindowPendingControlsDoNotReplayClosedRequests(t *testing.T) {
+	ctx := t.Context()
+	path, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, filepath.Join(path, "catalog.sqlite"), true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []string{"previous", "current"} {
+		appendEntry := func(id string, value Entry) {
+			t.Helper()
+			value.ID, value.ThreadID, value.TurnID, value.RunID = id, "thread", turn, turn
+			if _, err := repo.Append(ctx, value, AppendOptions{ID: id}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		appendEntry(turn+"-start", Entry{Type: EntryTurnMarker, TurnStatus: TurnStarted})
+		raw, _ := json.Marshal(map[string]string{"id": turn, "kind": "approval", "turn_id": turn, "run_id": turn})
+		appendEntry("interaction-requested:"+turn, Entry{Type: EntryInteractionAsked, Payload: raw})
+		if turn == "previous" {
+			appendEntry("interaction-resolved:"+turn, Entry{Type: EntryInteractionDone, Payload: json.RawMessage(`{"accepted":true,"approved":true}`)})
+			appendEntry(turn+"-end", Entry{Type: EntryTurnMarker, TurnStatus: TurnCompleted})
+		}
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='interaction-requested:previous'`)
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); count != 1 || err != nil {
+			t.Fatal("damaged source count", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", SummaryOnly: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil {
+		t.Fatal("pending control read touched a resolved request:", err)
+	}
+	for _, source := range page.Entries {
+		if source.Entry.ID == "interaction-requested:current" {
+			return
+		}
+	}
+	t.Fatal("current pending request missing")
+}
+
 func TestMemberDeepActivityReadsOnlySelectedSource(t *testing.T) {
 	ctx := t.Context()
 	root, err := filepath.EvalSymlinks(t.TempDir())
