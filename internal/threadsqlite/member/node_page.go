@@ -1,0 +1,201 @@
+package member
+
+import (
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/floegence/floret/v7/storage/spi"
+)
+
+type NodeKey struct {
+	Kind string
+	ID   string
+}
+
+func (key NodeKey) valid() bool {
+	return key.ID != "" && (key.Kind == "item" || key.Kind == "process" || key.Kind == "sequence" || key.Kind == "compaction" || key.Kind == "receipt")
+}
+
+func (key NodeKey) parentKey() (string, error) {
+	if key == (NodeKey{}) {
+		return "", nil
+	}
+	if key.ID == "" || (key.Kind != "process" && key.Kind != "sequence") {
+		return "", spi.ErrInvalidArgument
+	}
+	return key.Kind + ":" + key.ID, nil
+}
+
+type ReadingNode struct {
+	NodeKey
+	Position, FirstSeq, LastSeq, Revision, At int64
+	FinalDepth                                int64
+	Role, Turn, Run, Tool, Status             string
+	ToolCount, FailureCount                   int
+	Summary                                   []byte
+}
+
+func (journal *Journal) ReadingGeneration() (int64, error) {
+	var generation int64
+	var valid bool
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_gen,window_valid AND read_version=1 AND read_rev>0 AND read_leaf_seq IS leaf_seq FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&generation, &valid)
+	if err != nil {
+		return 0, err
+	}
+	if !valid {
+		return 0, ErrContentIntegrity
+	}
+	return generation, nil
+}
+
+func (journal *Journal) NodeAncestors(key NodeKey) ([]NodeKey, error) {
+	if !key.valid() {
+		return nil, spi.ErrInvalidArgument
+	}
+	var ancestors []NodeKey
+	for {
+		var parent string
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT parent_key FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=? AND fold_flags=0`, key.Kind, key.ID).Scan(&parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			if len(ancestors) == 0 {
+				return nil, spi.ErrNotFound
+			}
+			return nil, ErrContentIntegrity
+		}
+		if err != nil {
+			return nil, err
+		}
+		if parent == "" {
+			slices.Reverse(ancestors)
+			return ancestors, nil
+		}
+		kind, id, ok := strings.Cut(parent, ":")
+		if !ok || id == "" || key.Kind == "process" || kind != "process" && (kind != "sequence" || key.Kind != "item") {
+			return nil, ErrContentIntegrity
+		}
+		key = NodeKey{kind, id}
+		ancestors = append(ancestors, key)
+	}
+}
+
+func (journal *Journal) PageSources(nodes []ReadingNode) (map[int64]EntryEvent, error) {
+	if len(nodes) > 40 {
+		return nil, spi.ErrInvalidArgument
+	}
+	var positions []int64
+	for _, node := range nodes {
+		if node.Kind == "item" && node.Role != "tool" {
+			positions = append(positions, node.FirstSeq)
+		}
+	}
+	if len(positions) == 0 {
+		return nil, nil
+	}
+	slices.Sort(positions)
+	positions = slices.Compact(positions)
+	args := make([]any, len(positions))
+	for index, position := range positions {
+		args[index] = position
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT seq,event_id,kind,entry_no,path_depth,at_ns,coalesce(turn_id,''),coalesce(run_id,''),payload,schema_ver FROM `+journal.database+`history_events WHERE entry_no IS NOT NULL AND seq IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	entries := make(map[int64]EntryEvent, len(args))
+	for rows.Next() {
+		var seq int64
+		var version int
+		var event EntryEvent
+		if err := rows.Scan(&seq, &event.ID, &event.Kind, &event.Number, &event.Depth, &event.At, &event.Turn, &event.Run, &event.Payload, &version); err != nil {
+			return nil, err
+		}
+		if version != 1 {
+			return nil, ErrContentIntegrity
+		}
+		entries[seq] = event
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(entries) != len(args) {
+		return nil, ErrContentIntegrity
+	}
+	return entries, nil
+}
+
+func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, before bool, limit int, receipts bool) ([]ReadingNode, bool, error) {
+	if limit < 1 || limit > 40 || inclusive && anchor == nil {
+		return nil, false, spi.ErrInvalidArgument
+	}
+	parentID, err := parent.parentKey()
+	if err != nil {
+		return nil, false, err
+	}
+	table := journal.database + "read_items"
+	where := ` FROM ` + table + ` WHERE ` + journal.nodeScope()
+	if parentID != "" {
+		var valid bool
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1`+where+` AND node_kind=? AND item_id=? AND fold_flags=0)`, parent.Kind, parent.ID).Scan(&valid)
+		if err != nil {
+			return nil, false, err
+		}
+		if !valid {
+			return nil, false, spi.ErrNotFound
+		}
+	}
+	where += ` AND parent_key=? AND fold_flags=0`
+	if !receipts {
+		where += ` AND node_kind!='receipt'`
+	}
+	args := []any{parentID}
+	order, comparison := `first_seq,position,node_kind,item_id`, `>`
+	if before {
+		order, comparison = `first_seq DESC,position DESC,node_kind DESC,item_id DESC`, `<`
+	}
+	if anchor != nil {
+		if !anchor.valid() {
+			return nil, false, spi.ErrInvalidArgument
+		}
+		var position, seq int64
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT first_seq,position`+where+` AND node_kind=? AND item_id=?`, parentID, anchor.Kind, anchor.ID).Scan(&seq, &position)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, spi.ErrConflict
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		if inclusive {
+			comparison += `=`
+		}
+		where += ` AND (first_seq,position,node_kind,item_id)` + comparison + `(?,?,?,?)`
+		args = append(args, seq, position, anchor.Kind, anchor.ID)
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary`+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	nodes := make([]ReadingNode, 0, limit)
+	more := false
+	for rows.Next() {
+		if len(nodes) == limit {
+			more = true
+			break
+		}
+		var node ReadingNode
+		if err := rows.Scan(&node.Kind, &node.ID, &node.Position, &node.FirstSeq, &node.LastSeq, &node.Revision, &node.At, &node.Role, &node.Turn, &node.Run, &node.Tool, &node.Status, &node.ToolCount, &node.FailureCount, &node.FinalDepth, &node.Summary); err != nil {
+			return nil, false, err
+		}
+		nodes = append(nodes, node)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	if before {
+		slices.Reverse(nodes)
+	}
+	return nodes, more, nil
+}

@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.136.0
+
+- Read one level of an authorized thread through `ThreadReadingPageReader`. Each bounded page contains immediate siblings, not the contents of folded processes or tool sequences. Resolve exact locations, large message attributes and canonical text separately.
+- Prepare format-8 catalogs and format-3 members offline from stopped format-6 or format-7 environments. The new layout retains canonical history and groups rebuildable reading nodes by parent. Earlier physical writers cannot open it.
+
 ## v7.135.1
 
 - Commit, replay and page newly retained tool artifacts through the owning thread journal. The physical format and offline conversion are unchanged.

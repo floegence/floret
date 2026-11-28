@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 2),
+  format INTEGER NOT NULL CHECK (format = 3),
   leaf_seq INTEGER REFERENCES history_events(seq),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
@@ -62,6 +62,7 @@ CREATE INDEX history_content_source ON history_events(content_source,entry_no) W
 CREATE INDEX history_reasoning_source ON history_events(reasoning_source,entry_no) WHERE reasoning_source IS NOT NULL;
 CREATE INDEX history_call_source ON history_events(turn_id,call_source,entry_no) WHERE call_source IS NOT NULL;
 CREATE INDEX history_window_turn ON history_events(turn_id,entry_no) WHERE (view_flags & 1) != 0;
+CREATE INDEX history_started_turn ON history_events(entry_no) WHERE kind='turn_marker' AND turn_marker='started';
 CREATE INDEX history_goal_source ON history_events(entry_no) WHERE (view_flags & 2) != 0;
 CREATE INDEX history_window_context ON history_events(entry_no) WHERE (view_flags & 4) != 0;
 CREATE INDEX history_window_model ON history_events(entry_no) WHERE (view_flags & 8) != 0;
@@ -96,7 +97,13 @@ CREATE TABLE content_blocks (
 ) STRICT, WITHOUT ROWID;
 CREATE TABLE read_items (
   generation INTEGER NOT NULL CHECK (generation > 0),
-  view_kind TEXT NOT NULL CHECK (view_kind IN ('window','message','tool')),
+  view_kind TEXT NOT NULL CHECK (view_kind IN ('node','turn','pending','message','tool')),
+  node_kind TEXT NOT NULL DEFAULT 'item' CHECK(node_kind IN ('item','process','sequence','compaction','receipt','pending')),
+  parent_key TEXT NOT NULL DEFAULT '',
+  nesting INTEGER NOT NULL DEFAULT 0 CHECK(nesting BETWEEN 0 AND 2),
+  pending_response INTEGER NOT NULL DEFAULT 0 CHECK(pending_response IN (0,1) AND (pending_response=0 OR (view_kind='node' AND node_kind='item' AND role='assistant'))),
+  final_depth INTEGER CHECK(final_depth IS NULL OR (final_depth>0 AND view_kind='node' AND node_kind='item' AND role IS 'assistant')),
+  end_position INTEGER CHECK(end_position >= position),
   item_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position >= 0),
   first_seq INTEGER NOT NULL REFERENCES history_events(seq),
   last_seq INTEGER NOT NULL REFERENCES history_events(seq) CHECK (last_seq >= first_seq),
@@ -104,14 +111,25 @@ CREATE TABLE read_items (
   turn_id TEXT, run_id TEXT, role TEXT, tool_name TEXT, tool_kind TEXT, status TEXT,
   at_ns INTEGER NOT NULL, completed_ns INTEGER, elapsed_ns INTEGER,
   fold_flags INTEGER NOT NULL CHECK (fold_flags >= 0),
-  preview TEXT NOT NULL CHECK (length(CAST(preview AS BLOB)) <= 4096),
+  tool_count INTEGER NOT NULL DEFAULT 0 CHECK(tool_count >= 0),
+  failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count BETWEEN 0 AND tool_count),
   summary BLOB NOT NULL CHECK (length(summary) <= 8192),
-  PRIMARY KEY (generation, view_kind, item_id),
-  UNIQUE (generation, view_kind, position)
+  CHECK((view_kind='pending') = (node_kind='pending')),
+  CHECK(view_kind='node' OR (node_kind IN ('item','pending') AND parent_key='')),
+  CHECK((node_kind IN ('process','sequence')) = (end_position IS NOT NULL)),
+  CHECK(node_kind NOT IN ('process','sequence') OR (fold_flags=0 AND turn_id IS NOT NULL AND run_id IS NOT NULL)),
+  PRIMARY KEY (generation, view_kind, parent_key, first_seq, position, node_kind, item_id),
+  UNIQUE (generation, view_kind, node_kind, item_id)
 ) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, position) WHERE node_kind='item';
+CREATE INDEX read_event_boundary ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind IN ('compaction','receipt');
+CREATE INDEX read_receipts ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind='receipt';
+CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;
+CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
+CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;
 CREATE INDEX read_time ON read_items(generation, view_kind, at_ns, item_id);
 CREATE INDEX read_turn ON read_items(generation, view_kind, turn_id, position);
-CREATE INDEX read_unfolded ON read_items(generation, view_kind, position) WHERE fold_flags = 0;
+CREATE INDEX read_unfolded ON read_items(generation, view_kind, position) WHERE fold_flags = 0 AND node_kind='item';
 CREATE INDEX read_reserved ON read_items(generation, view_kind, position) WHERE fold_flags = 1;
 CREATE INDEX read_tool_name ON read_items(generation, tool_name, item_id) WHERE view_kind = 'tool';
 CREATE INDEX read_completed ON read_items(generation, completed_ns, item_id) WHERE view_kind = 'tool';

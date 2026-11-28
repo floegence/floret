@@ -1,0 +1,134 @@
+package sessiontree
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
+)
+
+func storeReadingReceipt(journal *member.Journal, entry Entry, owner string) error {
+	switch entry.Type {
+	case EntryParentEvent:
+		event, err := decodeParentEvent(entry)
+		if err != nil {
+			return err
+		}
+		event.Message = ""
+		if entry.PathDepth < 1 {
+			return ErrAuthorityCorrupt
+		}
+		summary, err := json.Marshal(readingReceiptSummary{ParentEvent: event, Ordinal: uint64(entry.PathDepth)})
+		if err != nil {
+			return err
+		}
+		return journal.PutReadingEvent(member.NodeKey{Kind: "receipt", ID: event.ID}, entry.ID, owner, "", "received", summary)
+	case EntryParentEventsAdmitted:
+		var interval ParentEventAdmission
+		if err := json.Unmarshal(entry.Payload, &interval); err != nil {
+			return errors.Join(ErrAuthorityCorrupt, err)
+		}
+		return journal.AdmitReadingReceipts(entry.ID, interval.FirstEventID, interval.LastEventID)
+	}
+	return nil
+}
+
+func appendReadingReceipt(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+	if entry.Type != EntryParentEvent && entry.Type != EntryParentEventsAdmitted {
+		return nil
+	}
+	journal := member.From(tx)
+	owner := ""
+	if entry.Type == EntryParentEvent && entry.ParentID != "" {
+		leaf, err := readEntryLocator(tx, meta.ID, entry.ParentID)
+		if err != nil {
+			return err
+		}
+		err = visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{StartedOnly: true, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+			value, err := memberPathEntry(journal, event)
+			if err != nil {
+				return false, err
+			}
+			if !isParentReceiptTurnStart(value) {
+				return false, nil
+			}
+			owner = value.TurnID
+			return true, nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return storeReadingReceipt(journal, entry, owner)
+}
+
+type readingReceiptSummary struct {
+	ParentEvent
+	Ordinal uint64 `json:"ordinal"`
+}
+
+func resolveReadingReceipts(tx spi.ReadTx, bySource map[string][]*ParentEventRecord) error {
+	for thread, events := range bySource {
+		reader, ok := tx.(interface {
+			ViewPeer(identity.ThreadID, func(spi.ReadTx) error) error
+		})
+		if !ok || thread == member.From(tx).Thread() {
+			return ErrInvalidThreadAuthority
+		}
+		err := threadRouteError(reader.ViewPeer(identity.ThreadID(thread), func(source spi.ReadTx) error {
+			journal := member.From(source)
+			if journal == nil {
+				return ErrInvalidThreadAuthority
+			}
+			if _, err := journal.ReadingGeneration(); err != nil {
+				return err
+			}
+			for _, event := range events {
+				pending, err := journal.ReceiptPendingInteraction(event.SourceTurnID, event.InteractionID)
+				if err != nil {
+					return err
+				}
+				event.Resolved = !pending
+			}
+			return nil
+		}))
+		if errors.Is(err, ErrThreadDeleted) {
+			for _, event := range events {
+				event.Resolved = true
+			}
+		} else if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type ReadingCompaction struct {
+	Step                int    `json:"step,omitempty"`
+	Phase               string `json:"phase"`
+	Status              string `json:"status"`
+	TokensBefore        int64  `json:"tokens_before,omitempty"`
+	TokensAfterEstimate int64  `json:"tokens_after_estimate,omitempty"`
+}
+
+func observeReadingCompaction(journal *member.Journal, entry Entry) error {
+	if ThreadContextEntryKind(entry) == ThreadContextCompactionEntryKind {
+		value, err := DecodeThreadContextCompactionEntry(entry)
+		if err != nil {
+			return err
+		}
+		public := ReadingCompaction{Step: value.Step, Phase: value.Phase, Status: value.Status, TokensBefore: value.TokensBefore, TokensAfterEstimate: value.TokensAfterEstimate}
+		raw, err := json.Marshal(public)
+		if err != nil {
+			return err
+		}
+		return journal.PutReadingEvent(member.NodeKey{Kind: "compaction", ID: value.OperationID}, entry.ID, entry.TurnID, entry.RunID, value.Status, raw)
+	}
+	if status := settledCompactionStatus(entry); status != "" {
+		return journal.SettleCompactions(entry.ID, entry.TurnID, entry.RunID, status)
+	}
+	return nil
+}

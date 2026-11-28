@@ -42,6 +42,7 @@ type Replacement struct {
 }
 
 const metadataSchema = `CREATE TABLE floret_backend_metadata (name TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID`
+const memberCatalogVersion = "8"
 const routesSchema = `CREATE TABLE floret_thread_routes (thread TEXT NOT NULL PRIMARY KEY,file BLOB UNIQUE CHECK(file IS NULL OR length(file)=16)) WITHOUT ROWID`
 const decisionsSchema = `CREATE TABLE floret_thread_decisions (operation TEXT NOT NULL PRIMARY KEY,fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32)) WITHOUT ROWID`
 const stagingSchema = `CREATE TABLE floret_thread_staging (file BLOB PRIMARY KEY CHECK(length(file)=16), thread TEXT NOT NULL UNIQUE) WITHOUT ROWID`
@@ -97,7 +98,7 @@ func CreateCatalog(ctx context.Context, path string) (*Catalog, error) {
 }
 
 func CreateMemberCatalog(ctx context.Context, path string) (*Catalog, error) {
-	return createCatalog(ctx, path, "7")
+	return createCatalog(ctx, path, memberCatalogVersion)
 }
 
 func createCatalog(ctx context.Context, path, version string) (*Catalog, error) {
@@ -187,7 +188,7 @@ func OpenCatalog(ctx context.Context, path string) (*Catalog, error) {
 }
 
 func OpenMemberCatalog(ctx context.Context, path string) (*Catalog, error) {
-	return openCatalog(ctx, path, "7")
+	return openCatalog(ctx, path, memberCatalogVersion)
 }
 
 func openCatalog(ctx context.Context, path, version string) (*Catalog, error) {
@@ -235,7 +236,7 @@ func (catalog *Catalog) verify(ctx context.Context, expectedMode, expectedVersio
 	if err := tx.QueryRowContext(ctx, `SELECT (SELECT value FROM floret_backend_metadata WHERE name='physical_schema'),(SELECT value FROM floret_backend_metadata WHERE name='store')`).Scan(&version, &raw); err != nil {
 		return err
 	}
-	if version == "6" && expectedVersion == "7" && expectedMode == "wal" {
+	if version == "6" && expectedVersion == memberCatalogVersion && expectedMode == "wal" {
 		return errors.Join(ErrFileFormat, errors.New("format six requires offline thread member conversion"))
 	}
 	if version != expectedVersion || len(raw) != len(catalog.Store) {

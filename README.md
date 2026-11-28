@@ -1405,11 +1405,23 @@ For a local environment with one history database per thread, use
 `storage.ThreadSQLite(absolutePath)`. The parent directory must exist. The
 fixed file and its sibling `.d` directory form one environment; do not copy
 the fixed file alone to back it up. This constructor creates and opens only
-physical format 7. Format 6 requires offline conversion of the entire stopped
-environment; it is never opened as a fallback. Single-file stores remain a
+physical format 8. Formats 6 and 7 require [offline conversion of the entire stopped
+environment](scripts/testdata/thread-member-cutover/README.md); neither is opened as a fallback. Single-file stores remain a
 separate source. Fork selects the message prefix at its anchor and freezes the
 reachable output committed in that same fork snapshot. An already frozen output
 keeps its exact boundary, including on a second fork.
+
+`runtime.ThreadReadingPageReader` reads one level of a prepared thread in
+canonical order. Start with an empty parent, then request a specific process
+or sequence only when needed. A page includes complete short visible text or
+a canonical body locator. Tool rows carry public title facts, not tool bodies.
+Pages contain at most 40 siblings and 64 KiB of JSON. Oversized message
+attributes are identified by a `Deferred` descriptor; `ReadMessageDetails`
+returns their exact typed values for the same generation, node revision and
+digest. Compaction and enabled parent receipts retain their canonical position;
+report bodies and tool details are not part of a reading page. Every read,
+including cursor continuation and exact location, requires a fresh
+`threadquery.Scope`. Disclosure and scroll position belong to the client.
 
 Hosts may observe Floret's product-neutral startup phases without reading
 physical records:

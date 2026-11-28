@@ -53,6 +53,16 @@ type ThreadContextProjection struct {
 	sources                 contextProjectionSources
 }
 
+func settledCompactionStatus(entry Entry) string {
+	if entry.Type != EntryTurnMarker || entry.TurnStatus != TurnCompleted && entry.TurnStatus != TurnFailed && entry.TurnStatus != TurnAborted {
+		return ""
+	}
+	if entry.Metadata[TurnFailureCodeMetadataKey] == TurnFailureCancelled {
+		return "cancelled"
+	}
+	return "failed"
+}
+
 func (projection *ThreadContextProjection) Observe(entry Entry) error {
 	projection.activityIdentity.Observe(entry)
 	if projection.activityIdentity.err != nil {
@@ -81,16 +91,13 @@ func (projection *ThreadContextProjection) Observe(entry Entry) error {
 
 	// A canonical terminal settles an interrupted observation even if shutdown
 	// prevented its final compaction event. Never leave a completed turn running.
-	if entry.Type == EntryTurnMarker && (entry.TurnStatus == TurnCompleted || entry.TurnStatus == TurnFailed || entry.TurnStatus == TurnAborted) {
+	if status := settledCompactionStatus(entry); status != "" {
 		for i := range projection.running[entry.TurnID+"\x00"+entry.RunID] {
 			compact := &compactions[i]
 			if compact.Status != "running" || compact.TurnID != entry.TurnID || compact.RunID != entry.RunID {
 				continue
 			}
-			compact.Phase, compact.Status = "failed", "failed"
-			if entry.Metadata[TurnFailureCodeMetadataKey] == TurnFailureCancelled {
-				compact.Phase, compact.Status = "cancelled", "cancelled"
-			}
+			compact.Phase, compact.Status = status, status
 			compact.ObservedAt = entry.CreatedAt
 			key := contextCompactionSourceKey(*compact, i)
 			source := projection.sources.Compactions[key]

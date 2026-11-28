@@ -280,7 +280,7 @@ func TestMemberReusedCallIDRetainsEachOccurrence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := backend.Files.Update(ctx, ref, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DELETE FROM read_items WHERE view_kind='window' AND position=1`)
+		_, err := tx.ExecContext(ctx, `DELETE FROM read_items WHERE view_kind='node' AND node_kind='item' AND position=1`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -616,6 +616,40 @@ func TestMemberParentReceipts(t *testing.T) {
 	if err != nil || len(next.Events) != 1 || next.Events[0].InteractionID != "second" {
 		t.Fatalf("next page %+v %v", next, err)
 	}
+	checkReading := func() {
+		t.Helper()
+		canonical, err := repo.ParentEvents(ctx, ParentEventQuery{ThreadID: "parent", Limit: 40})
+		if err != nil {
+			t.Fatal(err)
+		}
+		input := ReadingPageOptions{ThreadID: "parent", Limit: 1}
+		matched := 0
+		for {
+			reading, err := repo.ReadNodePage(ctx, input, func(PathMetadata, bool) []string { return nil })
+			if err != nil || len(reading.Nodes) != 1 {
+				t.Fatalf("receipt page: %+v %v", reading, err)
+			}
+			node := reading.Nodes[0]
+			if node.Kind == "receipt" {
+				if matched >= len(canonical.Events) || node.Receipt == nil || *node.Receipt != canonical.Events[matched] || node.Turn != "turn-parent" || node.Run != "" {
+					t.Fatalf("receipt %d: %+v; expected %+v", matched, node.Receipt, canonical.Events)
+				}
+				matched++
+			}
+			if !reading.HasMore {
+				break
+			}
+			input.Anchor, input.Generation = &node.NodeKey, reading.Generation
+		}
+		if matched != len(canonical.Events) {
+			t.Fatalf("%d receipts, want %d", matched, len(canonical.Events))
+		}
+	}
+	checkReading()
+	if _, err := repo.AppendRuntimeFacts(ctx, "child", []Entry{{ID: "interaction-resolved:first", ThreadID: "child", TurnID: "turn-child", RunID: "run-child", Type: EntryInteractionDone, Payload: json.RawMessage(`{"accepted":true,"approved":true}`)}}); err != nil {
+		t.Fatal(err)
+	}
+	checkReading()
 	if _, err := repo.AdmitParentEvents(ctx, "parent", "turn-parent", "run-parent"); err != nil {
 		t.Fatal("admission", err)
 	}
@@ -623,6 +657,13 @@ func TestMemberParentReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, _ = openDiskMemberRepo(t, path, false)
+	checkReading()
+	for _, thread := range []string{"parent", "child"} {
+		if err := repo.prepareMemberQuery(ctx, thread, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkReading()
 	page, err = repo.ParentEvents(ctx, ParentEventQuery{ThreadID: "parent", PendingOnly: true})
 	if err != nil || len(page.Events) != 0 {
 		t.Fatalf("admitted page %+v %v", page, err)
@@ -631,6 +672,17 @@ func TestMemberParentReceipts(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, backend = openMemberWithParentPolicy(t, path, false, false)
+	hidden := member.NodeKey{Kind: "receipt", ID: next.Events[0].ID}
+	without, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || without.HasMore || len(without.Nodes) != 1 || without.Nodes[0].Role != "user" {
+		t.Fatalf("disabled receipt visibility: %+v %v", without, err)
+	}
+	if _, _, err := repo.LocateReadingNode(ctx, "parent", hidden); !errors.Is(err, spi.ErrNotFound) {
+		t.Fatal("disabled receipt location", err)
+	}
+	if _, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Limit: 1, Generation: without.Generation, Anchor: &hidden}, func(PathMetadata, bool) []string { return nil }); !errors.Is(err, spi.ErrConflict) {
+		t.Fatal("disabled receipt cursor", err)
+	}
 	raw := json.RawMessage(`{"id":"offline","kind":"approval","turn_id":"turn-child","run_id":"run-child"}`)
 	if _, err := repo.AppendRuntimeFacts(ctx, "child", []Entry{{ID: "interaction-requested:offline", ThreadID: "child", TurnID: "turn-child", RunID: "run-child", Type: EntryInteractionAsked, Payload: raw}}); err != nil {
 		t.Fatal("disabled writer", err)
@@ -651,6 +703,7 @@ func TestMemberParentReceipts(t *testing.T) {
 	if err := repo.BootstrapParentEvents(ctx); err != nil {
 		t.Fatal("recover", err)
 	}
+	checkReading()
 	page, err = repo.ParentEvents(ctx, ParentEventQuery{ThreadID: "parent", PendingOnly: true})
 	if err != nil || len(page.Events) != 1 || page.Events[0].Resolved || page.Events[0].InteractionID != "offline" {
 		t.Fatalf("recovered %+v %v", page, err)

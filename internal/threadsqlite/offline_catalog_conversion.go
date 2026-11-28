@@ -34,10 +34,19 @@ func verifyOfflineNamespace(ctx context.Context, tx *sql.Tx, catalog bool) error
 }
 
 func PrepareMemberCatalog(ctx context.Context, source *Backend, destination string) (result *Backend, err error) {
-	if source == nil || source.Catalog == nil || source.Files == nil || source.UsesMemberJournals() || !filepath.IsAbs(destination) {
+	if source == nil || source.Catalog == nil || source.Files == nil || !filepath.IsAbs(destination) {
 		return nil, spi.ErrInvalidArgument
 	}
-	owner, err := createCatalogForStore(ctx, destination, "7", source.Catalog.Store)
+	var previous string
+	switch source.Files.format.version {
+	case 1:
+		previous = "6"
+	case 2:
+		previous = "7"
+	default:
+		return nil, ErrFileFormat
+	}
+	owner, err := createCatalogForStore(ctx, destination, memberCatalogVersion, source.Catalog.Store)
 	if err != nil {
 		return nil, err
 	}
@@ -68,7 +77,7 @@ func PrepareMemberCatalog(ctx context.Context, source *Backend, destination stri
 	}()
 	err = candidate.catalogTransaction(ctx, false, func(tx *sql.Tx) error {
 		var ok bool
-		if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM source_catalog.floret_thread_staging) AND (SELECT count(*) FROM source_catalog.floret_backend_metadata)=2 AND (SELECT value FROM source_catalog.floret_backend_metadata WHERE name='store')=(SELECT value FROM main.floret_backend_metadata WHERE name='store') AND (SELECT value FROM source_catalog.floret_backend_metadata WHERE name='physical_schema')=CAST('6' AS BLOB)`).Scan(&ok); err != nil || !ok {
+		if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM source_catalog.floret_thread_staging) AND (SELECT count(*) FROM source_catalog.floret_backend_metadata)=2 AND (SELECT value FROM source_catalog.floret_backend_metadata WHERE name='store')=(SELECT value FROM main.floret_backend_metadata WHERE name='store') AND (SELECT value FROM source_catalog.floret_backend_metadata WHERE name='physical_schema')=CAST(? AS BLOB)`, previous).Scan(&ok); err != nil || !ok {
 			return errors.Join(ErrFileIdentity, err)
 		}
 		if err := verifyOfflineNamespace(ctx, tx, true); err != nil {

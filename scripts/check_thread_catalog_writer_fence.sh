@@ -35,12 +35,15 @@ member_manifest() (
 )
 member_manifest > "$scratch/before"
 cp "$repo/scripts/testdata/thread-catalog-fence/member-writer.go" main.go
-go get github.com/floegence/floret/v7@v7.134.1
-go mod tidy
-go mod verify
-test "$(go list -m -f '{{.Version}}' github.com/floegence/floret/v7)" = v7.134.1
-test -z "$(go list -m -f '{{if .Replace}}{{.Path}}{{end}}' all)"
-go run -mod=readonly . "$scratch/control/floret_threads.sqlite" "$scratch/member/floret_threads.sqlite"
-member_manifest > "$scratch/after"
-diff -u "$scratch/before" "$scratch/after"
-printf 'verified released v7.134.1 thread writer against control and unchanged second-generation catalog and member\n'
+for version in v7.134.1 v7.135.1; do
+  mkdir "$scratch/control/$version"
+  go get "github.com/floegence/floret/v7@$version"
+  go mod tidy
+  go mod verify
+  test "$(go list -m -f '{{.Version}}' github.com/floegence/floret/v7)" = "$version"
+  test -z "$(go list -m -f '{{if .Replace}}{{.Path}}{{end}}' all)"
+  go run -mod=readonly . "$scratch/control/$version/floret_threads.sqlite" "$scratch/member/floret_threads.sqlite"
+  member_manifest > "$scratch/after"
+  diff -u "$scratch/before" "$scratch/after"
+  printf 'verified released %s thread writer against control and unchanged catalog and member\n' "$version"
+done

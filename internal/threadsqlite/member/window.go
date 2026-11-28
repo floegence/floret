@@ -10,6 +10,7 @@ import (
 type WindowItem struct {
 	ID, First, Last, Turn, Run, Role, Tool, Status string
 	Position, Depth                                int
+	Nesting                                        int
 	Hidden                                         bool
 	Summary                                        []byte
 }
@@ -62,7 +63,11 @@ func (journal *Journal) SetModelSources(ids []string) error {
 }
 
 func (journal *Journal) windowScope() string {
-	return `generation=(SELECT read_gen FROM ` + journal.database + `floret_thread_header WHERE singleton=1) AND view_kind='window'`
+	return journal.nodeScope() + ` AND node_kind='item'`
+}
+
+func (journal *Journal) nodeScope() string {
+	return `generation=(SELECT read_gen FROM ` + journal.database + `floret_thread_header WHERE singleton=1) AND view_kind='node'`
 }
 
 func (journal *Journal) PutWindow(item WindowItem, create bool) error {
@@ -75,9 +80,19 @@ func (journal *Journal) PutWindow(item WindowItem, create bool) error {
 	}
 	events := journal.database + "history_events"
 	table := journal.database + "read_items"
+	var previous nodeMember
+	if !create {
+		previous, err = journal.nodeMember(`item_id=?`, item.ID)
+		if err != nil {
+			return errors.Join(ErrContentIntegrity, err)
+		}
+		if previous.role == "assistant" && previous.nesting == 1 {
+			item.Nesting = 1
+		}
+	}
 	var res sql.Result
 	if create {
-		res, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+table+`(generation,view_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,role,tool_name,status,at_ns,fold_flags,preview,summary) SELECT h.read_gen,'window',?,(SELECT coalesce(max(position),-1)+1 FROM `+table+` WHERE `+journal.windowScope()+`),a.seq,b.seq,?,a.turn_id,a.run_id,?,nullif(?,''),nullif(?,''),a.at_ns,?,'',? FROM `+journal.database+`floret_thread_header h,`+events+` a,`+events+` b WHERE h.singleton=1 AND a.event_id=? AND b.event_id=? AND a.entry_no IS NOT NULL AND b.entry_no IS NOT NULL`, item.ID, rev, item.Role, item.Tool, item.Status, item.Hidden, item.Summary, item.First, item.Last)
+		res, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+table+`(generation,view_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,role,tool_name,status,at_ns,fold_flags,summary) SELECT h.read_gen,'node',?,(SELECT coalesce(max(position),-1)+1 FROM `+table+` WHERE `+journal.windowScope()+`),a.seq,b.seq,?,a.turn_id,a.run_id,?,nullif(?,''),nullif(?,''),a.at_ns,?,? FROM `+journal.database+`floret_thread_header h,`+events+` a,`+events+` b WHERE h.singleton=1 AND a.event_id=? AND b.event_id=? AND a.entry_no IS NOT NULL AND b.entry_no IS NOT NULL`, item.ID, rev, item.Role, item.Tool, item.Status, item.Hidden, item.Summary, item.First, item.Last)
 	} else {
 		res, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` SET last_seq=(SELECT seq FROM `+events+` WHERE event_id=? AND entry_no IS NOT NULL),source_rev=?,tool_name=nullif(?,''),status=nullif(?,''),fold_flags=?,summary=? WHERE `+journal.windowScope()+` AND item_id=? AND role=? AND first_seq=(SELECT seq FROM `+events+` WHERE event_id=?)`, item.Last, rev, item.Tool, item.Status, item.Hidden, item.Summary, item.ID, item.Role, item.First)
 	}
@@ -88,15 +103,22 @@ func (journal *Journal) PutWindow(item WindowItem, create bool) error {
 	if err != nil || n != 1 {
 		return errors.Join(ErrContentIntegrity, err)
 	}
-	return nil
+	next, err := journal.nodeMember(`item_id=?`, item.ID)
+	if err != nil {
+		return err
+	}
+	return journal.placeMember(previous, next, item.Nesting, create)
 }
 
-func (journal *Journal) ClearWindow() error {
+func (journal *Journal) StartReadGeneration() error {
 	if journal.readOnly {
 		return spi.ErrInvalidArgument
 	}
-	_, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE `+journal.windowScope())
-	return err
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items`); err != nil {
+		return err
+	}
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_gen=read_gen+1,read_rev=0 WHERE singleton=1`)
+	return oneNodeChanged(result, err)
 }
 
 func (journal *Journal) WindowSlots() (int, int, error) {

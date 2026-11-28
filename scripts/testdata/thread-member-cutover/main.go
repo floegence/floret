@@ -174,6 +174,14 @@ func convert(ctx context.Context, old, candidate *threadsqlite.Backend, id ident
 }
 
 func prepare(ctx context.Context, sourcePath, pending string) (err error) {
+	return prepareLayout(ctx, sourcePath, pending, false)
+}
+
+func prepareNodes(ctx context.Context, sourcePath, pending string) error {
+	return prepareLayout(ctx, sourcePath, pending, true)
+}
+
+func prepareLayout(ctx context.Context, sourcePath, pending string, nodes bool) (err error) {
 	for _, path := range []string{sourcePath, pending} {
 		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
 		if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || parent != filepath.Dir(path) {
@@ -205,7 +213,12 @@ func prepare(ctx context.Context, sourcePath, pending string) (err error) {
 		return err
 	}
 	destination := filepath.Join(pending, filepath.Base(sourcePath))
-	physical, err := (threadsqlite.Source{CatalogPath: sourcePath, Directory: sourcePath + ".d", Limit: 4, MaxIdle: 1, IdleTTL: time.Minute}).Open(ctx)
+	var physical spi.Backend
+	if nodes {
+		physical, err = threadsqlite.OpenOfflineNodeSource(ctx, sourcePath)
+	} else {
+		physical, err = (threadsqlite.Source{CatalogPath: sourcePath, Directory: sourcePath + ".d", Limit: 4, MaxIdle: 1, IdleTTL: time.Minute}).Open(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -235,7 +248,23 @@ func prepare(ctx context.Context, sourcePath, pending string) (err error) {
 		if converted[id] == "" {
 			return threadsqlite.ErrFileIdentity
 		}
-		if err := convert(ctx, source, candidate, id, members[id]); err != nil {
+		var conversionErr error
+		if nodes {
+			ref, err := source.Catalog.Resolve(ctx, id)
+			if err != nil {
+				return err
+			}
+			conversionErr = candidate.StageReadingAuthority(ctx, ref, members[id])
+			if conversionErr == nil {
+				conversionErr = candidate.UpdateThreadRecords(ctx, id, func(tx spi.WriteTx) error { return sessiontree.RebuildOfflineReadingProjection(ctx, tx) })
+			}
+			if conversionErr == nil {
+				conversionErr = candidate.VerifyReadingProjection(ctx, ref, members[id])
+			}
+		} else {
+			conversionErr = convert(ctx, source, candidate, id, members[id])
+		}
+		if err := conversionErr; err != nil {
 			failure := fmt.Errorf("member %s (%d/%d): %w", id, position+1, len(members), err)
 			fmt.Fprintln(os.Stderr, failure)
 			failures = append(failures, failure)
@@ -279,6 +308,10 @@ func prepare(ctx context.Context, sourcePath, pending string) (err error) {
 var installCommand func(context.Context, string, string) error
 
 func verifyWindow(ctx context.Context, path, thread string) (err error) {
+	return verifyReader(ctx, path, thread, false)
+}
+
+func verifyReader(ctx context.Context, path, thread string, all bool) (err error) {
 	id, err := identity.ParseThreadID(thread)
 	if err != nil {
 		return err
@@ -298,6 +331,13 @@ func verifyWindow(ctx context.Context, path, thread string) (err error) {
 		return err
 	}
 	scope := threadquery.Scope{Authority: "offline-verification", ThreadIDs: []identity.ThreadID{id}}
+	if all {
+		return verifyReadingTree(ctx, service.(runtime.ThreadReadingPageReader), scope, id)
+	}
+	reading, err := service.(runtime.ThreadReadingPageReader).ReadPage(ctx, scope, runtime.ThreadReadingPageInput{ThreadID: id, Limit: 40, Direction: runtime.ThreadWindowBefore})
+	if err != nil || reading.ThreadID != id || len(reading.Nodes) > 40 {
+		return errors.Join(spi.ErrConflict, err)
+	}
 	sub, err := service.(runtime.ThreadWindowSource).SubscribeWindowUpdates(ctx, scope)
 	if err != nil {
 		return err
@@ -323,12 +363,100 @@ func verifyWindow(ctx context.Context, path, thread string) (err error) {
 	}
 }
 
+func verifyReadingTree(ctx context.Context, reader runtime.ThreadReadingPageReader, scope threadquery.Scope, thread identity.ThreadID) error {
+	seen := map[runtime.ThreadReadingKey]bool{}
+	ordered := sha256.New()
+	var root, children []time.Duration
+	var items, largest int
+	var generation int64
+	var walk func(runtime.ThreadReadingKey, int) error
+	walk = func(parent runtime.ThreadReadingKey, depth int) error {
+		input := runtime.ThreadReadingPageInput{ThreadID: thread, Parent: parent, Generation: generation, Direction: runtime.ThreadWindowAfter, Limit: 40}
+		for {
+			start := time.Now()
+			page, err := reader.ReadPage(ctx, scope, input)
+			elapsed := time.Since(start)
+			if err != nil {
+				return fmt.Errorf("reading depth=%d parent_digest=%x accepted_items=%d: %w", depth, sha256.Sum256([]byte(parent.ID)), items, err)
+			}
+			if generation == 0 {
+				generation = page.Generation
+			}
+			if page.Generation != generation || generation <= 0 || page.Parent != parent || page.ThreadID != thread || len(page.Nodes) > 40 || page.Next != nil && len(page.Nodes) == 0 {
+				return spi.ErrConflict
+			}
+			if depth == 0 {
+				root = append(root, elapsed)
+			} else {
+				children = append(children, elapsed)
+			}
+			encoded, err := json.Marshal(page)
+			if err != nil {
+				return err
+			}
+			largest = max(largest, len(encoded))
+			if largest > 64<<10 {
+				return spi.ErrConflict
+			}
+			for _, node := range page.Nodes {
+				if seen[node.Key] {
+					return spi.ErrConflict
+				}
+				seen[node.Key] = true
+				switch node.Key.Kind {
+				case runtime.ThreadReadingReceipt:
+					if depth != 0 || node.Receipt == nil || node.Receipt.ID != node.Key.ID || node.Receipt.CanonicalOrdinal == 0 || node.Receipt.Message != "" || node.Item != nil || node.Tool != nil {
+						return spi.ErrConflict
+					}
+				case runtime.ThreadReadingCompaction:
+					if node.Compaction == nil || node.Item != nil || node.Tool != nil {
+						return spi.ErrConflict
+					}
+				case runtime.ThreadReadingItem:
+					if (node.Tool == nil) == (node.Item == nil) {
+						return spi.ErrConflict
+					}
+					fmt.Fprintf(ordered, "%d:", len(node.Key.ID))
+					io.WriteString(ordered, node.Key.ID)
+					items++
+				case runtime.ThreadReadingProcess, runtime.ThreadReadingSequence:
+					if depth >= 2 || node.Item != nil || node.Tool != nil {
+						return spi.ErrConflict
+					}
+					if err := walk(node.Key, depth+1); err != nil {
+						return err
+					}
+				default:
+					return spi.ErrConflict
+				}
+			}
+			if page.Next == nil {
+				break
+			}
+			input.Cursor = page.Next
+		}
+		return nil
+	}
+	if err := walk(runtime.ThreadReadingKey{}, 0); err != nil {
+		return err
+	}
+	p95 := func(values []time.Duration) float64 {
+		if len(values) == 0 {
+			return 0
+		}
+		slices.Sort(values)
+		return float64(values[(95*len(values)+99)/100-1]) / float64(time.Millisecond)
+	}
+	fmt.Printf("thread=%s items=%d sha256=%x root_pages=%d child_pages=%d max_bytes=%d root_p95_ms=%.3f child_p95_ms=%.3f\n", thread, items, ordered.Sum(nil), len(root), len(children), largest, p95(root), p95(children))
+	return nil
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "install": installCommand, "verify-window": verifyWindow}
+	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
 	if len(os.Args) != 4 || commands[os.Args[1]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|install FENCE PRIVATE_DIRECTORY; verify-window INSTALLED_FENCE THREAD_ID")
+		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|install FENCE PRIVATE_DIRECTORY; verify-window INSTALLED_FENCE THREAD_ID")
 		os.Exit(2)
 	}
 	if err := commands[os.Args[1]](ctx, os.Args[2], os.Args[3]); err != nil {

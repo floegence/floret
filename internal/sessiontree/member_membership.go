@@ -10,9 +10,12 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 	"slices"
 	"strings"
+	"time"
 )
 
 type memberWindowDetail struct {
+	Renderer    string              `json:"renderer,omitempty"`
+	Action      string              `json:"action,omitempty"`
 	Hash        string              `json:"hash"`
 	Builtin     session.BuiltinTool `json:"builtin,omitempty"`
 	Facts       ItemRangeFacts      `json:"facts,omitempty"`
@@ -22,8 +25,9 @@ type memberWindowDetail struct {
 	Interaction *contextSourceRef   `json:"interaction,omitempty"`
 }
 
-func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, item ItemMember, hash, last string, create bool) error {
+func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, item ItemMember, hash, last string, create, intermediate bool) error {
 	journal := member.From(tx)
+	var activity ActivityFacts
 	if item.Kind == "tool" {
 		if strings.HasPrefix(item.ID, "hosted:") || item.ActivityStatus == "" || session.IsGoalTool(session.Message{ToolName: item.ToolName, BuiltinTool: item.BuiltinTool}) {
 			item.RangeFacts |= ItemRangeUnknownActivity
@@ -34,10 +38,11 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 			if err != nil {
 				return err
 			}
-			item.RangeFacts = activityRangeFacts(activityFactsFromFields(fields), item.ActivityStatus) | item.RangeFacts&(ItemRangeApproval|ItemRangeInput)
+			activity = activityFactsFromFields(fields)
+			item.RangeFacts = activityRangeFacts(activity, item.ActivityStatus) | item.RangeFacts&(ItemRangeApproval|ItemRangeInput)
 		}
 	}
-	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal}
+	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal, Renderer: activity.Renderer, Action: activity.Action}
 	if item.ActivitySource.ID != "" {
 		detail.Activity = &item.ActivitySource
 	}
@@ -48,7 +53,13 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 	if err != nil {
 		return err
 	}
-	return journal.PutWindow(member.WindowItem{ID: item.ID, First: item.SourceID, Last: last, Role: item.Kind, Tool: item.ToolName, Status: item.ActivityStatus, Hidden: item.Hidden, Summary: raw}, create)
+	nesting := 0
+	if item.Kind == "thinking" || intermediate {
+		nesting = 1
+	} else if item.Kind == "tool" && item.RangeFacts & ^ItemRangeErrorPayload == 0 {
+		nesting = 2
+	}
+	return journal.PutWindow(member.WindowItem{ID: item.ID, First: item.SourceID, Last: last, Role: item.Kind, Tool: item.ToolName, Status: item.ActivityStatus, Hidden: item.Hidden, Nesting: nesting, Summary: raw}, create)
 }
 
 func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) error {
@@ -56,13 +67,57 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 	if err := refreshMemberModelSources(journal, meta.LeafID, nil); err != nil {
 		return err
 	}
-	if err := journal.ClearWindow(); err != nil {
+	if err := journal.StartReadGeneration(); err != nil {
 		return err
 	}
 	var membership ItemMembership
 	hashes := map[string]string{}
 	last := map[string]string{}
+	type execution struct{ turn, run string }
+	pending := map[execution]map[string]bool{}
+	intermediate := map[string]bool{}
+	type accumulatedTurn struct {
+		value    ReadingTurn
+		waits    TurnWaits
+		last     string
+		terminal string
+	}
+	turns := map[string]*accumulatedTurn{}
+	receiptOwner := ""
 	if err := visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, func(entry Entry) error {
+		if isParentReceiptTurnStart(entry) {
+			receiptOwner = entry.TurnID
+		}
+		if err := storeReadingReceipt(journal, entry, receiptOwner); err != nil {
+			return err
+		}
+		if err := observeReadingCompaction(journal, entry); err != nil {
+			return err
+		}
+		state := turns[entry.TurnID]
+		if state == nil && entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted {
+			state = &accumulatedTurn{}
+			turns[entry.TurnID] = state
+		}
+		if state != nil {
+			if windowTurnSource(entry) {
+				at, err := EntryOccurrenceTime(entry)
+				if err != nil {
+					return err
+				}
+				state.waits.Observe(entry, at)
+			}
+			before := state.value
+			if err := state.value.observe(journal, entry, func(start, end time.Time) (int64, error) { return state.waits.Duration(start, end), nil }); err != nil {
+				return err
+			}
+			if before != state.value {
+				state.last = entry.ID
+			}
+			if entry.Type == EntryTurnMarker && state.value.BoundaryDepth == entry.PathDepth {
+				state.terminal = entry.ID
+			}
+		}
 		step, err := membership.Observe(entry, uint64(entry.PathDepth))
 		if err != nil {
 			return err
@@ -78,6 +133,25 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		for _, c := range step.Revealed {
 			last[c.ID] = entry.ID
 		}
+		key := execution{entry.TurnID, entry.RunID}
+		if c := step.Content; c != nil && state != nil && state.value.Segmented && !intermediate[c.Member.ID] {
+			eligible, err := responseHasText(journal, entry)
+			if err != nil {
+				return err
+			}
+			if eligible {
+				if pending[key] == nil {
+					pending[key] = map[string]bool{}
+				}
+				pending[key][c.Member.ID] = true
+			}
+		}
+		if windowResponseBoundary(entry) {
+			for id := range pending[key] {
+				intermediate[id] = true
+			}
+			delete(pending, key)
+		}
 		return nil
 	}); err != nil {
 		if errors.Is(err, errItemMembershipSource) {
@@ -86,7 +160,31 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		return err
 	}
 	for _, item := range membership.Members {
-		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], last[item.ID], true); err != nil {
+		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], last[item.ID], true, intermediate[item.ID]); err != nil {
+			return err
+		}
+		if pending[execution{item.TurnID, item.RunID}][item.ID] {
+			if err := journal.MarkPendingResponse(item.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for turn, state := range turns {
+		if state.value.BoundaryDepth > 0 {
+			terminal, err := memberSourceEntry(ctx, tx, meta, state.terminal)
+			if err != nil {
+				return err
+			}
+			if err := markFinalReadingResponses(ctx, tx, meta, terminal); err != nil {
+				return err
+			}
+		}
+		if err := persistReadingTurn(journal, turn, state.last, state.value); err != nil {
+			return err
+		}
+	}
+	for id, source := range membership.PendingSources {
+		if err := journal.OpenReadingInteraction(id, source); err != nil {
 			return err
 		}
 	}
@@ -102,7 +200,27 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 	if err != nil || !valid {
 		return err
 	}
-	if !projectionCandidate(entry) && !(entry.Type == EntryTurnMarker && entry.TurnStatus == TurnWaiting) {
+	if err := appendReadingReceipt(ctx, tx, meta, entry); err != nil {
+		return err
+	}
+	if err := observeReadingCompaction(journal, entry); err != nil {
+		return err
+	}
+	turn, err := updateReadingTurn(ctx, tx, meta, entry)
+	if err != nil {
+		return err
+	}
+	if entry.Type == EntryTurnMarker && turn.BoundaryDepth > 0 && turn.BoundaryDepth == entry.PathDepth {
+		if err := markFinalReadingResponses(ctx, tx, meta, entry); err != nil {
+			return err
+		}
+	}
+	if windowResponseBoundary(entry) {
+		if err := journal.ConfirmPendingResponses(entry.TurnID, entry.RunID); err != nil {
+			return err
+		}
+	}
+	if !projectionCandidate(entry) && entry.Type != EntryInteractionDone && !(entry.Type == EntryTurnMarker && entry.TurnStatus == TurnWaiting) {
 		return nil
 	}
 	leaf, err := readEntryLocator(tx, meta.ID, entry.ID)
@@ -156,7 +274,17 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 		}
 	}
 	for _, item := range step.Revealed {
-		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], entry.ID, false); err != nil {
+		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], entry.ID, false, false); err != nil {
+			return err
+		}
+	}
+	for id, source := range step.Pending {
+		if err := journal.OpenReadingInteraction(id, source); err != nil {
+			return err
+		}
+	}
+	if step.Resolved != "" {
+		if err := journal.CloseReadingInteraction(step.Resolved); err != nil {
 			return err
 		}
 	}
@@ -164,11 +292,39 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 		if c == nil {
 			continue
 		}
-		if err := storeWindowMember(ctx, tx, meta, c.Member, hashes[c.Member.SourceID], entry.ID, c.New); err != nil {
+		if err := storeWindowMember(ctx, tx, meta, c.Member, hashes[c.Member.SourceID], entry.ID, c.New, false); err != nil {
 			return err
 		}
 	}
+	if step.Content != nil && turn.Segmented {
+		hasText, err := responseHasText(journal, entry)
+		if err != nil || !hasText {
+			return err
+		}
+		return journal.MarkPendingResponse(step.Content.Member.ID)
+	}
 	return nil
+}
+
+func responseHasText(journal *member.Journal, entry Entry) (bool, error) {
+	if entry.Message.Content != "" {
+		return strings.TrimSpace(entry.Message.Content) != "", nil
+	}
+	if entry.bodyFields["content"].Bytes == 0 {
+		return false, nil
+	}
+	event, err := journal.Entry(entry.ID)
+	if err != nil {
+		return false, err
+	}
+	data, err := readMemberEntryData(journal, event)
+	if err != nil {
+		return false, err
+	}
+	if data.Bodies["content"].End > 0 {
+		return data.Text["content"].NonSpace, nil
+	}
+	return strings.TrimSpace(data.Facts.Message.Content) != "", nil
 }
 
 func restoreWindowMember(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, item member.WindowItem) (ItemMember, error) {

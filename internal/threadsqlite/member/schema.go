@@ -14,7 +14,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Format = 2
+const Format = 3
 
 func Definitions() []string {
 	var definitions []string
@@ -46,6 +46,6 @@ func Initialize(ctx context.Context, tx *sql.Tx, store, file [16]byte, thread id
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO floret_thread_header(singleton,store,file,thread,format,read_version) VALUES(1,?,?,?,2,1)`, store[:], file[:], thread.String())
+	_, err := tx.ExecContext(ctx, `INSERT INTO floret_thread_header(singleton,store,file,thread,format,read_version) VALUES(1,?,?,?,?,1)`, store[:], file[:], thread.String(), Format)
 	return err
 }

@@ -71,6 +71,22 @@ func StageMemberReadItems(ctx context.Context, source spi.ReadTx, destination sp
 	return nil
 }
 
+func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error {
+	journal := member.From(tx)
+	if journal == nil {
+		return ErrInvalidThreadAuthority
+	}
+	meta, err := readPublishedThreadMeta(tx, backendDomainV32Format, journal.Thread())
+	if err != nil {
+		return err
+	}
+	if _, err = rebuildCanonicalQuery(ctx, tx, meta); err != nil {
+		return err
+	}
+	_, err = journal.ReadingGeneration()
+	return err
+}
+
 func transferMemberCheckpoints(source spi.ReadTx, target *member.Journal, verify bool) error {
 	thread := target.Thread()
 	todo, hasTodo, err := readThreadTodo(source, thread)

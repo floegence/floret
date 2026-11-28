@@ -199,13 +199,17 @@ func (service *threadRuntimeService) ReadParentEvents(ctx context.Context, in Re
 func publicParentEventPage(threadID identity.ThreadID, page sessiontree.ParentEventPage, full bool) ParentEventPage {
 	result := ParentEventPage{LeafID: page.LeafID, ThreadID: threadID, Events: make([]ParentEvent, 0, len(page.Events)), FirstEventID: page.FirstEventID, LastEventID: page.LastEventID, NextAfterEventID: page.NextAfterEventID, PreviousBeforeEventID: page.PreviousBeforeEventID}
 	for _, event := range page.Events {
-		message := ""
-		if full {
-			message = event.Message
-		}
-		result.Events = append(result.Events, ParentEvent{CanonicalOrdinal: event.CanonicalOrdinal, ID: event.ID, ParentThreadID: identity.ThreadID(event.ParentThreadID), ParentTurnID: identity.TurnID(event.ParentTurnID), SourceThreadID: identity.ThreadID(event.SourceThreadID), SourceTurnID: identity.TurnID(event.SourceTurnID), SourceRunID: identity.RunID(event.SourceRunID), SourceEntryID: event.SourceEntryID, Kind: ParentEventKind(event.Kind), ReasonCode: event.ReasonCode, InteractionID: event.InteractionID, Message: message, ReceivedAt: event.ReceivedAt.UTC().Format("2006-01-02T15:04:05.999999999Z"), Admitted: event.Admitted, Resolved: event.Resolved})
+		result.Events = append(result.Events, publicParentEvent(event, full))
 	}
 	return result
+}
+
+func publicParentEvent(event sessiontree.ParentEventRecord, full bool) ParentEvent {
+	message := ""
+	if full {
+		message = event.Message
+	}
+	return ParentEvent{CanonicalOrdinal: event.CanonicalOrdinal, ID: event.ID, ParentThreadID: identity.ThreadID(event.ParentThreadID), ParentTurnID: identity.TurnID(event.ParentTurnID), SourceThreadID: identity.ThreadID(event.SourceThreadID), SourceTurnID: identity.TurnID(event.SourceTurnID), SourceRunID: identity.RunID(event.SourceRunID), SourceEntryID: event.SourceEntryID, Kind: ParentEventKind(event.Kind), ReasonCode: event.ReasonCode, InteractionID: event.InteractionID, Message: message, ReceivedAt: event.ReceivedAt.UTC().Format("2006-01-02T15:04:05.999999999Z"), Admitted: event.Admitted, Resolved: event.Resolved}
 }
 
 func (service *threadRuntimeService) parentEventView(ctx context.Context, threadID identity.ThreadID) (*ParentEventPage, error) {

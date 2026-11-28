@@ -81,6 +81,8 @@ func queryDigest(scope threadquery.Scope, input any) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
+
+func QueryScopeDigest(scope threadquery.Scope) string { return queryDigest(scope, nil) }
 func (idx *querySnapshots) dropSnapshot(id string) {
 	if s := idx.snapshots[id]; s != nil {
 		idx.snapshotBytes -= s.bytes

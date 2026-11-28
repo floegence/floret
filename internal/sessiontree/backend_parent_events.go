@@ -22,11 +22,15 @@ type parentEventProjectionState struct {
 	ordinal      uint64
 }
 
+func isParentReceiptTurnStart(entry Entry) bool {
+	return entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] != TurnKindContextCompaction
+}
+
 func (projection *parentEventProjectionState) observe(entry Entry) error {
 	projection.ordinal++
 	switch entry.Type {
 	case EntryTurnMarker:
-		if entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] != TurnKindContextCompaction {
+		if isParentReceiptTurnStart(entry) {
 			projection.parentTurnID = entry.TurnID
 		}
 	case EntryParentEvent:

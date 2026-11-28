@@ -1,0 +1,79 @@
+package member
+
+import (
+	"errors"
+	"github.com/floegence/floret/v7/storage/spi"
+)
+
+func (journal *Journal) AdmitReadingReceipts(entry, first, last string) error {
+	if journal.readOnly || entry == "" || first == "" || last == "" {
+		return spi.ErrInvalidArgument
+	}
+	table := journal.database + "read_items"
+	reading := ` FROM ` + table + ` WHERE ` + journal.nodeScope() + ` AND node_kind='receipt'`
+	var start, end, seq int64
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT (SELECT first_seq`+reading+` AND item_id=?),(SELECT first_seq`+reading+` AND item_id=?),seq FROM `+journal.database+`history_events WHERE event_id=?`, first, last, entry).Scan(&start, &end, &seq)
+	if err != nil || start > end || end >= seq {
+		return errors.Join(ErrContentIntegrity, err)
+	}
+	var claimed bool
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1`+reading+` AND first_seq BETWEEN ? AND ? AND status!='received')`, start, end).Scan(&claimed); err != nil || claimed {
+		return errors.Join(ErrContentIntegrity, err)
+	}
+	revision, err := journal.writeRevision()
+	if err != nil {
+		return err
+	}
+	_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` SET status='admitted',last_seq=?,source_rev=? WHERE `+journal.nodeScope()+` AND node_kind='receipt' AND first_seq BETWEEN ? AND ?`, seq, revision, start, end)
+	return err
+}
+
+func (journal *Journal) OpenReadingInteraction(id, source string) error {
+	if journal.readOnly || id == "" || source == "" {
+		return spi.ErrInvalidArgument
+	}
+	revision, err := journal.writeRevision()
+	if err != nil {
+		return err
+	}
+	_, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,at_ns,fold_flags,summary) SELECT read_gen,'pending','pending',?,entry.entry_no,entry.seq,entry.seq,?,entry.turn_id,entry.at_ns,0,x'7b7d' FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING`, id, revision, source)
+	return err
+}
+
+func (journal *Journal) CloseReadingInteraction(id string) error {
+	if journal.readOnly || id == "" {
+		return spi.ErrInvalidArgument
+	}
+	_, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=?`, id)
+	return err
+}
+
+func (journal *Journal) ReceiptPendingInteraction(turn, id string) (bool, error) {
+	var pending bool
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1 FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=? AND turn_id=?)`, id, turn).Scan(&pending)
+	return pending, err
+}
+
+func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status string, summary []byte) error {
+	if journal.readOnly || !key.valid() || key.Kind != "compaction" && key.Kind != "receipt" || entry == "" {
+		return spi.ErrInvalidArgument
+	}
+	revision, err := journal.writeRevision()
+	if err != nil {
+		return err
+	}
+	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,status,fold_flags,summary) SELECT read_gen,'node',?,?,entry.entry_no,entry.seq,entry.seq,?,nullif(?,''),nullif(?,''),entry.at_ns,?,0,? FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO UPDATE SET last_seq=excluded.last_seq,source_rev=excluded.source_rev,summary=excluded.summary,status=excluded.status WHERE turn_id IS excluded.turn_id AND run_id IS excluded.run_id AND last_seq<=excluded.last_seq`, key.Kind, key.ID, revision, turn, run, status, summary, entry)
+	return oneNodeChanged(result, err)
+}
+
+func (journal *Journal) SettleCompactions(entry, turn, run, status string) error {
+	if journal.readOnly || entry == "" || status != "cancelled" && status != "failed" {
+		return spi.ErrInvalidArgument
+	}
+	revision, err := journal.writeRevision()
+	if err != nil {
+		return err
+	}
+	_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`read_items SET last_seq=(SELECT seq FROM `+journal.database+`history_events WHERE event_id=?),status=?,source_rev=? WHERE `+journal.nodeScope()+` AND node_kind='compaction' AND turn_id=? AND run_id=? AND status='running'`, entry, status, revision, turn, run)
+	return err
+}

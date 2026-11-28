@@ -88,9 +88,6 @@ func (repo *BackendRepo) prepareMemberQuery(ctx context.Context, thread string, 
 		if now != revision {
 			return spi.ErrConflict
 		}
-		if err := journal.RemoveQueryItems(); err != nil {
-			return err
-		}
 		if err := rebuildMemberWindow(ctx, tx, meta); err != nil {
 			return err
 		}

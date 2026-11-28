@@ -60,7 +60,7 @@ func OpenJournal(ctx context.Context, tx *sql.Tx, thread identity.ThreadID, rela
 		database = "floret_related."
 	}
 	var valid bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+database+`floret_thread_header WHERE singleton=1 AND format=2 AND thread=?)`, thread.String()).Scan(&valid); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+database+`floret_thread_header WHERE singleton=1 AND format=? AND thread=?)`, Format, thread.String()).Scan(&valid); err != nil {
 		return nil, err
 	}
 	if !valid {

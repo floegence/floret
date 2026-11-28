@@ -306,7 +306,11 @@ func (projection *threadItemProjection) append(entries []sessiontree.Entry, anch
 							previous.Sources = append(previous.Sources, publicprovider.Source(source))
 						}
 						if facts, ok := entry.ProjectedText["content"]; ok {
+							if !previous.textOmitted {
+								previous.textSummary, previous.textSummaryTail = canonicalTextSummary("", previous.Text, false)
+							}
 							buffer.appendFacts(facts)
+							buffer.text.Reset()
 							part, tail := facts.Prefix, facts.PrefixHasTail
 							if previous.textSummary == "" {
 								part, tail = facts.Summary, facts.SummaryHasTail
@@ -316,7 +320,13 @@ func (projection *threadItemProjection) append(entries []sessiontree.Entry, anch
 							previous.Text, previous.textOmitted, previous.textBytes, previous.textNonSpace = "", true, buffer.bytes, buffer.nonSpace
 						} else {
 							buffer.append(entry.Message.Content)
-							previous.Text = buffer.text.String()
+							if previous.textOmitted && !projection.metadataOnly {
+								previous.textSummary, previous.textSummaryTail = canonicalTextSummary(previous.textSummary, entry.Message.Content, previous.textSummaryTail)
+								previous.Text, previous.textBytes, previous.textNonSpace = "", buffer.bytes, buffer.nonSpace
+								buffer.text.Reset()
+							} else {
+								previous.Text = buffer.text.String()
+							}
 						}
 						if projection.metadataOnly {
 							previous.textOmitted, previous.textBytes, previous.textNonSpace = true, buffer.bytes, buffer.nonSpace

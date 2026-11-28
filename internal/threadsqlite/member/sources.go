@@ -18,6 +18,7 @@ const (
 )
 
 type SourceSelection struct {
+	StartedOnly             bool
 	Flag                    int64
 	Turn, Run, Output, Call string
 	Kinds                   []string
@@ -30,6 +31,9 @@ func (journal *Journal) Sources(input SourceSelection, through int, visit func(E
 	}
 	where := []string{"item.entry_no<=?"}
 	args := []any{through}
+	if input.StartedOnly {
+		where = append(where, `item.kind='turn_marker' AND item.turn_marker='started'`)
+	}
 	if input.Flag != 0 {
 		switch input.Flag {
 		case WindowTurn, WindowGoal, WindowContext, WindowModel, WindowInteraction, WindowResponse, WindowSummary:

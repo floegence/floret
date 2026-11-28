@@ -127,3 +127,53 @@ func TestMemberHostReadingWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestMemberHostReadingPages(t *testing.T) {
+	fixture := newOutputRuntimeFixtureWithStorage(t, true, tools.Result{Text: "running"}, storage.ThreadSQLite)
+	thread := fixture.binding.ThreadID
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
+	reader := fixture.service.(runtime.ThreadReadingPageReader)
+	input := runtime.ThreadReadingPageInput{ThreadID: thread, Direction: runtime.ThreadWindowBefore, Limit: 1}
+	page, err := reader.ReadPage(t.Context(), scope, input)
+	if err != nil || len(page.Nodes) != 1 || page.Next == nil || page.Nodes[0].Item == nil || page.Nodes[0].Item.Text != "Observed." {
+		t.Fatalf("tail: %+v %v", page, err)
+	}
+	turn := page.Turns[page.Nodes[0].TurnID]
+	if turn == nil || turn.Outcome != runtime.TurnOutcomeCompleted || turn.StartedAt.IsZero() || turn.EndedAt.IsZero() || turn.RunID != page.Nodes[0].RunID || turn.WaitingMS+turn.WorkDurationMS != turn.ElapsedMS {
+		t.Fatalf("terminal page facts: %+v", turn)
+	}
+	input.Cursor = page.Next
+	other := threadquery.Scope{Authority: "different-reader", ThreadIDs: []identity.ThreadID{thread}}
+	if _, err := reader.ReadPage(t.Context(), other, input); !errors.Is(err, threadquery.ErrCursorInvalid) {
+		t.Fatal("cross-authority cursor", err)
+	}
+	if _, err := reader.ReadPage(t.Context(), threadquery.Scope{Authority: "reader"}, input); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatal("revocation", err)
+	}
+	page, err = reader.ReadPage(t.Context(), scope, input)
+	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Key.Kind != runtime.ThreadReadingProcess || page.Nodes[0].ToolCount != 1 || page.Nodes[0].Tool != nil || page.Nodes[0].Item != nil {
+		t.Fatalf("process: %+v %v", page, err)
+	}
+	input.Generation, input.Parent = page.Generation, page.Nodes[0].Key
+	if _, err := reader.ReadPage(t.Context(), scope, input); !errors.Is(err, threadquery.ErrCursorInvalid) {
+		t.Fatal("cross-parent cursor", err)
+	}
+	input.Cursor = nil
+	page, err = reader.ReadPage(t.Context(), scope, input)
+	if err != nil || len(page.Nodes) != 1 || page.Next != nil || page.Nodes[0].Tool == nil || page.Nodes[0].Tool.Name == "" || page.Nodes[0].Item != nil {
+		t.Fatalf("tool title: %+v %v", page, err)
+	}
+	key := page.Nodes[0].Key
+	location, err := reader.LocateReadingNode(t.Context(), scope, thread, key)
+	if err != nil || len(location.Ancestors) != 1 || location.Ancestors[0] != input.Parent {
+		t.Fatal("locate", location, err)
+	}
+	input.StartAt = &key
+	for _, direction := range []runtime.ThreadWindowDirection{runtime.ThreadWindowBefore, runtime.ThreadWindowAfter} {
+		input.Direction = direction
+		page, err = reader.ReadPage(t.Context(), scope, input)
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Key != key {
+			t.Fatal("inclusive anchor", direction, page, err)
+		}
+	}
+}

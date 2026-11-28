@@ -263,6 +263,10 @@ func memberPathEntry(journal *member.Journal, event member.EntryEvent) (Entry, e
 	if err != nil {
 		return Entry{}, err
 	}
+	return memberPathEntryData(journal, event, data)
+}
+
+func memberPathEntryData(journal *member.Journal, event member.EntryEvent, data *memberEntryData) (Entry, error) {
 	entry, err := memberEntryHeader(journal, event, data)
 	if err != nil {
 		return Entry{}, err
@@ -310,7 +314,12 @@ func readMemberProjectionField(journal *member.Journal, id string, source Canoni
 		}
 		return content.String(), nil
 	}
+	return inlineMemberProjectionField(data, source)
+}
+
+func inlineMemberProjectionField(data *memberEntryData, source CanonicalField) (string, error) {
 	value := data.ActivityJSON
+	var err error
 	if source.Field != "activity_json" {
 		value, err = canonicalFieldValue(data.Facts, source.Field)
 	}

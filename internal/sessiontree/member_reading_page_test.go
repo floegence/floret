@@ -1,0 +1,194 @@
+package sessiontree
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
+)
+
+func TestMemberReadingPageAtPublishedGeneration(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendMessage := func(content string) Entry {
+		t.Helper()
+		entry, err := repo.Append(ctx, Entry{ThreadID: "thread", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: content}}, AppendOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+	first := appendMessage("first page, complete")
+	second := appendMessage(strings.Repeat("large ", 2048))
+	input := ReadingPageOptions{ThreadID: "thread", Limit: 1}
+	fields := func(source PathMetadata, _ bool) []string { return []string{"content"} }
+	page, err := repo.ReadNodePage(ctx, input, fields)
+	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != first.ID || page.Generation < 1 || len(page.Entries) != 1 || page.Entries[0].Entry.Message.Content != first.Message.Content {
+		t.Fatalf("first page: %+v, %v", page, err)
+	}
+	appendMessage("new append")
+	input.Anchor, input.Generation = &member.NodeKey{Kind: "item", ID: first.ID}, page.Generation
+	page, err = repo.ReadNodePage(ctx, input, fields)
+	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != second.ID || len(page.Entries) != 1 || page.Entries[0].Entry.Message.Content != "" || page.Entries[0].Entry.ProjectedText["content"].Bytes != len(second.Message.Content) {
+		t.Fatalf("continuation: %+v, %v", page, err)
+	}
+	if err := repo.prepareMemberQuery(ctx, "thread", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ReadNodePage(ctx, input, fields); !errors.Is(err, spi.ErrConflict) {
+		t.Fatalf("stale generation: %v", err)
+	}
+}
+
+func TestMemberReadingTurnOutcomeMatchesAfterRebuild(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "history"}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	appendEntry := func(entry Entry, second int) {
+		t.Helper()
+		entry.ThreadID = "history"
+		entry.TurnID = "turn"
+		entry.RunID = "execution"
+		if entry.Metadata == nil {
+			entry.Metadata = map[string]string{}
+		}
+		entry.Metadata[OccurrenceTimeMetadataKey] = start.Add(time.Duration(second) * time.Second).Format(time.RFC3339Nano)
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{ID: "start", Type: EntryTurnMarker, TurnStatus: TurnStarted}, 0)
+	appendEntry(Entry{ID: "prompt", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "history"}}, 1)
+	read := func() ReadingTurn {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "history", Limit: 40}, func(PathMetadata, bool) []string { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Turns["turn"]
+	}
+	if turn := read(); turn.Status != "running" || !turn.Ended.IsZero() {
+		t.Fatal("unsealed turn", turn)
+	}
+	appendEntry(Entry{ID: "abort", Type: EntryTurnMarker, TurnStatus: TurnAborted, Metadata: map[string]string{"recoverable": "true", "failure_reason": "connection lost"}}, 70)
+	for _, rebuild := range []bool{false, true} {
+		if rebuild {
+			if err := repo.prepareMemberQuery(ctx, "history", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		turn := read()
+		if turn.Status != "interrupted" || !turn.Diagnostic || turn.Run != "execution" || !turn.Started.Equal(start) || turn.Ended.Sub(turn.Started) != 70*time.Second || turn.WaitingMS != 0 {
+			t.Fatalf("rebuilt=%t facts=%+v", rebuild, turn)
+		}
+	}
+}
+
+func TestReadingCompactionKeepsItsOriginalPosition(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry, id string) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compaction, err := NewThreadContextCompactionEntry(ThreadContextCompaction{ThreadID: "thread", TurnID: "turn", RunID: "run", OperationID: "operation", RequestID: "request", Phase: "start", Status: "running"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnStarted}, "start")
+	appendEntry(Entry{Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "prompt"}}, "prompt")
+	appendEntry(compaction, "compaction-start")
+	appendEntry(Entry{Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "answer", ContentSourceID: "answer"}}, "last-message")
+	read := func(status string) {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].Kind != "compaction" || page.Nodes[1].ID != "operation" || page.Nodes[1].Compaction == nil || page.Nodes[1].Compaction.Status != status || page.Nodes[2].ID != "answer" {
+			t.Fatalf("%s: %+v, %v", status, page.Nodes, err)
+		}
+	}
+	read("running")
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnCompleted}, "end")
+	read("failed")
+	if err := repo.prepareMemberQuery(ctx, "thread", true); err != nil {
+		t.Fatal(err)
+	}
+	read("failed")
+}
+
+func TestMemberReadingIntermediateOwnership(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry, run string) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", run
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{ID: "start", Type: EntryTurnMarker, TurnStatus: TurnStarted, Metadata: map[string]string{ResponseSegmentsMetadataKey: "1"}}, "run")
+	appendEntry(Entry{ID: "question", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "request"}}, "run")
+	assistant := func(id string, run string) {
+		appendEntry(Entry{ID: id, Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: id}}, run)
+	}
+	assistant("intermediate", "run")
+	appendEntry(Entry{ID: "follow-up", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "one more thing"}}, "run")
+	assistant("other-run", "another")
+	appendEntry(Entry{ID: "call", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolName: "inspect", ToolCallID: "call"}}, "run")
+	assistant("answer", "run")
+	assistant("answer-tail", "run")
+	for _, refs := range []string{`["other-run"]`, `["intermediate"]`, `["follow-up"]`, `["answer-tail","answer"]`} {
+		_, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryTurnMarker, TurnStatus: TurnCompleted, Metadata: map[string]string{FinalResponseEntriesMetadataKey: refs}}, AppendOptions{})
+		if !errors.Is(err, ErrFinalResponseOwnership) {
+			t.Fatalf("accepted invalid final response %s: %v", refs, err)
+		}
+	}
+	appendEntry(Entry{ID: "end", Type: EntryTurnMarker, TurnStatus: TurnCompleted, Metadata: map[string]string{FinalResponseEntriesMetadataKey: `["answer","answer-tail"]`}}, "run")
+	for _, rebuild := range []bool{false, true} {
+		if rebuild {
+			if err := repo.prepareMemberQuery(ctx, "thread", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		input := ReadingPageOptions{ThreadID: "thread", Limit: 40}
+		fields := func(source PathMetadata, _ bool) []string {
+			if len(source.Bodies) > 0 {
+				return []string{"content"}
+			}
+			return nil
+		}
+		page, err := repo.ReadNodePage(ctx, input, fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Nodes) != 7 || page.Nodes[0].ID != "question" || page.Nodes[1].Kind != "process" || page.Nodes[2].ID != "follow-up" || page.Nodes[3].Role != "assistant" || page.Nodes[3].Run != "another" || page.Nodes[4].Kind != "process" || page.Nodes[5].Role != "assistant" {
+			t.Fatalf("rebuilt=%t: roots %+v", rebuild, page.Nodes)
+		}
+		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || page.Nodes[5].FinalDepth != boundary || page.Nodes[6].FinalDepth != boundary || page.Nodes[3].FinalDepth != 0 {
+			t.Fatalf("final boundary %d: %+v", boundary, page.Nodes)
+		}
+		input.Parent = page.Nodes[1].NodeKey
+		child, err := repo.ReadNodePage(ctx, input, fields)
+		if err != nil || len(child.Nodes) != 1 || child.Nodes[0].Role != "assistant" || len(child.Entries) != 1 || child.Entries[0].Entry.Message.Content != "intermediate" {
+			t.Fatal("confirmed intermediate", child, err)
+		}
+	}
+}
