@@ -23,12 +23,13 @@ import (
 // Version pins canonical sources or the immediate resident node shape.
 // Resident strings have separately frozen SourceIDs independent of live growth.
 type ThreadActivityStructureInput struct {
-	ThreadID identity.ThreadID `json:"thread_id"`
-	ItemID   string            `json:"item_id"`
-	Path     string            `json:"path"`
-	Version  string            `json:"version"`
-	Offset   int               `json:"offset"`
-	Limit    int               `json:"limit"`
+	Reading  *ThreadReadingVersion `json:"reading,omitempty"`
+	ThreadID identity.ThreadID     `json:"thread_id"`
+	ItemID   string                `json:"item_id"`
+	Path     string                `json:"path"`
+	Version  string                `json:"version"`
+	Offset   int                   `json:"offset"`
+	Limit    int                   `json:"limit"`
 }
 
 // ThreadActivityField describes a scalar or a bounded child collection. String
@@ -165,14 +166,14 @@ func (service *threadRuntimeService) ActivityStructure(ctx context.Context, scop
 	// The actor owns live presentation. Canonical item/field reads use source
 	// locators directly and never rebuild the complete tool dependency closure.
 	if reader, ok := service.host.store.repo.(sessiontree.ItemActivityReader); ok {
-		resident, err := service.residentActivityItem(ctx, input.ThreadID, input.ItemID)
+		resident, err := service.uncommittedActivityItem(ctx, input.ThreadID, input.ItemID, input.Reading)
 		if err != nil {
 			return ThreadActivityStructurePage{}, err
 		}
 		if resident != nil {
 			return service.residentActivityStructure(ctx, *resident, input, limit)
 		}
-		page, err := reader.ItemActivityStructure(ctx, sessiontree.ItemActivityInput{ThreadID: input.ThreadID.String(), ItemID: input.ItemID, Path: input.Path, Version: input.Version, Offset: input.Offset, Limit: limit})
+		page, err := reader.ItemActivityStructure(ctx, sessiontree.ItemActivityInput{Reading: input.Reading.memberVersion(), ThreadID: input.ThreadID.String(), ItemID: input.ItemID, Path: input.Path, Version: input.Version, Offset: input.Offset, Limit: limit})
 		if !errors.Is(err, sessiontree.ErrUnsupportedStoreCapability) {
 			if err != nil {
 				return ThreadActivityStructurePage{}, activityReadError(err)
@@ -183,6 +184,9 @@ func (service *threadRuntimeService) ActivityStructure(ctx context.Context, scop
 			}
 			return boundActivityStructurePage(result)
 		}
+	}
+	if input.Reading != nil {
+		return ThreadActivityStructurePage{}, ErrUnsupportedStoreCapability
 	}
 	item, err := service.activitySourceItem(ctx, scope, input)
 	if err != nil {
@@ -339,6 +343,9 @@ func activityTextExtent(source string) *ThreadActivityTextExtent {
 	return &ThreadActivityTextExtent{StartBytes: start, EndBytes: start + len(strings.TrimSpace(source))}
 }
 func activityReadError(err error) error {
+	if errors.Is(err, spi.ErrConflict) {
+		return threadquery.ErrCursorInvalid
+	}
 	if errors.Is(err, spi.ErrInvalidArgument) {
 		return threadquery.ErrInvalidQuery
 	}
@@ -346,6 +353,13 @@ func activityReadError(err error) error {
 		return threadquery.ErrRecordUnavailable
 	}
 	return runtimeHostError(err)
+}
+
+func (service *threadRuntimeService) uncommittedActivityItem(ctx context.Context, thread identity.ThreadID, item string, reading *ThreadReadingVersion) (*ThreadItem, error) {
+	if reading != nil {
+		return nil, nil
+	}
+	return service.residentActivityItem(ctx, thread, item)
 }
 
 // Capture the immutable resident pointer while holding only the actor. Storage

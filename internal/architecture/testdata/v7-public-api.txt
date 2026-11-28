@@ -1515,6 +1515,7 @@ field ThreadActivityFieldChunk.Bytes int tag="json:\"bytes\""
 field ThreadActivityFieldChunk.OffsetBytes int tag="json:\"offset_bytes\""
 field ThreadActivityFieldChunk.Text string tag="json:\"text\""
 type ThreadActivityFieldInput struct
+field ThreadActivityFieldInput.Reading *github.com/floegence/floret/v7/runtime.ThreadReadingVersion tag="json:\"reading,omitempty\""
 field ThreadActivityFieldInput.AlignStart bool tag="json:\"align_start,omitempty\""
 field ThreadActivityFieldInput.SourceID string tag="json:\"source_id,omitempty\""
 field ThreadActivityFieldInput.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id,omitempty\""
@@ -1529,6 +1530,7 @@ field ThreadActivityFieldInput.LimitBytes int tag="json:\"limit_bytes\""
 type ThreadActivityFieldReader interface interface{ReadActivityField(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadActivityFieldInput) (github.com/floegence/floret/v7/runtime.ThreadActivityFieldChunk, error)}
 const ThreadActivityIdle github.com/floegence/floret/v7/runtime.ThreadActivity = "idle"
 type ThreadActivityStructureInput struct
+field ThreadActivityStructureInput.Reading *github.com/floegence/floret/v7/runtime.ThreadReadingVersion tag="json:\"reading,omitempty\""
 field ThreadActivityStructureInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadActivityStructureInput.ItemID string tag="json:\"item_id\""
 field ThreadActivityStructureInput.Path string tag="json:\"path\""
@@ -1568,6 +1570,7 @@ field ThreadActivityValue.Path string tag="json:\"path\""
 field ThreadActivityValue.Value encoding/json.RawMessage tag="json:\"value\""
 field ThreadActivityValue.TextFields []github.com/floegence/floret/v7/runtime.ThreadActivityField tag="json:\"text_fields,omitempty\""
 type ThreadActivityValueInput struct
+field ThreadActivityValueInput.Reading *github.com/floegence/floret/v7/runtime.ThreadReadingVersion tag="json:\"reading,omitempty\""
 field ThreadActivityValueInput.Fields []string tag="json:\"fields,omitempty\""
 field ThreadActivityValueInput.TextFields []string tag="json:\"text_fields,omitempty\""
 field ThreadActivityValueInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
@@ -1874,6 +1877,7 @@ field ThreadItemTextChunk.ThroughBytes int tag="json:\"through_bytes\""
 field ThreadItemTextChunk.OffsetBytes int tag="json:\"offset_bytes\""
 field ThreadItemTextChunk.Text string tag="json:\"text\""
 type ThreadItemTextInput struct
+field ThreadItemTextInput.Reading *github.com/floegence/floret/v7/runtime.ThreadReadingVersion tag="json:\"reading,omitempty\""
 field ThreadItemTextInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadItemTextInput.ItemID string tag="json:\"item_id\""
 field ThreadItemTextInput.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id,omitempty\""
@@ -1994,6 +1998,7 @@ field ThreadReadingMessage.Body *github.com/floegence/floret/v7/runtime.ThreadIt
 field ThreadReadingMessage.OutputStartedAt *time.Time tag="json:\"output_started_at,omitempty\""
 field ThreadReadingMessage.OutputEndedAt *time.Time tag="json:\"output_ended_at,omitempty\""
 type ThreadReadingMessageDetails struct
+field ThreadReadingMessageDetails.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id,omitempty\""
 field ThreadReadingMessageDetails.Goal *github.com/floegence/floret/v7/runtime.ThreadGoalChange tag="json:\"goal,omitempty\""
 field ThreadReadingMessageDetails.Steering *github.com/floegence/floret/v7/runtime.ThreadSteering tag="json:\"steering,omitempty\""
 field ThreadReadingMessageDetails.Sources []github.com/floegence/floret/v7/provider.Source tag="json:\"sources,omitempty\""
@@ -2051,6 +2056,10 @@ field ThreadReadingTurn.WaitingMS int64 tag="json:\"waiting_ms\""
 field ThreadReadingTurn.ElapsedMS int64 tag="json:\"elapsed_ms\""
 field ThreadReadingTurn.WorkDurationMS int64 tag="json:\"work_duration_ms\""
 field ThreadReadingTurn.FinalBoundaryComplete bool tag="json:\"final_boundary_complete,omitempty\""
+type ThreadReadingVersion struct
+field ThreadReadingVersion.Parent github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"parent\""
+field ThreadReadingVersion.Generation int64 tag="json:\"generation\""
+field ThreadReadingVersion.Revision int64 tag="json:\"revision\""
 type ThreadReferenceAttachmentReader interface interface{ReadReferenceAttachments(context.Context, github.com/floegence/floret/v7/identity.ThreadID) ([]github.com/floegence/floret/v7/runtime.MessageAttachment, error)}
 type ThreadResumer interface interface{Resume(context.Context, github.com/floegence/floret/v7/runtime.ResumeThreadInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error)}
 type ThreadRunPhase string

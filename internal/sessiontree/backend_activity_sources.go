@@ -301,9 +301,27 @@ func effectiveStoredActivityFields(ctx context.Context, tx spi.ReadTx, meta Thre
 }
 
 type ItemActivityInput struct {
+	Reading                         *memberdb.NodeVersion
 	ThreadID, ItemID, Path, Version string
 	Offset, Limit                   int
 }
+
+func versionedActivityMember(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, id string, version *memberdb.NodeVersion) (ItemMember, error) {
+	if version != nil {
+		journal := memberdb.From(tx)
+		if journal == nil {
+			return ItemMember{}, ErrUnsupportedStoreCapability
+		}
+		if err := journal.VerifyNodeVersion(memberdb.NodeKey{Kind: "item", ID: id}, *version); err != nil {
+			if errors.Is(err, spi.ErrNotFound) {
+				return ItemMember{}, ErrEntryNotFound
+			}
+			return ItemMember{}, err
+		}
+	}
+	return itemActivityMember(ctx, tx, meta, id)
+}
+
 type ItemActivityPage struct {
 	Member  ItemMember
 	Version string
@@ -382,7 +400,7 @@ func (repo *BackendRepo) ItemActivityStructure(ctx context.Context, input ItemAc
 	err := repo.withActivityDetailPreparation(ctx, input.ThreadID, func() error {
 		return repo.canonicalThreadView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
 			tx = newProjectionSourceTx(tx)
-			member, err := itemActivityMember(ctx, tx, meta, input.ItemID)
+			member, err := versionedActivityMember(ctx, tx, meta, input.ItemID, input.Reading)
 			if err != nil {
 				return err
 			}
@@ -414,7 +432,7 @@ func (repo *BackendRepo) ReadItemActivityField(ctx context.Context, itemID strin
 	err := repo.withActivityDetailPreparation(ctx, input.ThreadID, func() error {
 		return repo.canonicalThreadView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
 			tx = newProjectionSourceTx(tx)
-			member, err := itemActivityMember(ctx, tx, meta, itemID)
+			member, err := versionedActivityMember(ctx, tx, meta, itemID, input.Reading)
 			if err != nil {
 				return err
 			}

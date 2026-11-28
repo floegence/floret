@@ -12,6 +12,7 @@ import (
 )
 
 type ItemActivityValueInput struct {
+	Reading                    *memberdb.NodeVersion
 	Fields                     []string
 	TextFields                 []string
 	ThreadID, ItemID, Path     string
@@ -41,7 +42,7 @@ func (repo *BackendRepo) ReadItemActivityValue(ctx context.Context, input ItemAc
 	err = repo.withActivityDetailPreparation(ctx, input.ThreadID, func() error {
 		return repo.canonicalThreadView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
 			tx = newProjectionSourceTx(tx)
-			member, err := itemActivityMember(ctx, tx, meta, input.ItemID)
+			member, err := versionedActivityMember(ctx, tx, meta, input.ItemID, input.Reading)
 			if err != nil {
 				return err
 			}

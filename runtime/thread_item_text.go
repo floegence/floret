@@ -15,15 +15,16 @@ import (
 // freezes a live extent; zero requests the current extent. Callers authorize
 // every read, and must discard chunks if the source identity changes.
 type ThreadItemTextInput struct {
-	ThreadID     identity.ThreadID `json:"thread_id"`
-	ItemID       string            `json:"item_id"`
-	RunID        identity.RunID    `json:"run_id,omitempty"`
-	SourceID     string            `json:"source_id,omitempty"`
-	EntryID      string            `json:"entry_id,omitempty"`
-	Field        ThreadBodyField   `json:"field"`
-	ThroughBytes int               `json:"through_bytes,omitempty"`
-	OffsetBytes  int               `json:"offset_bytes"`
-	LimitBytes   int               `json:"limit_bytes,omitempty"`
+	Reading      *ThreadReadingVersion `json:"reading,omitempty"`
+	ThreadID     identity.ThreadID     `json:"thread_id"`
+	ItemID       string                `json:"item_id"`
+	RunID        identity.RunID        `json:"run_id,omitempty"`
+	SourceID     string                `json:"source_id,omitempty"`
+	EntryID      string                `json:"entry_id,omitempty"`
+	Field        ThreadBodyField       `json:"field"`
+	ThroughBytes int                   `json:"through_bytes,omitempty"`
+	OffsetBytes  int                   `json:"offset_bytes"`
+	LimitBytes   int                   `json:"limit_bytes,omitempty"`
 }
 
 // ThreadItemTextChunk contains at most 16 KiB exact presentation text and 64 KiB
@@ -60,7 +61,7 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 	if input.OffsetBytes < 0 || input.ThroughBytes < 0 || limit < utf8.UTFMax || limit > 16<<10 {
 		return empty, threadquery.ErrInvalidQuery
 	}
-	item, err := service.detailSourceItem(ctx, scope, ThreadItemBodyInput{ThreadID: input.ThreadID, ItemID: input.ItemID})
+	item, err := service.itemTextSource(ctx, scope, input)
 	if err != nil {
 		return empty, err
 	}
@@ -111,4 +112,27 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 		}
 		result.Text, _ = boundedThreadText(result.Text, len(result.Text)/2)
 	}
+}
+
+func (service *threadRuntimeService) itemTextSource(ctx context.Context, scope threadquery.Scope, input ThreadItemTextInput) (ThreadItem, error) {
+	version := input.Reading
+	if version == nil {
+		return service.detailSourceItem(ctx, scope, ThreadItemBodyInput{ThreadID: input.ThreadID, ItemID: input.ItemID})
+	}
+	if version.Generation < 1 || version.Revision < 1 || input.ItemID == "" {
+		return ThreadItem{}, threadquery.ErrInvalidQuery
+	}
+	key := ThreadReadingKey{Kind: ThreadReadingItem, ID: input.ItemID}
+	source, _, err := service.readingSource(ctx, scope, ThreadReadingPageInput{ThreadID: input.ThreadID, Parent: version.Parent, Generation: version.Generation, StartAt: &key, Direction: ThreadWindowAfter, Limit: 1})
+	if err != nil {
+		return ThreadItem{}, err
+	}
+	if len(source.Nodes) != 1 || source.Nodes[0].Kind != string(key.Kind) || source.Nodes[0].ID != key.ID || source.Nodes[0].Role == "tool" || source.Nodes[0].Revision != version.Revision {
+		return ThreadItem{}, threadquery.ErrRecordUnavailable
+	}
+	items, err := readingItems(ctx, source)
+	if err != nil {
+		return ThreadItem{}, err
+	}
+	return committedReadingItem(items, source.Nodes[0], source.LeafID)
 }

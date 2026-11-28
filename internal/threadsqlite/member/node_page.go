@@ -14,6 +14,34 @@ type NodeKey struct {
 	ID   string
 }
 
+type NodeVersion struct {
+	Parent               NodeKey
+	Generation, Revision int64
+}
+
+func (journal *Journal) VerifyNodeVersion(key NodeKey, version NodeVersion) error {
+	if !key.valid() || version.Generation < 1 || version.Revision < 1 {
+		return spi.ErrInvalidArgument
+	}
+	parent, err := version.Parent.parentKey()
+	if err != nil {
+		return err
+	}
+	generation, err := journal.ReadingGeneration()
+	if err != nil {
+		return err
+	}
+	if generation != version.Generation {
+		return spi.ErrConflict
+	}
+	var revision int64
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT source_rev FROM `+journal.database+`read_items WHERE generation=? AND view_kind='node' AND node_kind=? AND item_id=? AND parent_key=? AND fold_flags=0`, generation, key.Kind, key.ID, parent).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && revision != version.Revision {
+		return spi.ErrNotFound
+	}
+	return err
+}
+
 func (key NodeKey) valid() bool {
 	return key.ID != "" && (key.Kind == "item" || key.Kind == "process" || key.Kind == "sequence" || key.Kind == "compaction" || key.Kind == "receipt")
 }

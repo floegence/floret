@@ -32,7 +32,12 @@ its selected content independently of subsequent source appends or deletion.
 The reading index clusters immediate siblings together. The node page reads
 only the requested parent and its visible canonical message sources. Query
 entities and turn facts remain separate row types; the index does not store a
-message body or a client's disclosure state. The fixed fence rejects prior
+message body or a client's disclosure state. Use `ThreadReadingVersion` on text
+and activity detail reads to select the committed parent, generation and node
+revision. Pinned reads do not hydrate a historical actor window and reject
+lost membership instead of reading a live replacement. Message details carry
+the owning turn from the same snapshot; locators do not grant attachment access.
+The fixed fence rejects prior
 formats; convert format 6 or 7 with the offline operator. Do not
 start a host between installation steps. Back up the complete stopped layout,
 verify file identities and content, and retain the original until acceptance.

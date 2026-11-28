@@ -164,6 +164,21 @@ func TestMemberHostReadingPages(t *testing.T) {
 		t.Fatalf("tool title: %+v %v", page, err)
 	}
 	key := page.Nodes[0].Key
+	version := &runtime.ThreadReadingVersion{Parent: page.Parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}
+	activity := runtime.ThreadActivityStructureInput{ThreadID: thread, ItemID: key.ID, Limit: 8, Reading: version}
+	structure := fixture.service.(runtime.ThreadActivityStructureReader)
+	children, err := structure.ActivityStructure(t.Context(), scope, activity)
+	if err != nil || len(children.Children) == 0 || children.RunID != page.Nodes[0].RunID {
+		t.Fatal("selected tool details", err)
+	}
+	version.Revision++
+	if _, err := structure.ActivityStructure(t.Context(), scope, activity); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatal("stale revision", err)
+	}
+	version.Generation++
+	if _, err := structure.ActivityStructure(t.Context(), scope, activity); !errors.Is(err, threadquery.ErrCursorInvalid) {
+		t.Fatal("replaced generation", err)
+	}
 	location, err := reader.LocateReadingNode(t.Context(), scope, thread, key)
 	if err != nil || len(location.Ancestors) != 1 || location.Ancestors[0] != input.Parent {
 		t.Fatal("locate", location, err)

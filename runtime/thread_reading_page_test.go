@@ -124,8 +124,9 @@ func TestReadingPageMixedSegmentExtents(t *testing.T) {
 			t.Fatalf("fragment case %d: text bytes=%d, locator=%+v, want %d", index, len(value.Text), value.Body, len(whole))
 		} else {
 			var result strings.Builder
+			pin := ThreadReadingVersion{Parent: page.Parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}
 			for result.Len() < value.Body.Bytes {
-				chunk, err := service.(ThreadItemTextReader).ReadItemText(ctx, scope, ThreadItemTextInput{ThreadID: thread, ItemID: page.Nodes[0].Key.ID, Field: value.Body.Field, SourceID: value.Body.SourceID, ThroughBytes: value.Body.Bytes, OffsetBytes: result.Len(), LimitBytes: 1025})
+				chunk, err := service.(ThreadItemTextReader).ReadItemText(ctx, scope, ThreadItemTextInput{ThreadID: thread, ItemID: page.Nodes[0].Key.ID, Field: value.Body.Field, SourceID: value.Body.SourceID, ThroughBytes: value.Body.Bytes, OffsetBytes: result.Len(), LimitBytes: 1025, Reading: &pin})
 				if err != nil || chunk.Text == "" || chunk.Bytes != value.Body.Bytes {
 					t.Fatalf("fragment %d offset %d: extent %d, error %v", index, result.Len(), chunk.Bytes, err)
 				}
@@ -133,6 +134,25 @@ func TestReadingPageMixedSegmentExtents(t *testing.T) {
 			}
 			if result.String() != whole {
 				t.Fatalf("fragment %d: locator restored a different body", index)
+			}
+			runtime := service.(*threadRuntimeService).runtime(thread)
+			if err := runtime.apply(ctx, func() error {
+				if runtime.state.view.ViewVersion != 0 || runtime.sourceWindow != nil {
+					return errors.New("reading a committed node hydrated an actor window")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			input := ThreadItemTextInput{ThreadID: thread, ItemID: page.Nodes[0].Key.ID, Field: value.Body.Field, SourceID: value.Body.SourceID, ThroughBytes: value.Body.Bytes, LimitBytes: 512, Reading: &pin}
+			for _, mutate := range []func(*ThreadReadingVersion){func(other *ThreadReadingVersion) { other.Revision++ }, func(other *ThreadReadingVersion) { other.Generation++ }, func(other *ThreadReadingVersion) { other.Parent = ThreadReadingKey{ThreadReadingSequence, "other"} }} {
+				other := pin
+				mutate(&other)
+				input.Reading = &other
+				chunk, err := service.(ThreadItemTextReader).ReadItemText(ctx, scope, input)
+				if err == nil || chunk.Text != "" {
+					t.Fatal("exposed text for mismatched reading version", input, err)
+				}
 			}
 		}
 	}
@@ -180,7 +200,7 @@ func TestReadingPageWithLargeAdmittedContext(t *testing.T) {
 	}
 	input := ThreadReadingDetailsInput{ThreadID: thread, Parent: page.Parent, Generation: page.Generation, ItemID: node.Key.ID, Revision: node.Revision, SHA256: node.Item.Deferred.SHA256}
 	details, err := reader.ReadMessageDetails(ctx, scope, input)
-	if err != nil || len(details.Context) != 1 || details.Context[0].Text != text {
+	if err != nil || details.TurnID != node.TurnID || details.TurnID != "turn" || len(details.Context) != 1 || details.Context[0].Text != text {
 		t.Fatal("exact details", err)
 	}
 	if _, err = reader.ReadMessageDetails(ctx, threadquery.Scope{Authority: "revoked"}, input); !errors.Is(err, threadquery.ErrRecordUnavailable) {

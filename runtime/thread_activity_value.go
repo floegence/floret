@@ -16,6 +16,7 @@ import (
 // A large collection must use ActivityStructure and select individual children.
 // Deferred text locators have a separate fixed 64 KiB encoded budget.
 type ThreadActivityValueInput struct {
+	Reading *ThreadReadingVersion `json:"reading,omitempty"`
 	// Fields optionally selects direct object children within the same snapshot.
 	Fields []string `json:"fields,omitempty"`
 	// TextFields selects up to eight other direct string children as frozen
@@ -58,13 +59,13 @@ func (service *threadRuntimeService) ReadActivityValue(ctx context.Context, scop
 	if err != nil {
 		return result, activityValueError(err)
 	}
-	resident, err := service.residentActivityItem(ctx, input.ThreadID, input.ItemID)
+	resident, err := service.uncommittedActivityItem(ctx, input.ThreadID, input.ItemID, input.Reading)
 	if err != nil {
 		return result, err
 	}
 	if resident == nil {
 		if reader, ok := service.host.store.repo.(sessiontree.ItemActivityValueReader); ok {
-			value, err := reader.ReadItemActivityValue(ctx, sessiontree.ItemActivityValueInput{ThreadID: input.ThreadID.String(), ItemID: input.ItemID, Path: input.Path, MaximumBytes: input.MaximumBytes, MaximumNodes: input.MaximumNodes, Fields: input.Fields, TextFields: input.TextFields})
+			value, err := reader.ReadItemActivityValue(ctx, sessiontree.ItemActivityValueInput{Reading: input.Reading.memberVersion(), ThreadID: input.ThreadID.String(), ItemID: input.ItemID, Path: input.Path, MaximumBytes: input.MaximumBytes, MaximumNodes: input.MaximumNodes, Fields: input.Fields, TextFields: input.TextFields})
 			if !errors.Is(err, sessiontree.ErrUnsupportedStoreCapability) {
 				if err != nil {
 					return result, activityValueError(err)
@@ -75,6 +76,9 @@ func (service *threadRuntimeService) ReadActivityValue(ctx context.Context, scop
 				}
 				return boundActivityValueSources(result)
 			}
+		}
+		if input.Reading != nil {
+			return ThreadActivityValue{}, ErrUnsupportedStoreCapability
 		}
 		item, err := service.activitySourceItem(ctx, scope, ThreadActivityStructureInput{ThreadID: input.ThreadID, ItemID: input.ItemID})
 		if err != nil {

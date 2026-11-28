@@ -32,6 +32,21 @@ type ThreadReadingKey struct {
 	ID   string            `json:"id"`
 }
 
+// ThreadReadingVersion binds an explicit detail read to one committed sibling.
+// Ordinary appends may advance the leaf without changing this version.
+type ThreadReadingVersion struct {
+	Parent     ThreadReadingKey `json:"parent"`
+	Generation int64            `json:"generation"`
+	Revision   int64            `json:"revision"`
+}
+
+func (version *ThreadReadingVersion) memberVersion() *member.NodeVersion {
+	if version == nil {
+		return nil
+	}
+	return &member.NodeVersion{Parent: member.NodeKey{Kind: string(version.Parent.Kind), ID: version.Parent.ID}, Generation: version.Generation, Revision: version.Revision}
+}
+
 type ThreadReadingCursor struct {
 	ThreadID   identity.ThreadID `json:"thread_id"`
 	Generation int64             `json:"generation"`
@@ -94,6 +109,7 @@ type ThreadReadingMessage struct {
 }
 
 type ThreadReadingMessageDetails struct {
+	TurnID      identity.TurnID         `json:"turn_id,omitempty"`
 	Goal        *ThreadGoalChange       `json:"goal,omitempty"`
 	Steering    *ThreadSteering         `json:"steering,omitempty"`
 	Sources     []publicprovider.Source `json:"sources,omitempty"`
@@ -239,19 +255,21 @@ func (service *threadRuntimeService) ReadMessageDetails(ctx context.Context, sco
 	if len(page.Nodes) != 1 || page.Nodes[0].Item == nil || page.Nodes[0].Key != key || page.Nodes[0].Revision != input.Revision {
 		return result, threadquery.ErrRecordUnavailable
 	}
-	return page.Nodes[0].Item.ThreadReadingMessageDetails, nil
+	result = page.Nodes[0].Item.ThreadReadingMessageDetails
+	result.TurnID = page.Nodes[0].TurnID
+	return result, nil
 }
 
-func (service *threadRuntimeService) readPage(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details *ThreadReadingDetailsInput) (ThreadReadingPage, error) {
+func (service *threadRuntimeService) readingSource(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput) (sessiontree.ReadingPage, string, error) {
 	if err := service.authorizeBodyRead(ctx, scope, input.ThreadID); err != nil {
-		return ThreadReadingPage{}, err
+		return sessiontree.ReadingPage{}, "", err
 	}
 	reader, ok := service.host.store.repo.(sessiontree.ReadingPageReader)
 	if !ok {
-		return ThreadReadingPage{}, ErrUnsupportedStoreCapability
+		return sessiontree.ReadingPage{}, "", ErrUnsupportedStoreCapability
 	}
 	if input.Direction != ThreadWindowBefore && input.Direction != ThreadWindowAfter || input.Parent != (ThreadReadingKey{}) && input.Generation <= 0 {
-		return ThreadReadingPage{}, threadquery.ErrInvalidQuery
+		return sessiontree.ReadingPage{}, "", threadquery.ErrInvalidQuery
 	}
 	options := sessiontree.ReadingPageOptions{ThreadID: input.ThreadID.String(), Parent: member.NodeKey{Kind: string(input.Parent.Kind), ID: input.Parent.ID}, Generation: input.Generation, Before: input.Direction == ThreadWindowBefore, Limit: input.Limit}
 	digest := sessiontree.QueryScopeDigest(scope)
@@ -260,13 +278,13 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 	}
 	if key := input.StartAt; key != nil {
 		if input.Cursor != nil || input.Generation <= 0 {
-			return ThreadReadingPage{}, threadquery.ErrInvalidQuery
+			return sessiontree.ReadingPage{}, "", threadquery.ErrInvalidQuery
 		}
 		options.Inclusive, options.Anchor = true, &member.NodeKey{Kind: string(key.Kind), ID: key.ID}
 	}
 	if cursor := input.Cursor; cursor != nil {
 		if cursor.Scope != digest || cursor.ThreadID != input.ThreadID || cursor.Parent != input.Parent || cursor.Generation <= 0 || input.Generation != 0 && cursor.Generation != input.Generation {
-			return ThreadReadingPage{}, threadquery.ErrCursorInvalid
+			return sessiontree.ReadingPage{}, "", threadquery.ErrCursorInvalid
 		}
 		options.Generation, options.Anchor = cursor.Generation, &member.NodeKey{Kind: string(cursor.Anchor.Kind), ID: cursor.Anchor.ID}
 	}
@@ -274,27 +292,58 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 		return coldProjectionFields(source, false, control)
 	})
 	if errors.Is(err, spi.ErrConflict) {
-		return ThreadReadingPage{}, threadquery.ErrCursorInvalid
+		return sessiontree.ReadingPage{}, "", threadquery.ErrCursorInvalid
 	}
 	if errors.Is(err, spi.ErrNotFound) {
-		return ThreadReadingPage{}, threadquery.ErrRecordUnavailable
+		return sessiontree.ReadingPage{}, "", threadquery.ErrRecordUnavailable
 	}
 	if err != nil {
-		return ThreadReadingPage{}, activityReadError(err)
+		return sessiontree.ReadingPage{}, "", activityReadError(err)
 	}
+	return source, digest, nil
+}
+
+func readingItems(ctx context.Context, source sessiontree.ReadingPage) (*threadItemProjection, error) {
 	items := newThreadItemProjection()
 	items.deferActivity = true
 	for _, entry := range source.Entries {
 		if err := ctx.Err(); err != nil {
-			return ThreadReadingPage{}, err
+			return nil, err
 		}
 		if entry.GoalBefore != nil {
 			items.goal.State = *entry.GoalBefore
 		}
 		items.ordinal = uint64(entry.Entry.PathDepth - 1)
 		if err := items.append([]sessiontree.Entry{entry.Entry}, nil); err != nil {
-			return ThreadReadingPage{}, err
+			return nil, err
 		}
+	}
+	return items, nil
+}
+
+func committedReadingItem(items *threadItemProjection, row sessiontree.ReadingPageNode, leaf string) (ThreadItem, error) {
+	index, found := items.presentationIndex[row.ID]
+	if !found || items.hiddenItems[index] {
+		return ThreadItem{}, ErrAuthorityCorrupt
+	}
+	item := items.items[index]
+	if item.CanonicalOrdinal != uint64(row.Depth) || item.Kind != ThreadItemKind(row.Role) || item.TurnID.String() != row.Turn || item.RunID.String() != row.Run {
+		return ThreadItem{}, ErrAuthorityCorrupt
+	}
+	if item.textOmitted {
+		item.textLeafID = leaf
+	}
+	return item, nil
+}
+
+func (service *threadRuntimeService) readPage(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details *ThreadReadingDetailsInput) (ThreadReadingPage, error) {
+	source, digest, err := service.readingSource(ctx, scope, input)
+	if err != nil {
+		return ThreadReadingPage{}, err
+	}
+	items, err := readingItems(ctx, source)
+	if err != nil {
+		return ThreadReadingPage{}, err
 	}
 	result := ThreadReadingPage{ThreadID: input.ThreadID, LeafID: source.LeafID, Generation: source.Generation, Parent: input.Parent, Nodes: make([]ThreadReadingNode, 0, len(source.Nodes))}
 	result.Turns = make(map[identity.TurnID]*ThreadReadingTurn, len(source.Turns))
@@ -319,13 +368,9 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 			if row.Role == "tool" {
 				node.Tool = &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action}
 			} else {
-				index, ok := items.presentationIndex[row.ID]
-				if !ok || items.hiddenItems[index] {
-					return ThreadReadingPage{}, ErrAuthorityCorrupt
-				}
-				value := items.items[index]
-				if value.CanonicalOrdinal != uint64(row.Depth) || value.Kind != ThreadItemKind(row.Role) || value.TurnID != node.TurnID || value.RunID != node.RunID {
-					return ThreadReadingPage{}, ErrAuthorityCorrupt
+				value, err := committedReadingItem(items, row, source.LeafID)
+				if err != nil {
+					return ThreadReadingPage{}, err
 				}
 				limit := 4096
 				if len(value.Text) > limit {
@@ -353,7 +398,7 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 	if details != nil {
 		return result, nil
 	}
-	return boundReadingPage(result, digest, options.Before, source.HasMore)
+	return boundReadingPage(result, digest, input.Direction == ThreadWindowBefore, source.HasMore)
 }
 
 func boundReadingPage(page ThreadReadingPage, scope string, before, more bool) (ThreadReadingPage, error) {

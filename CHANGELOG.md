@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.137.0
+
+- Pin explicit text, tool structure, value and field reads to a reading node's parent, generation and revision. Committed reads never substitute the actor's current item for the selected version. Deferred message details include their accepted turn identity. No storage migration is required from v7.136.0.
+
 ## v7.136.0
 
 - Read one level of an authorized thread through `ThreadReadingPageReader`. Each bounded page contains immediate siblings, not the contents of folded processes or tool sequences. Resolve exact locations, large message attributes and canonical text separately.

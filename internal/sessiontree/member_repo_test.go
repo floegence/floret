@@ -455,6 +455,20 @@ func TestMemberDeepActivityReadsOnlySelectedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := ItemActivityInput{ThreadID: "thread", ItemID: "tool:turn:call", Path: "/payload/inputs/3/content", Limit: 1}
+	key := member.NodeKey{Kind: "item", ID: input.ItemID}
+	generation, parents, err := repo.LocateReadingNode(ctx, input.ThreadID, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent member.NodeKey
+	if len(parents) != 0 {
+		parent = parents[len(parents)-1]
+	}
+	titles, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: input.ThreadID, Generation: generation, Parent: parent, Anchor: &key, Inclusive: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(titles.Nodes) != 1 || titles.Nodes[0].NodeKey != key {
+		t.Fatal("read tool title", err)
+	}
+	input.Reading = &member.NodeVersion{Parent: parent, Generation: generation, Revision: titles.Nodes[0].Revision}
 	window, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", Limit: 1, ItemsOnly: true, ActivityFields: true}, func(PathMetadata, bool) []string { return nil })
 	if err != nil || len(window.ActivitySummaries) != 1 {
 		t.Fatalf("card summary read an unrelated body block: %v", err)
@@ -468,13 +482,25 @@ func TestMemberDeepActivityReadsOnlySelectedSource(t *testing.T) {
 		t.Fatalf("invalid source %+v", field)
 	}
 	offset := len(text) - len(fragment)*2
-	chunk, err := repo.ReadItemActivityField(ctx, input.ItemID, ActivityFieldInput{ThreadID: "thread", EntryID: field.EntryID, Path: field.SourcePath, Offset: offset + 1, Limit: 32, AlignStart: true, SourceSHA256: field.SourceSHA256})
+	fieldInput := ActivityFieldInput{Reading: input.Reading, ThreadID: "thread", EntryID: field.EntryID, Path: field.SourcePath, Offset: offset + 1, Limit: 32, AlignStart: true, SourceSHA256: field.SourceSHA256}
+	chunk, err := repo.ReadItemActivityField(ctx, input.ItemID, fieldInput)
 	if err != nil || chunk.Offset != offset || chunk.Text != text[offset:] {
 		t.Fatalf("aligned suffix: offset=%d text=%q err=%v", chunk.Offset, chunk.Text, err)
 	}
-	value, err := repo.ReadItemActivityValue(ctx, ItemActivityValueInput{ThreadID: "thread", ItemID: input.ItemID, Path: "/payload/inputs/4/content", MaximumBytes: 100, MaximumNodes: 4})
+	valueInput := ItemActivityValueInput{Reading: input.Reading, ThreadID: "thread", ItemID: input.ItemID, Path: "/payload/inputs/4/content", MaximumBytes: 100, MaximumNodes: 4}
+	value, err := repo.ReadItemActivityValue(ctx, valueInput)
 	if err != nil || string(value.Value) != `"selected"` {
 		t.Fatalf("sibling: %s, %v", value.Value, err)
+	}
+	input.Reading.Revision++
+	if _, err := repo.ItemActivityStructure(ctx, input); !errors.Is(err, ErrEntryNotFound) {
+		t.Fatal("stale structure", err)
+	}
+	if _, err := repo.ReadItemActivityValue(ctx, valueInput); !errors.Is(err, ErrEntryNotFound) {
+		t.Fatal("stale value", err)
+	}
+	if _, err := repo.ReadItemActivityField(ctx, input.ItemID, fieldInput); !errors.Is(err, ErrEntryNotFound) {
+		t.Fatal("stale field", err)
 	}
 	if _, err := repo.Entry(ctx, "thread", "source"); !errors.Is(err, member.ErrContentIntegrity) {
 		t.Fatal("corrupt original passed full read", err)

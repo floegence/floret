@@ -8,10 +8,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/internal/storagebridge"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
 type ActivityFieldInput struct {
+	Reading                               *member.NodeVersion
 	AlignStart                            bool
 	ThreadID, EntryID, Path, SourceSHA256 string
 	Offset, Limit                         int

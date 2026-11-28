@@ -22,6 +22,7 @@ import (
 // across growth, replacement and canonical completion. It expires on restart or
 // bounded cache eviction; resolve that field again when it becomes unavailable.
 type ThreadActivityFieldInput struct {
+	Reading *ThreadReadingVersion `json:"reading,omitempty"`
 	// AlignStart adjusts an offset inside a UTF-8 rune back by at most three
 	// bytes. The response reports the actual offset; false keeps strict reads.
 	AlignStart   bool              `json:"align_start,omitempty"`
@@ -75,7 +76,7 @@ func (service *threadRuntimeService) ReadActivityField(ctx context.Context, scop
 			if limit == 0 {
 				limit = 16 << 10
 			}
-			part, err := reader.ReadItemActivityField(ctx, input.ItemID, sessiontree.ActivityFieldInput{AlignStart: input.AlignStart, ThreadID: input.ThreadID.String(), EntryID: input.EntryID, Path: input.Path, SourceSHA256: input.SourceSHA256, Offset: input.OffsetBytes, Limit: limit})
+			part, err := reader.ReadItemActivityField(ctx, input.ItemID, sessiontree.ActivityFieldInput{Reading: input.Reading.memberVersion(), AlignStart: input.AlignStart, ThreadID: input.ThreadID.String(), EntryID: input.EntryID, Path: input.Path, SourceSHA256: input.SourceSHA256, Offset: input.OffsetBytes, Limit: limit})
 			if !errors.Is(err, sessiontree.ErrUnsupportedStoreCapability) {
 				if err != nil {
 					return ThreadActivityFieldChunk{}, activityReadError(err)
@@ -86,6 +87,12 @@ func (service *threadRuntimeService) ReadActivityField(ctx context.Context, scop
 				return boundActivityFieldChunk(ThreadActivityFieldChunk{ThreadID: input.ThreadID, EntryID: part.EntryID, Path: part.Path, SourceSHA256: part.SourceSHA256, SHA256: part.SHA256, Bytes: part.Bytes, OffsetBytes: part.Offset, Text: part.Text})
 			}
 		}
+	}
+	if input.Reading != nil {
+		if input.SourceID != "" {
+			return ThreadActivityFieldChunk{}, threadquery.ErrInvalidQuery
+		}
+		return ThreadActivityFieldChunk{}, ErrUnsupportedStoreCapability
 	}
 	item, err := service.activitySourceItem(ctx, scope, ThreadActivityStructureInput{ThreadID: input.ThreadID, ItemID: input.ItemID})
 	if err != nil {
