@@ -79,6 +79,9 @@ func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error 
 	if journal == nil {
 		return ErrInvalidThreadAuthority
 	}
+	if err := journal.StageBranchAncestors(); err != nil {
+		return err
+	}
 	if err := stageOfflineControls(ctx, tx, journal); err != nil {
 		return err
 	}

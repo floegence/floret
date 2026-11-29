@@ -120,23 +120,26 @@ func (journal *Journal) Ancestor(id string, depth int64) (EntryEvent, error) {
 	}
 	for current >= depth && number >= current-1 {
 		target := number - (current - depth)
-		var edge, edgeDepth int64
-		var parent sql.NullInt64
-		err := journal.tx.QueryRowContext(journal.ctx, `SELECT entry_no,path_depth,parent_no FROM `+events+` WHERE entry_no IS NOT NULL AND (parent_no IS NULL OR parent_no != entry_no-1) AND entry_no>? AND entry_no<=? ORDER BY entry_no DESC LIMIT 1`, target, number).Scan(&edge, &edgeDepth, &parent)
-		if errors.Is(err, sql.ErrNoRows) {
+		links, err := journal.branchLinks(branchPosition{number, current}, target)
+		if err != nil {
+			return EntryEvent{}, err
+		}
+		if len(links) == 0 {
 			entry, err := journal.EntryNumber(target)
 			if err != nil || entry.Depth != depth {
 				return EntryEvent{}, errors.Join(ErrContentIntegrity, err)
 			}
 			return entry, nil
 		}
-		if err != nil {
-			return EntryEvent{}, err
+		if links[0].depth < depth {
+			return EntryEvent{}, ErrContentIntegrity
 		}
-		if edgeDepth != current-(number-edge) || !parent.Valid || parent.Int64 < 0 || parent.Int64 >= edge {
-			break
+		for _, link := range slices.Backward(links) {
+			if link.depth >= depth {
+				number, current = link.number, link.depth
+				break
+			}
 		}
-		number, current = parent.Int64, edgeDepth-1
 	}
 	return EntryEvent{}, ErrContentIntegrity
 }

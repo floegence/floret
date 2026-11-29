@@ -30,6 +30,10 @@ Current display windows select bounded receipt metadata in publication order.
 Visible sibling pages seek a partial index for the authorized receipt mode.
 Control requests and resolutions carry indexed turn, run and group identity.
 Goal mutations and branch edges retain the inherited canonical source locations.
+At a discontinuity in journal order the writer records ancestor positions one,
+two, four and successively twice as many branch crossings away. Depth lookup
+seeks the nearest discontinuity and takes the longest applicable jump.
+Contiguous appends require no additional row.
 Reading tails require a published head and report a missing publication to the caller.
 The active history determines
 the model-visible context. Execution attempts, retained content blocks and

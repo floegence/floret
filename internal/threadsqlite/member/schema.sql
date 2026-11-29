@@ -67,6 +67,10 @@ CREATE INDEX history_todo ON history_events(seq) WHERE kind='todo_updated';
 CREATE UNIQUE INDEX history_continuation ON history_events(kind) WHERE kind='provider_continuation';
 CREATE UNIQUE INDEX history_entry_order ON history_events(entry_no);
 CREATE INDEX history_branch_edges ON history_events(entry_no) WHERE entry_no IS NOT NULL AND (parent_no IS NULL OR parent_no != entry_no-1);
+CREATE TABLE branch_ancestors (
+  entry_no INTEGER PRIMARY KEY REFERENCES history_events(entry_no),
+  jumps BLOB NOT NULL CHECK(length(jumps) BETWEEN 16 AND 1008 AND length(jumps)%16=0)
+) STRICT;
 CREATE INDEX history_turn ON history_events(turn_id, seq) WHERE turn_id IS NOT NULL;
 CREATE INDEX history_content_source ON history_events(content_source,entry_no) WHERE content_source IS NOT NULL;
 CREATE INDEX history_reasoning_source ON history_events(reasoning_source,entry_no) WHERE reasoning_source IS NOT NULL;

@@ -105,6 +105,9 @@ func (journal *Journal) AppendEntry(event EntryEvent) (int64, error) {
 	}
 	var seq int64
 	err = journal.tx.QueryRowContext(journal.ctx, `INSERT INTO `+events+`(event_id,entry_no,path_depth,model_input,commit_rev,kind,schema_ver,at_ns,turn_id,run_id,parent_no,model_prev_seq,subject_seq,scope_key,request_key,attempt_id,ordinal,state,work_head,payload,turn_marker,content_source,reasoning_source,recovery_group,call_source,view_flags) VALUES(?,?,?,?,?,?,1,?,nullif(?,''),nullif(?,''),?,?,?,nullif(?,''),nullif(?,''),nullif(?,''),?,nullif(?,''),?,?,nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),nullif(?,''),?) RETURNING seq`, event.ID, event.Number, event.Depth, event.ModelInput, rev, event.Kind, event.At, event.Turn, event.Run, parent, previous, subject, event.RequestScope, event.RequestKey, event.Attempt, ordinal, event.State, open, event.Payload, event.Marker, event.ContentSource, event.ReasoningSource, event.RecoveryGroup, event.CallSource, event.ViewFlags).Scan(&seq)
+	if err == nil && parent.Valid && parent.Int64 != event.Number-1 {
+		err = journal.recordBranchLinks(event.Number, branchPosition{parent.Int64, event.Depth - 1})
+	}
 	return seq, err
 }
 

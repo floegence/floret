@@ -27,6 +27,50 @@ func cacheAccesses(t *testing.T, connection *sql.Conn) int {
 	return count
 }
 
+func TestBranchedAncestorReadBudget(t *testing.T) {
+	file := newTestMember(t, "thread", 1)
+	ctx := t.Context()
+	const depth = 512
+	if err := file.transaction(ctx, func(journal *Journal) error {
+		parent := ""
+		for level := 1; level <= depth; level++ {
+			for branch := range 2 {
+				name := fmt.Sprintf("node-%d-%d", level, branch)
+				if _, err := journal.AppendEntry(EntryEvent{ID: name, Kind: "user_message", ParentID: parent, Number: int64(2*(level-1)+branch), Depth: int64(level), Payload: []byte(`{}`)}); err != nil {
+					return err
+				}
+			}
+			parent = fmt.Sprintf("node-%d-0", level)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	connection, err := file.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	tx, err := connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	journal, err := OpenJournal(ctx, tx, "thread", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []int64{1, 2, 47, 255, 509, 511} {
+		cacheAccesses(t, connection)
+		entry, err := journal.Ancestor("node-512-1", target)
+		pages := cacheAccesses(t, connection)
+		t.Logf("depth %d: %d page accesses", target, pages)
+		if err != nil || entry.ID != fmt.Sprintf("node-%d-0", target) || pages > 220 {
+			t.Errorf("depth %d: id=%q pages=%d err=%v", target, entry.ID, pages, err)
+		}
+	}
+}
+
 func TestOutputSourceLookupSkipsOtherMessages(t *testing.T) {
 	file := newTestMember(t, "thread", 2)
 	ctx := t.Context()
