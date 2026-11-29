@@ -82,7 +82,7 @@ func readStoredContextProjection(ctx context.Context, tx spi.ReadTx, meta Thread
 				return ThreadContextProjection{}, err
 			}
 		}
-		return memberContextProjection(ctx, tx, meta, leaf, nil)
+		return readMemberContextControls(ctx, tx, meta, leaf, nil)
 	}
 	var stored storedContextProjection
 	if err := readItemJSON(tx, contextProjectionKey(meta.ID), &stored); err != nil {
@@ -99,6 +99,10 @@ func readStoredContextProjection(ctx context.Context, tx spi.ReadTx, meta Thread
 	} else if stored.Leaf.Hash != "" || stored.Leaf.Depth != 0 {
 		return ThreadContextProjection{}, ErrAuthorityCorrupt
 	}
+	return restoreContextSources(ctx, tx, meta, stored)
+}
+
+func restoreContextSources(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, stored storedContextProjection) (ThreadContextProjection, error) {
 	wanted := stored.Sources.ids()
 	if len(wanted) != len(stored.Refs) {
 		return ThreadContextProjection{}, ErrAuthorityCorrupt

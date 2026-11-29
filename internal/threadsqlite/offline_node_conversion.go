@@ -17,20 +17,25 @@ import (
 )
 
 const releasedMemberSchemaDigest = "e06be5f473109fc05e0fd3a121dc91d41be57934b5239cc7d5d0bdb01a333a40"
+const releasedNodeSchemaDigest = "bc07148ec6befd9160f4921b6607b0549de9b76ed34abe4beb47365bfd7966b3"
 
-func OpenOfflineNodeSource(ctx context.Context, entrance string) (*Backend, error) {
-	catalog, err := openCatalog(ctx, entrance, "7")
+func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
+	catalogVersion := map[int]string{2: "7", 3: "8"}[version]
+	if catalogVersion == "" {
+		return nil, ErrFileFormat
+	}
+	catalog, err := openCatalog(ctx, entrance, catalogVersion)
 	if err != nil {
 		return nil, err
 	}
-	files, err := newFiles(entrance+".d", catalog.Store, 1, 0, time.Minute, fileFormat{version: 2, initialize: func(context.Context, *sql.Tx, FileID, Reference) error { return ErrFileFormat }})
+	files, err := newFiles(entrance+".d", catalog.Store, 1, 0, time.Minute, fileFormat{version: version, initialize: func(context.Context, *sql.Tx, FileID, Reference) error { return ErrFileFormat }})
 	if err != nil {
 		return nil, errors.Join(err, catalog.Close())
 	}
 	return &Backend{ThreadViews: ThreadViews{Catalog: catalog, Files: files}}, nil
 }
 
-func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference, source string, visit func(*sql.Tx) error) error {
+func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference, source string, version int, visit func(*sql.Tx) error) error {
 	resolved, err := filepath.EvalSymlinks(source)
 	if err != nil || resolved != source || !filepath.IsAbs(source) {
 		return errors.Join(ErrFileIdentity, err)
@@ -61,11 +66,11 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != releasedMemberSchemaDigest {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT old.format=2 AND old.store=new.store AND old.file=new.file AND old.thread=new.thread AND old.store=? AND old.file=? AND old.thread=? AND old.window_valid=1 AND old.read_leaf_seq IS old.leaf_seq AND old.read_version=1 FROM previous.floret_thread_header old,main.floret_thread_header new WHERE old.singleton=1 AND new.singleton=1`, candidate.Catalog.Store[:], ref.File[:], ref.Thread.String()).Scan(&valid); err != nil || !valid {
+		if err := tx.QueryRowContext(ctx, `SELECT old.format=? AND old.store=new.store AND old.file=new.file AND old.thread=new.thread AND old.store=? AND old.file=? AND old.thread=? AND old.window_valid=1 AND old.read_leaf_seq IS old.leaf_seq AND old.read_version=1 FROM previous.floret_thread_header old,main.floret_thread_header new WHERE old.singleton=1 AND new.singleton=1`, version, candidate.Catalog.Store[:], ref.File[:], ref.Thread.String()).Scan(&valid); err != nil || !valid {
 			return errors.Join(ErrFileIdentity, err)
 		}
 		if err := visit(tx); err != nil {
@@ -75,11 +80,11 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 	})
 }
 
-func (candidate *Backend) StageReadingAuthority(ctx context.Context, ref Reference, source string) error {
+func (candidate *Backend) StageReadingAuthority(ctx context.Context, ref Reference, source string, version int) error {
 	if err := candidate.Files.Create(ctx, ref); err != nil {
 		return err
 	}
-	return candidate.withReleasedMember(ctx, ref, source, func(tx *sql.Tx) error {
+	return candidate.withReleasedMember(ctx, ref, source, version, func(tx *sql.Tx) error {
 		var check string
 		if err := tx.QueryRowContext(ctx, `PRAGMA previous.integrity_check`).Scan(&check); err != nil || check != "ok" {
 			return errors.Join(ErrFileFormat, err)
@@ -119,8 +124,18 @@ func (candidate *Backend) StageReadingAuthority(ctx context.Context, ref Referen
 	})
 }
 
-func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Reference, source string) error {
-	return candidate.withReleasedMember(ctx, ref, source, func(tx *sql.Tx) error {
+func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Reference, source string, version int) error {
+	return candidate.withReleasedMember(ctx, ref, source, version, func(tx *sql.Tx) error {
+		if version == 3 {
+			const fields = `view_kind,node_kind,parent_key,nesting,pending_response,final_depth,end_position,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,summary`
+			oldRows := `SELECT ` + fields + ` FROM previous.read_items WHERE generation=(SELECT read_gen FROM previous.floret_thread_header)`
+			newRows := `SELECT ` + fields + ` FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header)`
+			var match bool
+			if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(`+oldRows+` EXCEPT `+newRows+`) AND NOT EXISTS(`+newRows+` EXCEPT `+oldRows+`)`).Scan(&match); err != nil || !match {
+				return errors.Join(spi.ErrIndexCorrupt, err)
+			}
+			return nil
+		}
 		for _, kind := range []string{"window", "message", "tool"} {
 			oldKind, newKind := kind, kind
 			if kind == "window" {

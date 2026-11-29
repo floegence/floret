@@ -1,6 +1,7 @@
 package sessiontree
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,6 +135,82 @@ func TestStoredContextProjectionMatchesEveryPrefixAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContextProjection(t, repo, "context-fork")
+}
+
+func TestMemberContextControlsMatchCanonicalPrefixes(t *testing.T) {
+	repo, path := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range contextProjectionFixture(t) {
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID, Now: entry.CreatedAt}); err != nil {
+			t.Fatal(entry.ID, err)
+		}
+		t.Run(entry.ID, func(t *testing.T) { assertContextProjection(t, repo, "thread") })
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	assertContextProjection(t, repo, "thread")
+	if err := repo.MoveLeaf(ctx, "thread", "context-8"); err != nil {
+		t.Fatal(err)
+	}
+	assertContextProjection(t, repo, "thread")
+	if _, err := repo.Fork(ctx, ForkOptions{SourceThreadID: "thread", NewThreadID: "fork"}); err != nil {
+		t.Fatal(err)
+	}
+	assertContextProjection(t, repo, "fork")
+}
+
+func TestMemberContextControlsReadOnlyCurrentUsageSources(t *testing.T) {
+	ctx := t.Context()
+	path := t.TempDir() + "/catalog.sqlite"
+	repo, backend := openDiskMemberRepo(t, path, true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	entries := contextProjectionFixture(t)
+	for index, entry := range []Entry{entries[0], entries[2], entries[2]} {
+		entry.ID = fmt.Sprintf("scalar-%d", index)
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := assertContextProjection(t, repo, "thread")
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	damage := func(ordinal int) {
+		t.Helper()
+		if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+			result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=X'7b7d' WHERE entry_no=?`, ordinal)
+			if err != nil {
+				return err
+			}
+			count, err := result.RowsAffected()
+			if err != nil || count != 1 {
+				t.Fatalf("affected %d sources, %v", count, err)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	damage(1)
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend = openDiskMemberRepo(t, path, false)
+	if got, err := repo.ReadThreadContextProjection(ctx, "thread", ""); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("cold read touched superseded usage: %v", err)
+	}
+	damage(2)
+	if _, err := repo.ReadThreadContextProjection(ctx, "thread", ""); err == nil {
+		t.Fatal("accepted a damaged current usage source")
+	}
 }
 
 func TestStoredContextProjectionColdReadDoesNotGrowWithUsageHistory(t *testing.T) {

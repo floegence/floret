@@ -3,12 +3,13 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 3),
+  format INTEGER NOT NULL CHECK (format = 4),
   leaf_seq INTEGER REFERENCES history_events(seq),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
   read_gen INTEGER NOT NULL DEFAULT 1 CHECK (read_gen > 0),
   window_valid INTEGER NOT NULL DEFAULT 1 CHECK(window_valid IN (0,1)),
+  context_sources BLOB DEFAULT X'7b7d',
   model_preceding_seq INTEGER REFERENCES history_events(seq),
   model_current_seq INTEGER REFERENCES history_events(seq),
   read_leaf_seq INTEGER REFERENCES history_events(seq),
@@ -85,6 +86,15 @@ CREATE UNIQUE INDEX history_attempt ON history_events(attempt_id, ordinal) WHERE
 CREATE UNIQUE INDEX history_open_attempt ON history_events(attempt_id) WHERE work_head = 1 AND attempt_id IS NOT NULL;
 CREATE INDEX history_pending ON history_events(kind, seq) WHERE work_head = 1;
 CREATE INDEX history_boundary ON history_events(object_seq, commit_rev, seq) WHERE kind = 'output_boundary';
+CREATE TABLE pending_host_work (
+  binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq)
+) STRICT;
+CREATE TABLE context_lifecycle_sources (
+  source_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
+  kind TEXT NOT NULL CHECK(kind IN ('compaction','terminal','observation')),
+  turn_id TEXT NOT NULL, run_id TEXT NOT NULL
+) STRICT;
+CREATE INDEX context_compaction_run ON context_lifecycle_sources(turn_id,run_id) WHERE kind='compaction';
 CREATE TABLE content_blocks (
   object_seq INTEGER NOT NULL REFERENCES history_events(seq),
   part INTEGER NOT NULL CHECK (part IN (0,1)),

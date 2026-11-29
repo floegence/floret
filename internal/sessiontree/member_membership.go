@@ -64,6 +64,12 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 
 func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) error {
 	journal := member.From(tx)
+	if err := rebuildMemberPendingWork(ctx, tx, meta); err != nil {
+		return err
+	}
+	if err := rebuildMemberContextControls(ctx, tx, meta); err != nil {
+		return err
+	}
 	if err := refreshMemberModelSources(journal, meta.LeafID, nil); err != nil {
 		return err
 	}
@@ -193,6 +199,12 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 
 func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
 	journal := member.From(tx)
+	if err := appendMemberPendingWork(ctx, tx, meta, entry); err != nil {
+		return err
+	}
+	if err := appendMemberContextControls(ctx, tx, meta, entry); err != nil {
+		return err
+	}
 	if err := refreshMemberModelSources(journal, meta.LeafID, &entry); err != nil {
 		return err
 	}

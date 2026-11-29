@@ -174,14 +174,18 @@ func convert(ctx context.Context, old, candidate *threadsqlite.Backend, id ident
 }
 
 func prepare(ctx context.Context, sourcePath, pending string) (err error) {
-	return prepareLayout(ctx, sourcePath, pending, false)
+	return prepareLayout(ctx, sourcePath, pending, 1)
 }
 
 func prepareNodes(ctx context.Context, sourcePath, pending string) error {
-	return prepareLayout(ctx, sourcePath, pending, true)
+	return prepareLayout(ctx, sourcePath, pending, 2)
 }
 
-func prepareLayout(ctx context.Context, sourcePath, pending string, nodes bool) (err error) {
+func prepareControls(ctx context.Context, sourcePath, pending string) error {
+	return prepareLayout(ctx, sourcePath, pending, 3)
+}
+
+func prepareLayout(ctx context.Context, sourcePath, pending string, version int) (err error) {
 	for _, path := range []string{sourcePath, pending} {
 		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
 		if err != nil || !filepath.IsAbs(path) || filepath.Clean(path) != path || parent != filepath.Dir(path) {
@@ -214,8 +218,8 @@ func prepareLayout(ctx context.Context, sourcePath, pending string, nodes bool) 
 	}
 	destination := filepath.Join(pending, filepath.Base(sourcePath))
 	var physical spi.Backend
-	if nodes {
-		physical, err = threadsqlite.OpenOfflineNodeSource(ctx, sourcePath)
+	if version > 1 {
+		physical, err = threadsqlite.OpenOfflineNodeSource(ctx, sourcePath, version)
 	} else {
 		physical, err = (threadsqlite.Source{CatalogPath: sourcePath, Directory: sourcePath + ".d", Limit: 4, MaxIdle: 1, IdleTTL: time.Minute}).Open(ctx)
 	}
@@ -249,17 +253,17 @@ func prepareLayout(ctx context.Context, sourcePath, pending string, nodes bool) 
 			return threadsqlite.ErrFileIdentity
 		}
 		var conversionErr error
-		if nodes {
+		if version > 1 {
 			ref, err := source.Catalog.Resolve(ctx, id)
 			if err != nil {
 				return err
 			}
-			conversionErr = candidate.StageReadingAuthority(ctx, ref, members[id])
+			conversionErr = candidate.StageReadingAuthority(ctx, ref, members[id], version)
 			if conversionErr == nil {
 				conversionErr = candidate.UpdateThreadRecords(ctx, id, func(tx spi.WriteTx) error { return sessiontree.RebuildOfflineReadingProjection(ctx, tx) })
 			}
 			if conversionErr == nil {
-				conversionErr = candidate.VerifyReadingProjection(ctx, ref, members[id])
+				conversionErr = candidate.VerifyReadingProjection(ctx, ref, members[id], version)
 			}
 		} else {
 			conversionErr = convert(ctx, source, candidate, id, members[id])
@@ -454,9 +458,9 @@ func verifyReadingTree(ctx context.Context, reader runtime.ThreadReadingPageRead
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
+	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "prepare-controls": prepareControls, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
 	if len(os.Args) != 4 || commands[os.Args[1]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|install FENCE PRIVATE_DIRECTORY; verify-window INSTALLED_FENCE THREAD_ID")
+		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|prepare-controls|install FENCE PRIVATE_DIRECTORY; verify-window|verify-pages INSTALLED_FENCE THREAD_ID")
 		os.Exit(2)
 	}
 	if err := commands[os.Args[1]](ctx, os.Args[2], os.Args[3]); err != nil {

@@ -42,7 +42,7 @@ func TestInitializeFreshOnly(t *testing.T) {
 		t.Fatalf("reinitialize: %v", err)
 	}
 	var objects, format, rev int
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table'),format,commit_rev FROM floret_thread_header WHERE singleton=1 AND leaf_seq IS NULL`).Scan(&objects, &format, &rev); err != nil || objects != 5 || format != 3 || rev != 0 {
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table'),format,commit_rev FROM floret_thread_header WHERE singleton=1 AND leaf_seq IS NULL`).Scan(&objects, &format, &rev); err != nil || objects != 7 || format != Format || rev != 0 {
 		t.Fatalf("header: %d %d %d %v", objects, format, rev, err)
 	}
 	if _, err := db.Exec(`INSERT INTO content_blocks VALUES(100,0,0,0,x'01',zeroblob(32))`); err == nil {

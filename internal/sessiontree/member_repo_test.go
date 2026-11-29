@@ -638,11 +638,23 @@ func TestMemberRepoFreshEffectFork(t *testing.T) {
 	if _, err := repo.BindHostWork(ctx, work); err != nil {
 		t.Fatal("bind", err)
 	}
+	if pending, err := repo.PendingHostWorks(ctx, "thread"); err != nil || len(pending) != 1 || pending[0].ID != work.ID {
+		t.Fatal("pending binding", pending, err)
+	}
 	if _, err := repo.AppendHostWorkOutput(ctx, HostWorkOutputAppend{ThreadID: "thread", WorkID: "work", ExecutorID: "owner", Text: "prefix"}); err != nil {
 		t.Fatal("output", err)
 	}
 	if _, err := repo.Fork(ctx, ForkOptions{SourceThreadID: "thread", NewThreadID: "fork"}); err != nil {
 		t.Fatal("fork", err)
+	}
+	if pending, err := repo.PendingHostWorks(ctx, "fork"); err != nil || len(pending) != 0 {
+		t.Fatal("inherited binding", pending, err)
+	}
+	if _, err := repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: "thread", ID: work.ID, ExecutorID: work.ExecutorID, State: "completed", Notice: "done"}); err != nil {
+		t.Fatal("settlement", err)
+	}
+	if pending, err := repo.PendingHostWorks(ctx, "thread"); err != nil || len(pending) != 0 {
+		t.Fatal("settled binding", pending, err)
 	}
 	if _, err := repo.EffectAttempt(ctx, "fork", dispatch.EffectAttemptID); !errors.Is(err, ErrEffectAttemptNotFound) {
 		t.Fatal("inherited effect", err)

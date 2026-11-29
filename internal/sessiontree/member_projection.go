@@ -216,7 +216,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 		return result, err
 	}
 	result.Facts.Goal = &goal
-	projection, err := memberContextProjection(ctx, tx, meta, leaf, func(entry Entry, c ThreadContextCompaction) error {
+	projection, err := readMemberContextControls(ctx, tx, meta, leaf, func(entry Entry, c ThreadContextCompaction) error {
 		if _, ok := result.Facts.CompactionOrdinals[c.OperationID]; !ok {
 			anchor, err := journal.WindowAnchorBefore(int(entry.PathDepth))
 			if err != nil {
@@ -249,10 +249,16 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 }
 
 func memberContextProjection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, leaf entryLocator, compact func(Entry, ThreadContextCompaction) error) (ThreadContextProjection, error) {
+	return foldMemberContext(ctx, tx, meta, leaf, compact, func(visit func(member.EntryEvent) (bool, error)) error {
+		return visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{Flag: member.WindowContext}, visit)
+	})
+}
+
+func foldMemberContext(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, leaf entryLocator, compact func(Entry, ThreadContextCompaction) error, sources func(func(member.EntryEvent) (bool, error)) error) (ThreadContextProjection, error) {
 	var projection ThreadContextProjection
 	journal := member.From(tx)
 	seen := map[activityProjectionKey]bool{}
-	err := visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{Flag: member.WindowContext}, func(event member.EntryEvent) (bool, error) {
+	err := sources(func(event member.EntryEvent) (bool, error) {
 		entry, err := materializeMemberEntry(journal, event)
 		if err != nil {
 			return false, err
