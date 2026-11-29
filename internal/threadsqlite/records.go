@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"net/url"
 
 	"github.com/floegence/floret/v7/identity"
@@ -78,24 +77,32 @@ func (catalog *Catalog) ViewThread(ctx context.Context, files *Files, thread ide
 }
 
 func (catalog *Catalog) withAttached(ctx context.Context, conn *sql.Conn, readOnly bool, use func() error) (err error) {
-	if err := checkFile(catalog.path, false); err != nil {
+	address, err := catalog.attachAddress(readOnly)
+	if err != nil {
 		return err
 	}
-	if err := checkSidecars(catalog.path, true); err != nil {
+	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS floret_catalog`, address); err != nil {
 		return err
+	}
+	defer func() { err = errors.Join(err, detachCatalog(ctx, conn)) }()
+	return use()
+}
+
+func (catalog *Catalog) attachAddress(readOnly bool) (string, error) {
+	if catalog.volatile {
+		return catalog.path, nil
+	}
+	if err := checkFile(catalog.path, false); err != nil {
+		return "", err
+	}
+	if err := checkSidecars(catalog.path, true); err != nil {
+		return "", err
 	}
 	mode := "rw"
 	if readOnly {
 		mode = "ro"
 	}
-	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS floret_catalog`, databaseURI(catalog.path, url.Values{"mode": {mode}})); err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, detachCatalog(ctx, conn)) }()
-	if err := use(); err != nil {
-		return fmt.Errorf("attached catalog transaction (%s): %w", mode, err)
-	}
-	return nil
+	return databaseURI(catalog.path, url.Values{"mode": {mode}}), nil
 }
 
 func (catalog *Catalog) checkAttachedRoute(ctx context.Context, tx *sql.Tx, ref Reference) error {

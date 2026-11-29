@@ -33,6 +33,7 @@ type Files struct {
 	pool      *filePool
 	peerReads chan struct{}
 	format    fileFormat
+	volatile  *memoryMembers
 }
 
 type fileFormat struct {
@@ -53,9 +54,13 @@ func NewFiles(directory string, store FileID, limit, maxIdle int, ttl time.Durat
 }
 
 func NewMemberFiles(directory string, store FileID, limit, maxIdle int, ttl time.Duration) (*Files, error) {
-	return newFiles(directory, store, limit, maxIdle, ttl, fileFormat{member.Format, member.Definitions(), func(ctx context.Context, tx *sql.Tx, store FileID, ref Reference) error {
+	return newFiles(directory, store, limit, maxIdle, ttl, memberFileFormat())
+}
+
+func memberFileFormat() fileFormat {
+	return fileFormat{member.Format, member.Definitions(), func(ctx context.Context, tx *sql.Tx, store FileID, ref Reference) error {
 		return member.Initialize(ctx, tx, store, ref.File, ref.Thread)
-	}})
+	}}
 }
 
 func newFiles(directory string, store FileID, limit, maxIdle int, ttl time.Duration, format fileFormat) (*Files, error) {
@@ -136,24 +141,36 @@ func databaseURI(path string, options url.Values) string {
 }
 
 func (files *Files) open(ctx context.Context, file FileID) (*sql.DB, error) {
-	path := files.path(file)
-	if err := checkFile(filepath.Dir(path), true); err != nil {
-		return nil, err
-	}
-	if err := checkFile(path, false); err != nil {
-		return nil, err
-	}
-	if err := checkSidecars(path, true); err != nil {
-		return nil, err
-	}
-	db, err := existingDB(path)
+	address, err := files.existingAddress(file, "rw")
 	if err != nil {
 		return nil, err
 	}
+	db, err := sql.Open("sqlite", address)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
 	if err := checkSchema(ctx, db, files.format.schema); err != nil {
 		return nil, errors.Join(err, db.Close())
 	}
 	return db, nil
+}
+
+func (files *Files) existingAddress(file FileID, mode string) (string, error) {
+	if files.volatile != nil {
+		return files.volatile.address(file)
+	}
+	path := files.path(file)
+	if err := checkFile(filepath.Dir(path), true); err != nil {
+		return "", err
+	}
+	if err := checkFile(path, false); err != nil {
+		return "", err
+	}
+	if err := checkSidecars(path, true); err != nil {
+		return "", err
+	}
+	return databaseURI(path, url.Values{"mode": {mode}, "_pragma": {"synchronous(FULL)", "trusted_schema(OFF)", "foreign_keys(ON)"}}), nil
 }
 
 func checkSchema(ctx context.Context, query interface {
@@ -215,6 +232,9 @@ func (files *Files) Create(ctx context.Context, ref Reference) error {
 }
 
 func (files *Files) create(ctx context.Context, ref Reference) (*sql.DB, error) {
+	if files.volatile != nil {
+		return files.createMemoryMember(ctx, ref)
+	}
 	path := files.path(ref.File)
 	bucket := filepath.Dir(path)
 	if err := os.Mkdir(bucket, 0700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -252,7 +272,7 @@ func (files *Files) create(ctx context.Context, ref Reference) (*sql.DB, error) 
 
 func (files *Files) initialize(ctx context.Context, db *sql.DB, ref Reference) error {
 	var mode string
-	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode=DELETE`).Scan(&mode); err != nil || mode != "delete" {
+	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode=`+files.journalMode()).Scan(&mode); err != nil || mode != files.journalMode() {
 		return errors.Join(fmt.Errorf("thread journal mode: %q", mode), err)
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -356,7 +376,13 @@ func (files *Files) Project(ctx context.Context, source, target Reference, proje
 	})
 }
 
-func (files *Files) Close(ctx context.Context) error { return files.pool.shutdown(ctx) }
+func (files *Files) Close(ctx context.Context) error {
+	err := files.pool.shutdown(ctx)
+	if files.volatile != nil && err == nil {
+		err = files.volatile.close()
+	}
+	return err
+}
 
 func (files *Files) View(ctx context.Context, ref Reference, action func(*sql.Tx) error) error {
 	return files.transaction(ctx, ref, true, action)

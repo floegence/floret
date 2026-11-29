@@ -15,6 +15,8 @@ Floret owns tuple-key encoding, envelopes, indexes, and all domain
 interpretation. Implementations of `storage/spi` remain physical backends and
 must not be decoded into a second Agent model by hosts.
 
+`storage.ThreadMemory()` supplies volatile indexed threads. The catalog and members live in SQLite's memory VFS. A window owns one Host and releases its catalog and members at shutdown. Reading, subscription, control lookup and fork use the member protocol.
+
 `storage.ThreadSQLite` selects an independent-history environment at an absolute
 path in an existing directory. Its fixed file fences incompatible writers; the
 matching `.d` directory contains the catalog and private thread databases. One

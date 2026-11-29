@@ -193,6 +193,12 @@ func (backend *Backend) discardStagedFile(ctx context.Context, ref Reference) er
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM floret_thread_routes WHERE (thread=? AND file IS NOT NULL) OR file=?)`, ref.Thread.String(), ref.File[:]).Scan(&published); err != nil || published {
 				return errors.Join(ErrFileIdentity, err)
 			}
+			if members := backend.Files.volatile; members != nil {
+				if err := members.remove(ref.File); err != nil {
+					return err
+				}
+				return removeStagingRecord(ctx, tx, ref)
+			}
 			path := backend.Files.path(ref.File)
 			bucket := filepath.Dir(path)
 			if err := checkFile(bucket, true); err != nil {

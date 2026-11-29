@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
-	"net/url"
-	"path/filepath"
 
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/sqliterecords"
@@ -61,17 +59,11 @@ func (backend *Backend) UpdateRelatedThread(ctx context.Context, thread, related
 				}
 				schemas := []string{"main", "floret_catalog"}
 				if related != "" {
-					path := backend.Files.path(other.File)
-					if err := checkFile(filepath.Dir(path), true); err != nil {
+					address, err := backend.Files.existingAddress(other.File, "rw")
+					if err != nil {
 						return err
 					}
-					if err := checkFile(path, false); err != nil {
-						return err
-					}
-					if err := checkSidecars(path, true); err != nil {
-						return err
-					}
-					if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS floret_related`, databaseURI(path, url.Values{"mode": {"rw"}})); err != nil {
+					if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS floret_related`, address); err != nil {
 						return err
 					}
 					defer func() {
@@ -89,7 +81,7 @@ func (backend *Backend) UpdateRelatedThread(ctx context.Context, thread, related
 					for _, schema := range schemas {
 						var mode string
 						var syncLevel int
-						if err := tx.QueryRowContext(ctx, `PRAGMA `+schema+`.journal_mode`).Scan(&mode); err != nil || mode != "delete" {
+						if err := tx.QueryRowContext(ctx, `PRAGMA `+schema+`.journal_mode`).Scan(&mode); err != nil || mode != backend.Files.journalMode() {
 							return errors.Join(ErrFileFormat, err)
 						}
 						if err := tx.QueryRowContext(ctx, `PRAGMA `+schema+`.synchronous`).Scan(&syncLevel); err != nil || syncLevel < 2 {

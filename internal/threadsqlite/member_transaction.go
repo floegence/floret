@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
-	"path/filepath"
 
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/sqliterecords"
@@ -89,17 +87,11 @@ func (peers memberPeers) ViewPeer(thread identity.ThreadID, visit func(spi.ReadT
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	path := peers.files.path(ref.File)
-	if err := checkFile(filepath.Dir(path), true); err != nil {
+	address, err := peers.files.existingAddress(ref.File, "ro")
+	if err != nil {
 		return err
 	}
-	if err := checkFile(path, false); err != nil {
-		return err
-	}
-	if err := checkSidecars(path, true); err != nil {
-		return err
-	}
-	db, err := sql.Open("sqlite", databaseURI(path, url.Values{"mode": {"ro"}, "_pragma": {"trusted_schema(OFF)", "foreign_keys(ON)"}}))
+	db, err := sql.Open("sqlite", address)
 	if err != nil {
 		return err
 	}

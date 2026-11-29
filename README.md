@@ -1403,6 +1403,10 @@ runtime.Open(ctx, runtime.Options{Storage: storage.Memory()})
 runtime.Open(ctx, runtime.Options{Storage: storage.SQLite("agent.db")})
 ```
 
+For an ephemeral window with indexed thread pages, use `storage.ThreadMemory()`.
+Each open creates private SQLite memory databases. Fork, disclosure and subscription
+use the same member transactions as a durable thread. Closing the Host releases the contents.
+
 For a local environment with one history database per thread, use
 `storage.ThreadSQLite(absolutePath)`. The parent directory must exist. The
 fixed file and its sibling `.d` directory form one environment; do not copy

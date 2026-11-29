@@ -28,6 +28,7 @@ type Catalog struct {
 	owner     *sql.Conn
 	fence     *Catalog
 	path      string
+	volatile  bool
 	gate      chan struct{}
 	snapshots *semaphore.Weighted
 	closeOnce sync.Once
@@ -163,6 +164,10 @@ func initializeCatalog(ctx context.Context, db *sql.Conn, store FileID, fence bo
 	if fence {
 		expected, schemas = "wal", []string{metadataSchema}
 	}
+	return initializeCatalogMode(ctx, db, store, version, expected, schemas)
+}
+
+func initializeCatalogMode(ctx context.Context, db *sql.Conn, store FileID, version, expected string, schemas []string) error {
 	var mode string
 	if err := db.QueryRowContext(ctx, `PRAGMA journal_mode=`+expected).Scan(&mode); err != nil || mode != expected {
 		return errors.Join(ErrFileFormat, err)

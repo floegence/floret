@@ -13,6 +13,19 @@ import (
 
 type threadSQLiteSource struct{ path string }
 
+type memoryThreads struct{}
+
+// ThreadMemory keeps the indexed thread catalog and member journals in RAM for the lifetime of each opened backend.
+func ThreadMemory() Source { return NewSource(memoryThreads{}) }
+
+func (memoryThreads) Open(ctx context.Context) (spi.Backend, error) {
+	backend, err := threadsqlite.OpenMemoryMembers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return backend, nil
+}
+
 // ThreadSQLite opens a local environment with one SQLite history per thread.
 // The absolute path names its fixed version fence. Its sibling .d directory
 // belongs to the same store. Neither part is a standalone environment backup.

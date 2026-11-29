@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.145.0
+
+- Add `storage.ThreadMemory()` for process-local conversations that require indexed thread pages, controls and fork semantics. Each opened Host owns its own memory databases until shutdown.
+
 ## v7.144.0
 
 - Advance the resident reading watermark when queued input changes. An opening returns the latest pending input from the same publication as the root page and attention counts.
