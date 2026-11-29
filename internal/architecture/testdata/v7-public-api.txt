@@ -1957,7 +1957,28 @@ field ThreadReadingCompactionFacts.Phase string tag="json:\"phase\""
 field ThreadReadingCompactionFacts.Status string tag="json:\"status\""
 field ThreadReadingCompactionFacts.TokensBefore int64 tag="json:\"tokens_before,omitempty\""
 field ThreadReadingCompactionFacts.TokensAfterEstimate int64 tag="json:\"tokens_after_estimate,omitempty\""
+type ThreadReadingControlCursor struct
+field ThreadReadingControlCursor.<embedded> github.com/floegence/floret/v7/runtime.ThreadReadingControlVersion
+field ThreadReadingControlCursor.Scope string tag="json:\"scope\""
+field ThreadReadingControlCursor.Position int64 tag="json:\"position\""
+type ThreadReadingControlPage struct
+field ThreadReadingControlPage.<embedded> github.com/floegence/floret/v7/runtime.ThreadReadingControlVersion
+field ThreadReadingControlPage.Interactions []github.com/floegence/floret/v7/runtime.ThreadInteraction tag="json:\"interactions,omitempty\""
+field ThreadReadingControlPage.Queued []github.com/floegence/floret/v7/runtime.QueuedInput tag="json:\"queued,omitempty\""
+field ThreadReadingControlPage.Restored []github.com/floegence/floret/v7/runtime.RestoredInput tag="json:\"restored,omitempty\""
+field ThreadReadingControlPage.Next *github.com/floegence/floret/v7/runtime.ThreadReadingControlCursor tag="json:\"next,omitempty\""
+type ThreadReadingControlPageInput struct
+field ThreadReadingControlPageInput.<embedded> github.com/floegence/floret/v7/runtime.ThreadReadingControlVersion
+field ThreadReadingControlPageInput.Cursor *github.com/floegence/floret/v7/runtime.ThreadReadingControlCursor tag="json:\"cursor,omitempty\""
+field ThreadReadingControlPageInput.Limit int tag="json:\"limit\""
+type ThreadReadingControlPageReader interface interface{ReadPublishedControlPage(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadReadingControlPageInput) (github.com/floegence/floret/v7/runtime.ThreadReadingControlPage, error)}
 type ThreadReadingControlReader interface interface{ReadPublishedGoal(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int64, github.com/floegence/floret/v7/runtime.ThreadReadingGoal) (*github.com/floegence/floret/v7/runtime.ThreadGoal, error); ReadPublishedModelContext(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int64, string) (*github.com/floegence/floret/v7/runtime.ThreadModelContext, error)}
+type ThreadReadingControlSet string
+type ThreadReadingControlVersion struct
+field ThreadReadingControlVersion.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
+field ThreadReadingControlVersion.Set github.com/floegence/floret/v7/runtime.ThreadReadingControlSet tag="json:\"set\""
+field ThreadReadingControlVersion.Generation int64 tag="json:\"generation\""
+field ThreadReadingControlVersion.Revision int64 tag="json:\"revision\""
 type ThreadReadingCursor struct
 field ThreadReadingCursor.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadReadingCursor.Generation int64 tag="json:\"generation\""
@@ -2029,12 +2050,18 @@ type ThreadReadingObservation struct
 field ThreadReadingObservation.Committed github.com/floegence/floret/v7/runtime.ThreadReadingOpening tag="json:\"committed\""
 field ThreadReadingObservation.ViewVersion uint64 tag="json:\"view_version\""
 field ThreadReadingObservation.Drafts []github.com/floegence/floret/v7/runtime.ThreadItem tag="json:\"drafts\""
+field ThreadReadingObservation.Execution *github.com/floegence/floret/v7/runtime.ThreadRuntimeFacts tag="json:\"execution,omitempty\""
 type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
 field ThreadReadingOpening.Page github.com/floegence/floret/v7/runtime.ThreadReadingPage tag="json:\"page\""
 field ThreadReadingOpening.Revision int64 tag="json:\"revision\""
 field ThreadReadingOpening.ParentThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"parent_thread_id,omitempty\""
+field ThreadReadingOpening.ParentTurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"parent_turn_id,omitempty\""
+field ThreadReadingOpening.TaskName string tag="json:\"task_name,omitempty\""
+field ThreadReadingOpening.TaskDescription string tag="json:\"task_description,omitempty\""
+field ThreadReadingOpening.ForkMode string tag="json:\"fork_mode,omitempty\""
+field ThreadReadingOpening.HostProfileRef string tag="json:\"host_profile_ref,omitempty\""
 field ThreadReadingOpening.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id,omitempty\""
 field ThreadReadingOpening.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id,omitempty\""
 field ThreadReadingOpening.TurnKind github.com/floegence/floret/v7/runtime.TurnKind tag="json:\"turn_kind,omitempty\""
@@ -2077,8 +2104,11 @@ field ThreadReadingPageInput.Cursor *github.com/floegence/floret/v7/runtime.Thre
 field ThreadReadingPageInput.StartAt *github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"start_at,omitempty\""
 field ThreadReadingPageInput.Limit int tag="json:\"limit\""
 type ThreadReadingPageReader interface interface{LocateReadingNode(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, github.com/floegence/floret/v7/runtime.ThreadReadingKey) (github.com/floegence/floret/v7/runtime.ThreadReadingLocation, error); ReadMessageDetails(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadReadingDetailsInput) (github.com/floegence/floret/v7/runtime.ThreadReadingMessageDetails, error); ReadPage(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadReadingPageInput) (github.com/floegence/floret/v7/runtime.ThreadReadingPage, error)}
+const ThreadReadingPending github.com/floegence/floret/v7/runtime.ThreadReadingControlSet = "pending"
 const ThreadReadingProcess github.com/floegence/floret/v7/runtime.ThreadReadingKind = "process"
+const ThreadReadingQueued github.com/floegence/floret/v7/runtime.ThreadReadingControlSet = "queued"
 const ThreadReadingReceipt github.com/floegence/floret/v7/runtime.ThreadReadingKind = "receipt"
+const ThreadReadingRestored github.com/floegence/floret/v7/runtime.ThreadReadingControlSet = "restored"
 const ThreadReadingSequence github.com/floegence/floret/v7/runtime.ThreadReadingKind = "sequence"
 type ThreadReadingTool struct
 field ThreadReadingTool.Name string tag="json:\"name\""

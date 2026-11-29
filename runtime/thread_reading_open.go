@@ -19,6 +19,11 @@ type ThreadReadingOpening struct {
 	Page                ThreadReadingPage       `json:"page"`
 	Revision            int64                   `json:"revision"`
 	ParentThreadID      identity.ThreadID       `json:"parent_thread_id,omitempty"`
+	ParentTurnID        identity.TurnID         `json:"parent_turn_id,omitempty"`
+	TaskName            string                  `json:"task_name,omitempty"`
+	TaskDescription     string                  `json:"task_description,omitempty"`
+	ForkMode            string                  `json:"fork_mode,omitempty"`
+	HostProfileRef      string                  `json:"host_profile_ref,omitempty"`
 	TurnID              identity.TurnID         `json:"turn_id,omitempty"`
 	RunID               identity.RunID          `json:"run_id,omitempty"`
 	TurnKind            TurnKind                `json:"turn_kind,omitempty"`
@@ -75,7 +80,8 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 	meta, current := header.Meta, header.Published
 	activity, outcome := threadActivityOutcome(current.Status)
 	opening := ThreadReadingOpening{
-		Page: page, Revision: current.Revision, ParentThreadID: identity.ThreadID(meta.ParentThreadID),
+		Page: page, Revision: current.Revision, ParentThreadID: identity.ThreadID(meta.ParentThreadID), ParentTurnID: identity.TurnID(meta.ParentTurnID),
+		TaskName: meta.TaskName, TaskDescription: meta.TaskDescription, ForkMode: meta.ForkMode, HostProfileRef: meta.HostProfileRef,
 		TurnID: identity.TurnID(current.Turn), RunID: identity.RunID(header.Run), TurnKind: TurnKind(header.Kind),
 		Title: meta.Title, TitleStatus: ThreadTitleStatus(meta.TitleStatus), TitleGeneration: meta.TitleGeneration,
 		CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, Preview: current.Summary,

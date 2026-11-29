@@ -112,7 +112,20 @@ func (service *threadRuntimeService) Summary(ctx context.Context, id identity.Th
 	if err := service.host.available(); err != nil {
 		return ThreadSummary{}, err
 	}
-	meta, err := service.host.store.repo.Thread(ctx, id.String())
+	readMeta := service.host.store.repo.Thread
+	if owner, ok := service.host.store.repo.(interface {
+		SupportsReadingPages() bool
+		PublishedMetadata(context.Context, string) (sessiontree.ThreadMeta, error)
+	}); ok && owner.SupportsReadingPages() {
+		service.runtimesMu.Lock()
+		resident := service.runtimes[id.String()] != nil
+		service.runtimesMu.Unlock()
+		if !resident {
+			return service.currentThreadSummary(ctx, sessiontree.ThreadMeta{ID: id.String()})
+		}
+		readMeta = owner.PublishedMetadata
+	}
+	meta, err := readMeta(ctx, id.String())
 	if err != nil {
 		return ThreadSummary{}, runtimeHostError(err)
 	}

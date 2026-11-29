@@ -45,8 +45,13 @@ that opening. Each read checks the thread scope and branch generation. A Goal al
 matches its effective version, status and source. The model reader compares the
 current source ID before loading the current and preceding snapshots used for its
 change list. Stale selections return a cursor conflict.
+`ThreadReadingControlPageReader` pages pending interactions, queued inputs and
+restored inputs at that opening's generation and publication revision. Queue
+reads follow the current delivery order. A cursor belongs to its authorized
+thread and control set. A changed publication requires a fresh opening.
 `ObserveReading` registers a single-thread subscription at the opening's live
 watermark. Cold registration allocates a subscription. A resident execution
+includes its runtime facts at the same watermark as its draft interval and
 publishes the positions of uncommitted items as it applies mutations. Opening
 freezes those drafts at its actor version. Updates carry draft changes, the
 committed leaf and a flag for changes to durable control fields. Reordering

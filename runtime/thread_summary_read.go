@@ -5,6 +5,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/controlstate"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 )
@@ -13,6 +14,16 @@ import (
 // preview sources. Reuse their transaction and the existing summary reducer;
 // do not construct an actor or scan hidden items to list a conversation.
 func (service *threadRuntimeService) currentThreadSummary(ctx context.Context, meta sessiontree.ThreadMeta) (ThreadSummary, error) {
+	if reader, ok := service.host.store.repo.(interface {
+		SupportsReadingPages() bool
+		PublishedSummary(context.Context, string) (sessiontree.PublishedThreadSummary, error)
+	}); ok && reader.SupportsReadingPages() {
+		record, err := reader.PublishedSummary(ctx, meta.ID)
+		if err != nil {
+			return ThreadSummary{}, runtimeHostError(err)
+		}
+		return summaryFromPublishedRecord(record)
+	}
 	reader, ok := service.host.store.repo.(sessiontree.WindowProjectionReader)
 	if !ok || meta.LeafID == "" {
 		// The released custom repository adapter has no source-window contract.
@@ -61,6 +72,39 @@ func (service *threadRuntimeService) currentThreadSummary(ctx context.Context, m
 		summary.QueueCount = len(window.QueueSources.Pending)
 	}
 	return summary, ctx.Err()
+}
+
+func summaryFromPublishedRecord(record sessiontree.PublishedThreadSummary) (ThreadSummary, error) {
+	lifecycle := record.Lifecycle
+	turn := identity.TurnID(lifecycle.TurnID)
+	activity, outcome := threadActivityOutcome(lifecycle.Status)
+	failure := threadLifecycleFacts{failureMessage: lifecycle.FailureMessage, failureCode: ThreadTurnFailureCode(lifecycle.FailureCode), timeout: lifecycle.Timeout}
+	view := ThreadView{ThreadID: identity.ThreadID(record.Meta.ID), TurnID: turn, RunID: identity.RunID(lifecycle.RunID), Activity: activity, TurnKind: TurnKind(lifecycle.Kind), LastOutcome: outcome, Failure: failure.failure(outcome)}
+	if entry := lifecycle.Cancellation; entry != nil {
+		view.Cancellation = threadCancellationForTurn([]sessiontree.Entry{*entry}, turn)
+	}
+	for _, source := range record.Pending {
+		interaction, err := publishedReadingInteraction(source.Entry)
+		if err != nil || interaction.ID != source.ID || interaction.Resolved {
+			return ThreadSummary{}, ErrAuthorityCorrupt
+		}
+		switch interaction.Kind {
+		case ThreadInteractionApproval:
+			view.Attention.ApprovalCount++
+		case ThreadInteractionInput:
+			view.Attention.InputCount++
+		default:
+			return ThreadSummary{}, ErrAuthorityCorrupt
+		}
+		view.Interactions = append(view.Interactions, interaction)
+	}
+	if activity == ThreadActivityActive && view.Attention == (AttentionSummary{}) {
+		view.RunProgress = &ThreadRunProgress{Phase: ThreadRunPhasePreparing}
+	}
+	result := threadSummaryFromView(record.Meta, view)
+	result.QueueCount = record.Queued
+	result.LastItemAt, result.LastItemPreview = record.Preview.CreatedAt, record.Preview.Text
+	return result, nil
 }
 
 // Cold summaries stream one frozen metadata interval. Only the final nonempty

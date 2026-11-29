@@ -21,6 +21,7 @@ type ThreadReadingObservation struct {
 	Committed   ThreadReadingOpening `json:"committed"`
 	ViewVersion uint64               `json:"view_version"`
 	Drafts      []ThreadItem         `json:"drafts"`
+	Execution   *ThreadRuntimeFacts  `json:"execution,omitempty"`
 }
 
 func (service *threadRuntimeService) ObserveReading(ctx context.Context, scope threadquery.Scope, id identity.ThreadID, limit int) (ThreadReadingObservation, *ThreadUpdateSubscription, error) {
@@ -82,11 +83,22 @@ func (service *threadRuntimeService) observeResidentReading(ctx context.Context,
 		return result, err
 	}
 	result = ThreadReadingObservation{Committed: opening, ViewVersion: actor.state.view.ViewVersion, Drafts: []ThreadItem{}}
-	if opening.Activity == ThreadActivityActive && len(actor.readingDrafts) != 0 {
+	if result.ViewVersion > 0 {
 		facts := actor.runtimeFactsUpdate(result.ViewVersion)
 		if facts.canonicalLeaf != opening.Page.LeafID || facts.TurnID != opening.TurnID || facts.RunID != opening.RunID {
 			return ThreadReadingObservation{}, ErrThreadUpdateInvalidated
 		}
+		execution := facts.Facts
+		execution.RunProgress = cloneThreadRunProgress(execution.RunProgress)
+		execution.Failure = cloneThreadTurnFailure(execution.Failure)
+		execution.Cancellation = cloneThreadCancellation(execution.Cancellation)
+		if outcome := execution.LastOutcome; outcome != nil {
+			copy := *outcome
+			execution.LastOutcome = &copy
+		}
+		result.Execution = &execution
+	}
+	if opening.Activity == ThreadActivityActive && len(actor.readingDrafts) != 0 {
 		input := readingObservationWindow(id)
 		snapshot, err := actor.windowSnapshotContext(ctx, input)
 		if err != nil {

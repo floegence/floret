@@ -17,6 +17,29 @@ import (
 
 type noSummaryHistoryScanRepo struct{ *internalstorage.BackendKernel }
 
+type publishedSummaryOnlyRepo struct{ *internalstorage.BackendKernel }
+
+func (*publishedSummaryOnlyRepo) Thread(context.Context, string) (sessiontree.ThreadMeta, error) {
+	return sessiontree.ThreadMeta{}, errors.New("cold summary entered execution preparation")
+}
+
+func (*publishedSummaryOnlyRepo) ReadWindowProjection(context.Context, sessiontree.ItemMembershipWindowOptions, func(sessiontree.PathMetadata, bool) []string) (sessiontree.WindowProjection, error) {
+	return sessiontree.WindowProjection{}, errors.New("cold summary read transcript sources")
+}
+
+func TestColdMemberSummaryReadsThePublishedHead(t *testing.T) {
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.store.repo = &publishedSummaryOnlyRepo{host.store.repo.(*internalstorage.BackendKernel)}
+	got, err := service.(ThreadSummaryReader).Summary(t.Context(), "thread")
+	if err != nil || got.LastItemPreview != "continue work" || got.Activity != ThreadActivityActive || got.TurnID != "turn" || got.RunProgress == nil || got.RunProgress.Phase != ThreadRunPhasePreparing {
+		t.Fatal(got, err)
+	}
+}
+
 func TestWindowSummaryCloneDetachesOutcome(t *testing.T) {
 	outcome := TurnOutcome("completed")
 	original := ThreadUpdate{Window: &ThreadComponent[*ThreadWindowSnapshot]{Value: &ThreadWindowSnapshot{Summary: &ThreadSummary{LastOutcome: &outcome}}}}

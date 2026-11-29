@@ -1,5 +1,15 @@
 # Changelog
 
+## v7.142.0
+
+- Page published pending interactions, queued inputs and restored inputs by thread, generation and revision.
+- Return the resident execution facts at the same reading watermark as live drafts. Include the child's task identity in the opening header.
+- Read cold member summaries from the published lifecycle, message preview, queue count and pending sources.
+
+## v7.141.0
+
+- Resolve the Goal and model context selected by a published opening. Retain part of an authorized page with its corresponding continuation cursor.
+
 ## v7.140.0
 
 - Pair committed opening pages with an ordered, single-thread reading subscription and a versioned live draft interval.

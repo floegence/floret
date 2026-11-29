@@ -1567,6 +1567,11 @@ thread starts at version zero. Apply the subscription's draft changes in order.
 Refresh durable facts when `ReadingChanged` is set and synchronize committed
 content when `ReadingLeaf` advances. Reopen on invalidation or overflow.
 
+Use `runtime.ThreadReadingControlPageReader.ReadPublishedControlPage` to open
+pending interactions, queued inputs or restored inputs. Pass the generation
+and revision of the selected opening. Each cursor continues within the same
+thread, authority and set. A reordered queue invalidates the old cursor.
+
 For indexed user and assistant message bodies, `ThreadItemTextInput.Before`
 reads backward from an exclusive UTF-8 byte offset under the reading version.
 Start at `Body.Bytes` for the tail. Each returned `OffsetBytes` locates the

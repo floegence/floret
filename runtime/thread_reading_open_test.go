@@ -81,7 +81,7 @@ func TestObserveReadingRegistersWithoutPreparingAnActor(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer stream.Close()
-		if opening.ViewVersion != 0 || len(opening.Drafts) != 0 || opening.Committed.Preview != "continue work" || opening.Committed.Page.ThreadID != "thread" {
+		if opening.ViewVersion != 0 || opening.Execution != nil || len(opening.Drafts) != 0 || opening.Committed.Preview != "continue work" || opening.Committed.Page.ThreadID != "thread" {
 			t.Fatalf("invalid cold observation %+v", opening)
 		}
 	}
@@ -134,7 +134,7 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer second.Close()
-	if warm.ViewVersion < version || len(warm.Drafts) != 1 || warm.Drafts[0].ID != draftID || warm.Drafts[0].Text != gateway.unit {
+	if warm.ViewVersion < version || warm.Execution == nil || warm.Execution.Activity != ThreadActivityActive || warm.Execution.RunProgress == nil || len(warm.Drafts) != 1 || warm.Drafts[0].ID != draftID || warm.Drafts[0].Text != gateway.unit {
 		t.Fatalf("warm opening lost visible draft: %+v", warm)
 	}
 	close(gateway.release)
