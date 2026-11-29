@@ -118,6 +118,11 @@ func readMemberLifecycle(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) (*
 	if err != nil {
 		return nil, err
 	}
+	return publishedLifecycle(ctx, tx, meta, turn, status, raw)
+}
+
+func publishedLifecycle(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, turn, status string, raw []byte) (*WindowLifecycle, error) {
+	journal := member.From(tx)
 	result := &WindowLifecycle{TurnID: turn, Status: status}
 	if turn == "" {
 		return result, nil

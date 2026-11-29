@@ -22,6 +22,7 @@ type canonicalThreadView struct {
 // same reducers as full adapters. It is neither provider context nor durable state.
 type threadCanonicalProjection struct {
 	leafID                                    string
+	depth                                     int64
 	items                                     *threadItemProjection
 	turns                                     threadTurnProjection
 	context                                   agentharness.ThreadContextProjection
@@ -75,6 +76,7 @@ func (projection *threadCanonicalProjection) append(entries []sessiontree.Entry)
 			projection.modelChanged = true
 		}
 		projection.leafID = entry.ID
+		projection.depth = entry.PathDepth
 	}
 	for index := range projection.items.changedItems {
 		item := projection.items.items[index]

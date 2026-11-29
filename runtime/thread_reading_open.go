@@ -16,42 +16,48 @@ type ThreadReadingOpener interface {
 }
 
 type ThreadReadingOpening struct {
-	LatestInput         *ThreadInteraction      `json:"latest_input,omitempty"`
-	HasStopCandidate    bool                    `json:"has_stop_candidate"`
-	ChildCount          uint64                  `json:"child_count"`
-	Attention           AttentionSummary        `json:"attention"`
-	Page                ThreadReadingPage       `json:"page"`
-	Revision            int64                   `json:"revision"`
-	ParentThreadID      identity.ThreadID       `json:"parent_thread_id,omitempty"`
-	ParentTurnID        identity.TurnID         `json:"parent_turn_id,omitempty"`
-	TaskName            string                  `json:"task_name,omitempty"`
-	TaskDescription     string                  `json:"task_description,omitempty"`
-	ForkMode            string                  `json:"fork_mode,omitempty"`
-	HostProfileRef      string                  `json:"host_profile_ref,omitempty"`
-	TurnID              identity.TurnID         `json:"turn_id,omitempty"`
-	RunID               identity.RunID          `json:"run_id,omitempty"`
-	TurnKind            TurnKind                `json:"turn_kind,omitempty"`
-	Title               string                  `json:"title,omitempty"`
-	TitleStatus         ThreadTitleStatus       `json:"title_status,omitempty"`
-	TitleGeneration     int64                   `json:"title_generation"`
-	CreatedAt           time.Time               `json:"created_at"`
-	UpdatedAt           time.Time               `json:"updated_at"`
-	Preview             string                  `json:"preview,omitempty"`
-	PreviewAt           time.Time               `json:"preview_at,omitzero"`
-	Activity            ThreadActivity          `json:"activity"`
-	LastOutcome         *TurnOutcome            `json:"last_outcome,omitempty"`
-	FailureCode         ThreadTurnFailureCode   `json:"failure_code,omitempty"`
-	Cancelling          bool                    `json:"cancelling,omitempty"`
-	Queued              int                     `json:"queued"`
-	Restored            int                     `json:"restored"`
-	Pending             int                     `json:"pending"`
-	Goal                *ThreadReadingGoal      `json:"goal,omitempty"`
-	ModelContextEntryID string                  `json:"model_context_entry_id,omitempty"`
-	Policy              ThreadContextPolicy     `json:"policy,omitzero"`
-	UsageTotals         *ThreadTokenUsageTotals `json:"usage_totals,omitempty"`
-	Confirmed           *ThreadReadingUsage     `json:"confirmed,omitempty"`
-	Estimate            *ThreadReadingUsage     `json:"estimate,omitempty"`
-	Compaction          *ThreadReadingNode      `json:"compaction,omitempty"`
+	Failure             *ThreadTurnFailure                                   `json:"failure,omitempty"`
+	Cancellation        *ThreadCancellation                                  `json:"cancellation,omitempty"`
+	RunProgress         *ThreadRunProgress                                   `json:"run_progress,omitempty"`
+	ControlPages        map[ThreadReadingControlSet]ThreadReadingControlPage `json:"control_pages,omitempty"`
+	CurrentGoal         *ThreadGoal                                          `json:"current_goal,omitempty"`
+	CurrentUsage        *ThreadContextSnapshot                               `json:"current_usage,omitempty"`
+	LatestInput         *ThreadInteraction                                   `json:"latest_input,omitempty"`
+	HasStopCandidate    bool                                                 `json:"has_stop_candidate"`
+	ChildCount          uint64                                               `json:"child_count"`
+	Attention           AttentionSummary                                     `json:"attention"`
+	Page                ThreadReadingPage                                    `json:"page"`
+	Revision            int64                                                `json:"revision"`
+	ParentThreadID      identity.ThreadID                                    `json:"parent_thread_id,omitempty"`
+	ParentTurnID        identity.TurnID                                      `json:"parent_turn_id,omitempty"`
+	TaskName            string                                               `json:"task_name,omitempty"`
+	TaskDescription     string                                               `json:"task_description,omitempty"`
+	ForkMode            string                                               `json:"fork_mode,omitempty"`
+	HostProfileRef      string                                               `json:"host_profile_ref,omitempty"`
+	TurnID              identity.TurnID                                      `json:"turn_id,omitempty"`
+	RunID               identity.RunID                                       `json:"run_id,omitempty"`
+	TurnKind            TurnKind                                             `json:"turn_kind,omitempty"`
+	Title               string                                               `json:"title,omitempty"`
+	TitleStatus         ThreadTitleStatus                                    `json:"title_status,omitempty"`
+	TitleGeneration     int64                                                `json:"title_generation"`
+	CreatedAt           time.Time                                            `json:"created_at"`
+	UpdatedAt           time.Time                                            `json:"updated_at"`
+	Preview             string                                               `json:"preview,omitempty"`
+	PreviewAt           time.Time                                            `json:"preview_at,omitzero"`
+	Activity            ThreadActivity                                       `json:"activity"`
+	LastOutcome         *TurnOutcome                                         `json:"last_outcome,omitempty"`
+	FailureCode         ThreadTurnFailureCode                                `json:"failure_code,omitempty"`
+	Cancelling          bool                                                 `json:"cancelling,omitempty"`
+	Queued              int                                                  `json:"queued"`
+	Restored            int                                                  `json:"restored"`
+	Pending             int                                                  `json:"pending"`
+	Goal                *ThreadReadingGoal                                   `json:"goal,omitempty"`
+	ModelContextEntryID string                                               `json:"model_context_entry_id,omitempty"`
+	Policy              ThreadContextPolicy                                  `json:"policy,omitzero"`
+	UsageTotals         *ThreadTokenUsageTotals                              `json:"usage_totals,omitempty"`
+	Confirmed           *ThreadReadingUsage                                  `json:"confirmed,omitempty"`
+	Estimate            *ThreadReadingUsage                                  `json:"estimate,omitempty"`
+	Compaction          *ThreadReadingNode                                   `json:"compaction,omitempty"`
 }
 
 // ThreadReadingGoal identifies the effective Goal mutation and its current status.
@@ -68,8 +74,20 @@ type ThreadReadingUsage struct {
 }
 
 func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threadquery.Scope, id identity.ThreadID, limit int) (ThreadReadingOpening, error) {
+	return service.openReading(ctx, scope, id, limit, nil, nil)
+}
+
+type readingJoin struct {
+	ancestor  bool
+	depth     int64
+	leaf      string
+	facts     ThreadRuntimeFacts
+	committed map[string]bool
+}
+
+func (service *threadRuntimeService) openReading(ctx context.Context, scope threadquery.Scope, id identity.ThreadID, limit int, resident *sessiontree.ReadingResident, join *readingJoin) (ThreadReadingOpening, error) {
 	input := ThreadReadingPageInput{ThreadID: id, Direction: ThreadWindowBefore, Limit: limit}
-	source, digest, err := service.readingSourceSnapshot(ctx, scope, input, false, true)
+	source, digest, err := service.readingSourceForResident(ctx, scope, input, false, true, join != nil, resident)
 	if err != nil {
 		return ThreadReadingOpening{}, err
 	}
@@ -81,21 +99,47 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 		return ThreadReadingOpening{}, err
 	}
 	header := source.Header
+	if join != nil {
+		join.ancestor, join.depth, join.leaf, join.committed = header.Joined, header.JoinedDepth, page.LeafID, header.CommittedDrafts
+	}
 	meta, current := header.Meta, header.Published
-	activity, outcome := threadActivityOutcome(current.Status)
+	summary, err := summaryFromPublishedRecord(sessiontree.PublishedThreadSummary{Meta: meta, Lifecycle: header.Lifecycle, Queued: current.QueuedCount, Approvals: current.Approvals, Inputs: current.PendingCount - current.Approvals, LatestInput: header.LatestInput})
+	if err != nil {
+		return ThreadReadingOpening{}, err
+	}
 	opening := ThreadReadingOpening{
 		ChildCount: header.Children, HasStopCandidate: header.StopCandidate,
 		Page: page, Revision: current.Revision, ParentThreadID: identity.ThreadID(meta.ParentThreadID), ParentTurnID: identity.TurnID(meta.ParentTurnID),
 		TaskName: meta.TaskName, TaskDescription: meta.TaskDescription, ForkMode: meta.ForkMode, HostProfileRef: meta.HostProfileRef,
-		TurnID: identity.TurnID(current.Turn), RunID: identity.RunID(header.Run), TurnKind: TurnKind(header.Kind),
+		TurnID: summary.TurnID, RunID: summary.RunID, TurnKind: summary.TurnKind,
 		Title: meta.Title, TitleStatus: ThreadTitleStatus(meta.TitleStatus), TitleGeneration: meta.TitleGeneration,
 		CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, Preview: current.Summary,
-		Activity: activity, LastOutcome: outcome, Cancelling: header.Cancelling, FailureCode: ThreadTurnFailureCode(header.FailureCode),
+		Activity: summary.Activity, LastOutcome: summary.LastOutcome, Cancelling: summary.Cancellation != nil, FailureCode: ThreadTurnFailureCode(header.Lifecycle.FailureCode),
+		Cancellation: summary.Cancellation, Failure: summary.Failure, RunProgress: summary.RunProgress,
 		Queued: current.QueuedCount, Restored: current.RestoredCount, Pending: current.PendingCount,
 		Attention:           AttentionSummary{ApprovalCount: current.Approvals, InputCount: current.PendingCount - current.Approvals},
 		Goal:                (*ThreadReadingGoal)(header.Goal),
 		ModelContextEntryID: current.ModelSource, Policy: ThreadContextPolicy(header.Context.Policy),
 		UsageTotals: (*ThreadTokenUsageTotals)(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),
+	}
+	for name, controls := range header.ControlPages {
+		set := ThreadReadingControlSet(name)
+		version := ThreadReadingControlVersion{ThreadID: id, Set: set, Generation: page.Generation, Revision: current.Revision}
+		value, err := projectControlPage(ctx, version, sessiontree.QueryScopeDigest(scope), controls.Sources, controls.More)
+		if err != nil {
+			return ThreadReadingOpening{}, err
+		}
+		if opening.ControlPages == nil {
+			opening.ControlPages = make(map[ThreadReadingControlSet]ThreadReadingControlPage)
+		}
+		opening.ControlPages[set] = value
+	}
+	if header.CurrentGoal != nil {
+		opening.CurrentGoal = publicThreadGoal(*header.CurrentGoal)
+	}
+	if header.Usage != nil {
+		usage := runtimeCanonicalContext(*header.Usage, nil, nil, nil)
+		opening.CurrentUsage = &usage
 	}
 	if current.Summary != "" {
 		opening.PreviewAt = time.Unix(0, current.SummaryAt).UTC()

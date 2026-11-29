@@ -298,6 +298,10 @@ func (service *threadRuntimeService) readingSource(ctx context.Context, scope th
 }
 
 func (service *threadRuntimeService) readingSourceSnapshot(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details, opening bool) (sessiontree.ReadingPage, string, error) {
+	return service.readingSourceForResident(ctx, scope, input, details, opening, false, nil)
+}
+
+func (service *threadRuntimeService) readingSourceForResident(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details, opening, controls bool, resident *sessiontree.ReadingResident) (sessiontree.ReadingPage, string, error) {
 	if err := service.authorizeBodyRead(ctx, scope, input.ThreadID); err != nil {
 		return sessiontree.ReadingPage{}, "", err
 	}
@@ -312,6 +316,8 @@ func (service *threadRuntimeService) readingSourceSnapshot(ctx context.Context, 
 	digest := sessiontree.QueryScopeDigest(scope)
 	options.Details = details
 	options.Open = opening
+	options.Resident = resident
+	options.Controls = controls
 	if service.host.enableParentEvents {
 		digest += ":receipts"
 	}

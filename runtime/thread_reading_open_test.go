@@ -119,7 +119,7 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 	var draftID string
 	for draftID == "" {
 		update, err := stream.Next(ctx)
-		if err != nil || update.BaseVersion != version || update.ViewVersion <= version || update.Context != nil || update.Interactions != nil || update.ItemOrder != nil || update.Turns != nil {
+		if err != nil || update.BaseVersion != version || update.ViewVersion <= version || update.Context != nil && update.Context.Value != nil && (update.Context.Value.ModelContext != nil || len(update.Context.Value.Compactions) != 0) || update.Interactions != nil || update.ItemOrder != nil || update.Turns != nil {
 			t.Fatalf("draft continuity from %d: %+v, %v", version, update, err)
 		}
 		version = update.ViewVersion
@@ -129,12 +129,25 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 			}
 		}
 	}
+	actor := public.(*threadRuntimeService).runtime("thread")
+	actor.mu.Lock()
+	published := actor.canonical.leafID
+	entry, err := host.store.repo.Entry(ctx, "thread", published)
+	if err != nil || entry.ParentID == "" {
+		actor.mu.Unlock()
+		t.Fatal(err)
+	}
+	actor.canonical.leafID = entry.ParentID
+	actor.mu.Unlock()
 	warm, second, err := observer.ObserveReading(ctx, scope, "thread", 4)
+	actor.mu.Lock()
+	actor.canonical.leafID = published
+	actor.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer second.Close()
-	if warm.ViewVersion < version || warm.Execution == nil || warm.Execution.Activity != ThreadActivityActive || warm.Execution.RunProgress == nil || len(warm.Drafts) != 1 || warm.Drafts[0].ID != draftID || warm.Drafts[0].Text != gateway.unit {
+	if warm.Committed.Page.LeafID != published || warm.ViewVersion < version || warm.Execution == nil || warm.Execution.Activity != ThreadActivityActive || warm.Execution.RunProgress == nil || len(warm.Drafts) != 1 || warm.Drafts[0].ID != draftID || warm.Drafts[0].Text != gateway.unit {
 		t.Fatalf("warm opening lost visible draft: %+v", warm)
 	}
 	close(gateway.release)
@@ -168,12 +181,29 @@ func TestObserveReadingKeepsQueuedWritesAtTheResidentWatermark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	_, witness, err := public.(ThreadReadingObserver).ObserveReading(ctx, scope, "thread", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer witness.Close()
 	if err := host.Activate(ctx); err != nil {
 		t.Fatal(err)
 	}
 	defer close(gateway.release)
-	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
-	for count := 1; count <= 3; count++ {
+	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	streaming := false
+	for !streaming {
+		update, err := witness.Next(waitCtx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, change := range update.Items {
+			streaming = streaming || change.Item != nil && change.Item.Text == gateway.unit
+		}
+	}
+	for count := 1; count <= 6; count++ {
 		key := fmt.Sprintf("queued-%d", count)
 		if _, err := public.Send(ctx, SendInput{ThreadID: "thread", Input: UserInput{Text: key}, RequestKey: RequestKey(key)}); err != nil {
 			t.Fatal(err)
@@ -185,6 +215,16 @@ func TestObserveReadingKeepsQueuedWritesAtTheResidentWatermark(t *testing.T) {
 		sub.Close()
 		if opening.Committed.Queued != count || opening.Execution == nil || opening.Execution.QueueCount != count {
 			t.Fatalf("queue watermark %d: %+v", count, opening)
+		}
+		page := opening.Committed.ControlPages[ThreadReadingQueued]
+		if len(page.Queued) != min(count, 4) || page.Revision != opening.Committed.Revision || (page.Next != nil) != (count > 4) {
+			t.Fatalf("opening queue %d: %+v", count, page)
+		}
+		if page.Next != nil {
+			next, err := public.(ThreadReadingControlPageReader).ReadPublishedControlPage(ctx, scope, ThreadReadingControlPageInput{ThreadReadingControlVersion: page.ThreadReadingControlVersion, Cursor: page.Next, Limit: 4})
+			if err != nil || len(next.Queued) != count-4 || next.Next != nil {
+				t.Fatalf("continue opening queue: %+v, %v", next, err)
+			}
 		}
 	}
 }

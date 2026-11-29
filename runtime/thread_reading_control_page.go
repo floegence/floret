@@ -73,9 +73,14 @@ func (service *threadRuntimeService) ReadPublishedControlPage(ctx context.Contex
 	if err != nil {
 		return empty, readingControlError(err)
 	}
-	result := ThreadReadingControlPage{ThreadReadingControlVersion: input.ThreadReadingControlVersion}
+	return projectControlPage(ctx, input.ThreadReadingControlVersion, digest, sources, more)
+}
+
+func projectControlPage(ctx context.Context, version ThreadReadingControlVersion, digest string, sources []sessiontree.ReadingControlSource, more bool) (ThreadReadingControlPage, error) {
+	var empty ThreadReadingControlPage
+	result := ThreadReadingControlPage{ThreadReadingControlVersion: version}
 	for _, source := range sources {
-		if input.Set == ThreadReadingPending {
+		if version.Set == ThreadReadingPending {
 			interaction, err := publishedReadingInteraction(source.Entry)
 			if err != nil || interaction.ID != source.ID || interaction.Resolved {
 				return empty, errors.Join(ErrAuthorityCorrupt, err)
@@ -86,7 +91,7 @@ func (service *threadRuntimeService) ReadPublishedControlPage(ctx context.Contex
 			if err := json.Unmarshal(source.Entry.Payload, &queued); err != nil || queued.ID != source.ID {
 				return empty, errors.Join(ErrAuthorityCorrupt, err)
 			}
-			if input.Set == ThreadReadingQueued {
+			if version.Set == ThreadReadingQueued {
 				result.Queued = append(result.Queued, queued)
 			} else {
 				result.Restored = append(result.Restored, RestoredInput{ID: queued.ID, Input: queued.Input})
@@ -94,7 +99,7 @@ func (service *threadRuntimeService) ReadPublishedControlPage(ctx context.Contex
 		}
 	}
 	if more {
-		result.Next = &ThreadReadingControlCursor{ThreadReadingControlVersion: input.ThreadReadingControlVersion, Scope: digest, Position: sources[len(sources)-1].Position}
+		result.Next = &ThreadReadingControlCursor{ThreadReadingControlVersion: version, Scope: digest, Position: sources[len(sources)-1].Position}
 	}
 	return result, ctx.Err()
 }

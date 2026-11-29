@@ -1570,6 +1570,10 @@ current draft interval and a subscription starting at `ViewVersion`. A cold
 thread starts at version zero. Apply the subscription's draft changes in order.
 Refresh durable facts when `ReadingChanged` is set and synchronize committed
 content when `ReadingLeaf` advances. Reopen on invalidation or overflow.
+The root page shares a transaction with `ControlPages` (up to four per set),
+`CurrentGoal`, `CurrentUsage` and the current cancellation and failure. Reading
+updates carry scalar usage and goal changes directly. Hosts may keep accepting
+draft changes while refreshing pending controls.
 
 Use `runtime.ThreadReadingControlPageReader.ReadPublishedControlPage` to open
 pending interactions, queued inputs or restored inputs. Pass the generation

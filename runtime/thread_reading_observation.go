@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/threadquery"
 )
 
@@ -43,7 +44,7 @@ func (service *threadRuntimeService) ObserveReading(ctx context.Context, scope t
 	actor := service.runtimes[id.String()]
 	service.runtimesMu.Unlock()
 	if actor == nil {
-		result.Committed, err = service.OpenThread(ctx, scope, id, limit)
+		result.Committed, err = service.openReading(ctx, scope, id, limit, nil, &readingJoin{})
 		if err != nil {
 			return ThreadReadingObservation{}, nil, err
 		}
@@ -51,7 +52,7 @@ func (service *threadRuntimeService) ObserveReading(ctx context.Context, scope t
 		actor = service.runtimes[id.String()]
 		if actor == nil {
 			result.Drafts = []ThreadItem{}
-			err = stream.acceptReading(ctx, id, result)
+			err = stream.acceptReading(ctx, id, result, nil)
 		}
 		service.runtimesMu.Unlock()
 	}
@@ -78,17 +79,33 @@ func (service *threadRuntimeService) observeResidentReading(ctx context.Context,
 		return result, errors.Join(ErrThreadUpdateInvalidated, actor.state.contextErr)
 	}
 	service.flushUpdateLocked(actor)
-	opening, err := service.OpenThread(ctx, scope, id, limit)
+	facts := actor.runtimeFactsUpdate(actor.state.view.ViewVersion)
+	if len(actor.readingDrafts) > threadDisplayPageItems {
+		return result, threadquery.ErrSnapshotLimit
+	}
+	resident := sessiontree.ReadingResident{Leaf: facts.canonicalLeaf, Drafts: make([]string, 0, len(actor.readingDrafts))}
+	for draftID := range actor.readingDrafts {
+		resident.Drafts = append(resident.Drafts, draftID)
+	}
+	var join readingJoin
+	opening, err := service.openReading(ctx, scope, id, limit, &resident, &join)
 	if err != nil {
 		return result, err
 	}
 	result = ThreadReadingObservation{Committed: opening, ViewVersion: actor.state.view.ViewVersion, Drafts: []ThreadItem{}}
 	if result.ViewVersion > 0 {
-		facts := actor.runtimeFactsUpdate(result.ViewVersion)
-		if facts.canonicalLeaf != opening.Page.LeafID || facts.TurnID != opening.TurnID || facts.RunID != opening.RunID {
+		if facts.canonicalLeaf != opening.Page.LeafID && !join.ancestor || facts.TurnID != opening.TurnID || facts.RunID != opening.RunID {
 			return ThreadReadingObservation{}, ErrThreadUpdateInvalidated
 		}
 		execution := facts.Facts
+		if join.ancestor {
+			execution.Activity, execution.TurnKind, execution.LastOutcome = opening.Activity, opening.TurnKind, opening.LastOutcome
+			execution.Attention, execution.QueueCount = opening.Attention, opening.Queued
+			execution.Cancellation, execution.Failure = opening.Cancellation, opening.Failure
+			if opening.Activity != ThreadActivityActive || opening.Attention != (AttentionSummary{}) {
+				execution.RunProgress = opening.RunProgress
+			}
+		}
 		execution.RunProgress = cloneThreadRunProgress(execution.RunProgress)
 		execution.Failure = cloneThreadTurnFailure(execution.Failure)
 		execution.Cancellation = cloneThreadCancellation(execution.Cancellation)
@@ -97,6 +114,7 @@ func (service *threadRuntimeService) observeResidentReading(ctx context.Context,
 			execution.LastOutcome = &copy
 		}
 		result.Execution = &execution
+		join.facts = execution
 	}
 	if opening.Activity == ThreadActivityActive && len(actor.readingDrafts) != 0 {
 		input := readingObservationWindow(id)
@@ -104,9 +122,12 @@ func (service *threadRuntimeService) observeResidentReading(ctx context.Context,
 		if err != nil {
 			return ThreadReadingObservation{}, err
 		}
-		result.Drafts = snapshot.Items
+		result.Drafts = slices.DeleteFunc(snapshot.Items, func(item ThreadItem) bool { return join.committed[item.ID] })
 	}
-	return result, stream.acceptReading(ctx, id, result)
+	if join.ancestor {
+		return result, stream.acceptReading(ctx, id, result, &join)
+	}
+	return result, stream.acceptReading(ctx, id, result, nil)
 }
 
 func (actor *threadRuntimeState) updateReadingDrafts() {
@@ -164,7 +185,7 @@ func readingObservationWindow(id identity.ThreadID) ThreadWindowInput {
 	return normalizeWindowInput(ThreadWindowInput{ThreadID: id, ReadingTail: true, PreviewBytes: 512, ActivityFields: true})
 }
 
-func (subscription *ThreadUpdateSubscription) acceptReading(ctx context.Context, id identity.ThreadID, observation ThreadReadingObservation) error {
+func (subscription *ThreadUpdateSubscription) acceptReading(ctx context.Context, id identity.ThreadID, observation ThreadReadingObservation, join *readingJoin) error {
 	subscription.mu.Lock()
 	defer subscription.mu.Unlock()
 	if subscription.closed {
@@ -180,6 +201,10 @@ func (subscription *ThreadUpdateSubscription) acceptReading(ctx context.Context,
 	subscription.readingOnly = true
 	subscription.authorized[id.String()] = true
 	input := readingObservationWindow(id)
-	subscription.windows = map[string]threadWindowInterest{id.String(): {sourceInput: input, lifetime: newWindowInterestLifetime(), items: items, bodies: windowBodyLocators(observation.Drafts), tail: true, version: observation.ViewVersion, limit: input.Limit, activityFields: true}}
+	interest := threadWindowInterest{sourceInput: input, lifetime: newWindowInterestLifetime(), items: items, join: join, bodies: windowBodyLocators(observation.Drafts), tail: true, version: observation.ViewVersion, limit: input.Limit, activityFields: true}
+	if join != nil {
+		interest.committed = join.committed
+	}
+	subscription.windows = map[string]threadWindowInterest{id.String(): interest}
 	return nil
 }

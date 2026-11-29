@@ -226,6 +226,8 @@ type threadWindowInterest struct {
 	lifetime       *windowInterestLifetime
 	activityFields bool
 	items          map[string]bool
+	committed      map[string]bool
+	join           *readingJoin
 	bodies         map[string]ThreadItemBody
 	tail           bool
 	version        uint64
@@ -292,12 +294,30 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 			return ThreadUpdate{}, false
 		}
 		if update.ItemOrder != nil {
-			subscription.finishLocked(ErrThreadUpdateInvalidated)
-			return ThreadUpdate{}, false
+			drafts, err := actor.readingDraftItems(interest.limit)
+			if err != nil {
+				subscription.finishLocked(errors.Join(ErrThreadUpdateInvalidated, err))
+				return ThreadUpdate{}, false
+			}
+			changes := make([]ThreadItemChange, 0, len(drafts)+len(interest.items))
+			for id := range interest.items {
+				if _, exists := actor.readingDrafts[id]; !exists {
+					changes = append(changes, ThreadItemChange{Kind: ThreadItemRemoved, ItemID: id})
+				}
+			}
+			for index := range drafts {
+				item := &drafts[index]
+				changes = append(changes, ThreadItemChange{Kind: ThreadItemReplaced, ItemID: item.ID, Item: item})
+			}
+			update.Items, update.ItemOrder = changes, nil
 		}
-		update.ReadingChanged = update.Context != nil || update.Goal != nil || update.ParentEvents != nil || update.Queue != nil || update.Interactions != nil || update.RestoredInputs != nil || update.Turns != nil
-		update.Context, update.Goal, update.ParentEvents, update.Queue, update.Interactions, update.RestoredInputs, update.Turns, update.ToolCallPreviews = nil, nil, nil, nil, nil, nil, nil, nil
-		update.Facts.Failure, update.Facts.Cancellation = nil, nil
+		update.ReadingChanged = update.ParentEvents != nil || update.Queue != nil || update.Interactions != nil || update.RestoredInputs != nil
+		if snapshot := update.Context; snapshot != nil && snapshot.Value != nil {
+			scalars := *snapshot.Value
+			scalars.ModelContext, scalars.Compactions = nil, nil
+			update.Context = &ThreadComponent[*ThreadContextSnapshot]{Value: &scalars}
+		}
+		update.ParentEvents, update.Queue, update.Interactions, update.RestoredInputs, update.Turns, update.ToolCallPreviews = nil, nil, nil, nil, nil, nil
 	}
 	items := update.Items
 	reordered := update.ItemOrder != nil
@@ -315,11 +335,33 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 	}
 	if interest.sourceInput.ReadingTail {
 		update.ReadingLeaf = update.canonicalLeaf
+		if fence := interest.join; fence != nil {
+			switch {
+			case update.canonicalLeaf == fence.leaf || update.canonicalDepth > fence.depth:
+				interest.join = nil
+			case update.canonicalDepth == fence.depth:
+				subscription.finishLocked(ErrThreadUpdateInvalidated)
+				return ThreadUpdate{}, false
+			default:
+				progress := update.Facts.RunProgress
+				update.ReadingLeaf, update.Facts = fence.leaf, fence.facts
+				if update.Facts.Activity == ThreadActivityActive && update.Facts.Attention == (AttentionSummary{}) {
+					update.Facts.RunProgress = progress
+				}
+				update.Context, update.Goal, update.ReadingChanged = nil, nil, false
+			}
+		}
 	}
 	if reordered {
 		return subscription.replaceWindow(actor, update, interest)
 	}
 	for _, change := range items {
+		if interest.committed[change.ItemID] {
+			if change.Kind == ThreadItemRemoved || change.Item != nil && change.Item.CanonicalOrdinal != 0 && !change.Item.Live {
+				delete(interest.committed, change.ItemID)
+			}
+			continue
+		}
 		wanted := interest.items[change.ItemID]
 		if interest.sourceInput.ReadingTail && change.Item != nil {
 			if change.Item.CanonicalOrdinal != 0 && !change.Item.Live {

@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.146.0
+
+- Open the root page, current lifecycle, goal, usage and initial control pages in one reading transaction. Join in-flight publications through indexed ancestry and preserve draft subscriptions across ordinary turn updates.
+
 ## v7.145.0
 
 - Add `storage.ThreadMemory()` for process-local conversations that require indexed thread pages, controls and fork semantics. Each opened Host owns its own memory databases until shutdown.

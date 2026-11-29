@@ -63,14 +63,18 @@ watermark. Cold registration allocates a subscription. A resident execution
 includes its runtime facts at the same watermark as its draft interval and
 publishes the positions of uncommitted items as it applies mutations. Opening
 freezes those drafts at its actor version. Updates carry draft changes, the
-committed leaf and a flag for changes to durable control fields. Reordering
-invalidates the interest so the host can register on the new publication.
+committed leaf and a flag for changes to pending controls. The opening includes
+current lifecycle facts, the effective goal, scalar usage and up to four entries
+from each nonempty control set, all from the root page transaction. A resident
+reader can join an already committed descendant of its execution's leaf using
+indexed ancestry and draft membership. When committed order changes, the
+subscriber receives the updated bounded draft interval.
 For indexed committed prose, `ReadItemText` with `Before` and a reading pin
 seeks the interval ending at `OffsetBytes`. Each response starts on a UTF-8
 boundary and returns its exact starting byte even when the JSON budget shortens
 the interval. The next reverse request uses that start as its exclusive end.
-Missing control publication is an error. Canonical ancestry, archived compactions,
-model sections and interaction payloads are outside this opening operation.
+Missing control publication is an error. Archived compactions and model sections
+have explicit detail readers.
 The active history determines
 the model-visible context. Execution attempts, retained content blocks and
 rebuildable read metadata have distinct ownership. Directory writes wait for

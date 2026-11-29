@@ -84,6 +84,7 @@ type ThreadRuntimeFacts struct {
 // ItemOrder is present only when existing items move. Additions carry Ordinal.
 // A batch may span several actor versions when ordinary growth is coalesced.
 type ThreadUpdate struct {
+	canonicalDepth   int64
 	canonicalLeaf    string
 	ReadingChanged   bool                                      `json:"reading_changed,omitempty"`
 	ReadingLeaf      string                                    `json:"reading_leaf,omitempty"`
@@ -593,12 +594,13 @@ func (actor *threadRuntimeState) takeUpdate(base uint64) ThreadUpdate {
 func (actor *threadRuntimeState) runtimeFactsUpdate(base uint64) ThreadUpdate {
 	view := actor.state.view
 	var leaf string
+	var depth int64
 	if actor.sourceWindow != nil {
 		leaf = actor.sourceWindow.leaf
 	} else if actor.canonical != nil {
-		leaf = actor.canonical.leafID
+		leaf, depth = actor.canonical.leafID, actor.canonical.depth
 	}
-	return ThreadUpdate{canonicalLeaf: leaf, ThreadID: view.ThreadID, TurnID: view.TurnID, RunID: view.RunID, BaseVersion: base, ViewVersion: view.ViewVersion, Facts: ThreadRuntimeFacts{Activity: view.Activity, Attention: view.Attention, TurnKind: view.TurnKind, LastOutcome: view.LastOutcome, Failure: view.Failure, Cancellation: view.Cancellation, RunProgress: view.RunProgress, QueueCount: len(view.Queue)}}
+	return ThreadUpdate{canonicalDepth: depth, canonicalLeaf: leaf, ThreadID: view.ThreadID, TurnID: view.TurnID, RunID: view.RunID, BaseVersion: base, ViewVersion: view.ViewVersion, Facts: ThreadRuntimeFacts{Activity: view.Activity, Attention: view.Attention, TurnKind: view.TurnKind, LastOutcome: view.LastOutcome, Failure: view.Failure, Cancellation: view.Cancellation, RunProgress: view.RunProgress, QueueCount: len(view.Queue)}}
 }
 
 const (
@@ -613,6 +615,7 @@ func (service *threadRuntimeService) publishUpdateLocked(actor *threadRuntimeSta
 		if pending := actor.pendingUpdate; pending != nil && pending.ViewVersion == update.BaseVersion && len(pending.Items) == 1 && len(update.Items) == 1 && pending.Items[0].ItemID == update.Items[0].ItemID && pending.Items[0].Append != nil && update.Items[0].Append != nil {
 			actor.pendingText.WriteString(update.Items[0].Append.Text)
 			pending.ViewVersion, pending.Facts, pending.canonicalLeaf = update.ViewVersion, update.Facts, update.canonicalLeaf
+			pending.canonicalDepth = update.canonicalDepth
 			if actor.pendingText.Len() >= threadGrowthBytes {
 				service.flushUpdateLocked(actor)
 			}

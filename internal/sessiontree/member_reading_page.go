@@ -6,7 +6,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/storagebridge"
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
@@ -14,6 +16,8 @@ import (
 )
 
 type ReadingPageOptions struct {
+	Resident   *ReadingResident
+	Controls   bool
 	ThreadID   string
 	Parent     member.NodeKey
 	Anchor     *member.NodeKey
@@ -23,6 +27,46 @@ type ReadingPageOptions struct {
 	Details    bool
 	Open       bool
 	Limit      int
+}
+
+type ReadingResident struct {
+	Leaf   string
+	Drafts []string
+}
+
+func joinReadingResident(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, resident *ReadingResident, header *ReadingThreadHeader) error {
+	if resident == nil || resident.Leaf == "" || resident.Leaf == meta.LeafID || meta.LeafID == "" {
+		return nil
+	}
+	previous, err := readEntryLocator(tx, meta.ID, resident.Leaf)
+	if err != nil {
+		return err
+	}
+	leaf, err := readEntryLocator(tx, meta.ID, meta.LeafID)
+	if err != nil || previous.Depth > leaf.Depth {
+		return err
+	}
+	ancestor, err := entryAncestor(ctx, tx, meta.ID, leaf, previous.Depth)
+	if err != nil || ancestor.ID != previous.ID {
+		return err
+	}
+	header.Joined = true
+	header.JoinedDepth = leaf.Depth
+	journal := member.From(tx)
+	for _, id := range resident.Drafts {
+		_, err := journal.NodeAncestors(member.NodeKey{Kind: "item", ID: id})
+		if errors.Is(err, spi.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if header.CommittedDrafts == nil {
+			header.CommittedDrafts = make(map[string]bool)
+		}
+		header.CommittedDrafts[id] = true
+	}
+	return nil
 }
 
 type ReadingPageNode struct {
@@ -45,16 +89,25 @@ type ReadingPage struct {
 }
 
 type ReadingThreadHeader struct {
-	LatestInput   *ReadingControlSource
-	Children      uint64
-	StopCandidate bool
-	Meta          ThreadMeta
-	Goal          *ReadingGoal
-	Published     member.ReadingHeader
-	Context       ReadingContext
-	Run, Kind     string
-	FailureCode   string
-	Cancelling    bool
+	Joined          bool
+	JoinedDepth     int64
+	CommittedDrafts map[string]bool
+	ControlPages    map[string]ReadingControlPage
+	CurrentGoal     *session.GoalState
+	Usage           *ThreadContextSnapshot
+	Lifecycle       *WindowLifecycle
+	LatestInput     *ReadingControlSource
+	Children        uint64
+	StopCandidate   bool
+	Meta            ThreadMeta
+	Goal            *ReadingGoal
+	Published       member.ReadingHeader
+	Context         ReadingContext
+}
+
+type ReadingControlPage struct {
+	Sources []ReadingControlSource
+	More    bool
 }
 
 type ReadingGoal struct {
@@ -159,6 +212,9 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			if err := joinReadingResident(ctx, tx, meta, input.Resident, header); err != nil {
+				return err
+			}
 			if published.PendingCount > published.Approvals {
 				header.LatestInput, err = readLatestMemberInput(journal)
 				if err != nil {
@@ -185,18 +241,53 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				}
 				header.Goal = &ReadingGoal{Version: goal.Version, Status: goal.Status, EntryID: goal.Change.ID}
 			}
+			if input.Controls && header.Goal != nil {
+				leaf, err := readEntryLocator(tx, meta.ID, meta.LeafID)
+				if err != nil {
+					return err
+				}
+				state, err := goalSourceState(ctx, tx, meta.ID, leaf, goal)
+				if err != nil {
+					return err
+				}
+				if state.Version != goal.Version || state.Status != goal.Status {
+					return ErrAuthorityCorrupt
+				}
+				header.CurrentGoal = &state
+			}
 			if err := storagecodec.DecodeJSON(published.Context, &header.Context); err != nil {
 				return errors.Join(ErrAuthorityCorrupt, err)
 			}
-			if published.Turn != "" {
-				var controls memberTurnControls
-				if err := storagecodec.DecodeJSON(published.Controls, &controls); err != nil || controls.Run == "" {
+			if input.Controls && (header.Context.Confirmed != nil || header.Context.Estimate != nil) {
+				scalars, valid, err := readMemberContextScalars(ctx, tx, meta)
+				if err != nil || !valid {
 					return errors.Join(ErrAuthorityCorrupt, err)
 				}
-				header.Run, header.Kind, header.Cancelling = controls.Run, controls.Kind, controls.Cancellation != ""
-				if published.Status == "failed" || published.Status == "interrupted" {
-					header.FailureCode = controls.FailureCode
+				usage, err := scalars.Snapshot(time.Time{})
+				if err != nil {
+					return err
 				}
+				header.Usage = &usage
+			}
+			for _, set := range []struct {
+				kind  string
+				count int
+			}{{"pending", published.PendingCount}, {"queued", published.QueuedCount}, {"restored", published.RestoredCount}} {
+				if !input.Controls || set.count == 0 {
+					continue
+				}
+				sources, more, err := readMemberControlPage(journal, set.kind, generation, published.Revision, -1, 4)
+				if err != nil {
+					return err
+				}
+				if header.ControlPages == nil {
+					header.ControlPages = make(map[string]ReadingControlPage)
+				}
+				header.ControlPages[set.kind] = ReadingControlPage{sources, more}
+			}
+			header.Lifecycle, err = publishedLifecycle(ctx, tx, meta, published.Turn, published.Status, published.Controls)
+			if err != nil {
+				return err
 			}
 			page.Header = header
 		}
