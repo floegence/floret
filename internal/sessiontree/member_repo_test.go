@@ -491,6 +491,40 @@ func TestColdReadingTailSkipsSettledToolAndFinalAnswer(t *testing.T) {
 	}
 }
 
+func TestMemberManagedFactsAppendSkipsUnrelatedHistory(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "model"}); err != nil {
+		t.Fatal(err)
+	}
+	appendInput := func(id string, facts *session.ModelContextSnapshot) {
+		t.Helper()
+		_, err := repo.Append(ctx, Entry{ThreadID: "model", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: id, ModelContextSnapshot: facts}}, AppendOptions{ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendInput("unrelated", nil)
+	appendInput("initial", modelSourceSnapshot("initial"))
+	backend := repo.backend.(*threadsqlite.Backend)
+	ref, err := backend.Catalog.Resolve(ctx, "model")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, ref, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE history_events SET payload=x'00' WHERE event_id='unrelated'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendInput("updated", modelSourceSnapshot("updated"))
+	appendInput("cleared", modelSourceSnapshot(""))
+	got, err := repo.ReadModelContextSources(ctx, "model", "")
+	if err != nil || len(got.Messages) != 2 || got.Messages[0].EntryID != "updated" || got.Messages[1].EntryID != "cleared" || len(got.Messages[1].ModelContextSnapshot.Sections) != 0 {
+		t.Fatalf("updated model sources: %+v, %v", got, err)
+	}
+}
+
 func TestColdReadingTailPublishesFailureAndCancellation(t *testing.T) {
 	ctx := t.Context()
 	repo, path := newTestMemberRepo(t)

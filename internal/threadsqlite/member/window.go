@@ -62,6 +62,14 @@ func (journal *Journal) SetModelSources(ids []string) error {
 	return err
 }
 
+func (journal *Journal) AdvanceModelSource(id string) error {
+	if journal.readOnly || id == "" {
+		return spi.ErrInvalidArgument
+	}
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header AS h SET model_preceding_seq=h.model_current_seq,model_current_seq=e.seq FROM `+journal.database+`history_events AS e WHERE h.singleton=1 AND e.event_id=? AND e.entry_no IS NOT NULL`, id)
+	return oneNodeChanged(result, err)
+}
+
 func (journal *Journal) windowScope() string {
 	return journal.nodeScope() + ` AND node_kind='item'`
 }

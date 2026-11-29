@@ -3,6 +3,7 @@ package sessiontree
 import (
 	"context"
 	"errors"
+
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
@@ -20,6 +21,23 @@ func refreshMemberModelSources(journal *member.Journal, leaf string, entry *Entr
 		}
 		if !reselect && entry.Type != EntrySteeringApplied && entry.Message.ModelContextSnapshot == nil {
 			return nil
+		}
+		if !reselect && entry.Type != EntryToolResult && entry.Message.ControlSignal == nil {
+			snapshot, err := modelContextSourceSnapshot(*entry, func(id string) (Entry, error) {
+				event, err := journal.Entry(id)
+				if err != nil {
+					return Entry{}, err
+				}
+				ancestor, err := journal.Ancestor(leaf, event.Depth)
+				if err != nil || ancestor.ID != id {
+					return Entry{}, errors.Join(ErrAuthorityCorrupt, err)
+				}
+				return materializeMemberEntry(journal, event)
+			})
+			if err != nil || snapshot == nil {
+				return err
+			}
+			return journal.AdvanceModelSource(entry.ID)
 		}
 	}
 	var path []Entry
