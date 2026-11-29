@@ -212,7 +212,7 @@ func (service *threadRuntimeService) WaitThreads(ctx context.Context, in WaitThr
 		if err := ctx.Err(); err != nil {
 			return ThreadWaitResult{}, err
 		}
-		items, err := service.List(waitCtx, in.Scope)
+		items, err := service.waitSummaries(waitCtx, in.Scope, targets, first && len(targets) == 0)
 		if err != nil {
 			if first || ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || waitCtx.Err() == nil {
 				return ThreadWaitResult{}, err
@@ -258,7 +258,7 @@ func (service *threadRuntimeService) WaitThreads(ctx context.Context, in WaitThr
 				// Receipts commit before finishSend installs the terminal view. Read
 				// summaries after the receipts, then wait on the existing actor
 				// subscription until that same execution's result is readable.
-				items, err = service.List(waitCtx, in.Scope)
+				items, err = service.waitSummaries(waitCtx, in.Scope, targets, false)
 				if err != nil {
 					if ctx.Err() != nil {
 						return ThreadWaitResult{}, ctx.Err()
@@ -305,6 +305,24 @@ func (service *threadRuntimeService) WaitThreads(ctx context.Context, in WaitThr
 			}
 		}
 	}
+}
+
+func (service *threadRuntimeService) waitSummaries(ctx context.Context, scope ThreadScope, targets []identity.ThreadID, discover bool) ([]ThreadSummary, error) {
+	if discover {
+		return service.List(ctx, scope)
+	}
+	items := make([]ThreadSummary, 0, len(targets))
+	for _, id := range targets {
+		summary, err := service.ScopedSummary(ctx, scope, id)
+		if errors.Is(err, ErrThreadNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, summary)
+	}
+	return items, nil
 }
 
 type childWaitExecution struct {

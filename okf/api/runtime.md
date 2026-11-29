@@ -590,6 +590,12 @@ needed by a host list. It does not hydrate complete timeline, attachment,
 context, or SubAgent detail for every thread; those remain selected-thread
 queries.
 
+`ThreadScopedSummaryReader.ScopedSummary` looks up one member of an authorized
+root or direct-child list. Missing, deleted, archived and foreign targets are
+indistinguishable to its caller. Current indexed stores check membership before
+projecting the summary. An explicit wait reads only its targets; an unfiltered
+wait enumerates once and then observes only the group it discovered.
+
 `ThreadContextReader.Context` keeps two scopes explicit: `Usage` is the latest
 context-pressure status, while `UsageTotals` folds disjoint input, output,
 cache-read, and cache-write counts from canonical final provider-usage entries

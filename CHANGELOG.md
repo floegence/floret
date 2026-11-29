@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.147.0
+
+- Read an exact summary in an authorized root or direct-child scope without enumerating siblings. Explicit waits and already-discovered wait targets use the same bounded lookup.
+
 ## v7.146.0
 
 - Open the root page, current lifecycle, goal, usage and initial control pages in one reading transaction. Join in-flight publications through indexed ancestry and preserve draft subscriptions across ordinary turn updates.

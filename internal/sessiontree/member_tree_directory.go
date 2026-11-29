@@ -147,6 +147,64 @@ func readChildCount(tx spi.ReadTx, id string) (uint64, error) {
 	return storedChildCount(raw)
 }
 
+func (repo *BackendRepo) ListedMember(ctx context.Context, parent, id string) (ThreadMeta, error) {
+	var meta ThreadMeta
+	err := repo.canonicalMetadataView(ctx, func(tx spi.ReadTx) error {
+		owner := repo
+		if delegate := repo.delegate.Load(); delegate != nil {
+			owner = delegate
+		}
+		if owner.migrationSource != nil || owner.childMembershipPending {
+			err := owner.visitListedThreads(ctx, tx, parent, func(item ThreadMeta) error {
+				if item.ID == id && !item.Archived && item.ParentThreadID == parent {
+					meta = item
+				}
+				return nil
+			})
+			if err == nil && meta.ID == "" {
+				err = ErrThreadNotFound
+			}
+			return err
+		}
+		if parent != "" {
+			value, err := tx.Get(childMembershipNamespace, backendDomainKey(parent, id))
+			if errors.Is(err, spi.ErrNotFound) {
+				return ErrThreadNotFound
+			}
+			if err != nil {
+				return err
+			}
+			if string(value) != id {
+				return ErrAuthorityCorrupt
+			}
+		}
+		var err error
+		format := owner.domainFormat()
+		meta, err = readPublishedThreadMeta(tx, format, id)
+		if err != nil {
+			return err
+		}
+		if parent != "" && meta.ParentThreadID != parent {
+			return ErrAuthorityCorrupt
+		}
+		if meta.Archived || meta.ParentThreadID != parent {
+			return ErrThreadNotFound
+		}
+		if parent == "" {
+			return validateListedRoot(tx, format, id)
+		}
+		return owner.validateListedParents(ctx, tx, format, meta)
+	}, func(memory *MemoryRepo) error {
+		var err error
+		meta, err = memory.Thread(ctx, id)
+		if err == nil && (meta.Archived || meta.ParentThreadID != parent) {
+			return ErrThreadNotFound
+		}
+		return err
+	})
+	return meta, err
+}
+
 func (repo *BackendRepo) PublishedChildren(ctx context.Context, parent, after string, limit int) ([]identity.ThreadID, bool, error) {
 	if limit < 1 || limit > 40 {
 		return nil, false, spi.ErrInvalidArgument

@@ -1195,19 +1195,20 @@ func (service *threadRuntimeService) List(ctx context.Context, scope ThreadScope
 	}
 	out := make([]ThreadSummary, 0, len(metas))
 	for _, meta := range metas {
-		if summary, found, err := service.activeThreadSummary(ctx, meta); err != nil {
-			return nil, err
-		} else if found {
-			out = append(out, summary)
-			continue
-		}
-		summary, err := service.currentThreadSummary(ctx, meta)
+		summary, err := service.listedSummary(ctx, meta)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, summary)
 	}
 	return out, nil
+}
+
+func (service *threadRuntimeService) listedSummary(ctx context.Context, meta sessiontree.ThreadMeta) (ThreadSummary, error) {
+	if summary, found, err := service.activeThreadSummary(ctx, meta); found || err != nil {
+		return summary, err
+	}
+	return service.currentThreadSummary(ctx, meta)
 }
 
 type canonicalQueueCountProjection struct{ ids []string }

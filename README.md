@@ -1870,6 +1870,9 @@ large transcript and ordinary activity bodies are not hydrated. The remaining
 metadata scan and interaction/lifecycle state are still proportional to history
 for unprepared paths. Prepared bounded-window actors retain a canonical summary
 source and do not rescan historical metadata for the preview.
+`runtime.ThreadScopedSummaryReader.ScopedSummary` looks up one visible root or
+direct child without opening a foreign member journal. Pass the authorized
+list scope and the exact target ID. Explicit waits use the same lookup.
 `runtime.ThreadSchedulingReader.SchedulingState` returns the current turn,
 activity, last outcome and queued request keys together, without constructing a
 thread view or activating an unopened thread. Authorize the thread before
