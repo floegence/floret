@@ -99,7 +99,7 @@ func TestReadingPageMixedSegmentExtents(t *testing.T) {
 		t.Fatal(err)
 	}
 	long := strings.Repeat("🌸", 1536)
-	for index, parts := range [][]string{{long, "tail"}, {"head", long, "tail"}, {strings.Repeat("b", 3000), strings.Repeat("a", 3000)}, {"head", "tail"}} {
+	for index, parts := range [][]string{{long, "tail"}, {"head", long, "tail"}, {strings.Repeat("b", 3000), strings.Repeat("a", 3000)}, {"head", "tail"}, {strings.Repeat("🌸<&>\x00\r\n", 4096), "tail"}} {
 		thread := identity.ThreadID(fmt.Sprintf("fragment-%d", index))
 		if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: thread.String()}); err != nil {
 			t.Fatal(err)
@@ -135,6 +135,15 @@ func TestReadingPageMixedSegmentExtents(t *testing.T) {
 			}
 			if result.String() != whole {
 				t.Fatalf("fragment %d: locator restored a different body", index)
+			}
+			for end := len(whole); end > 0; {
+				input := ThreadItemTextInput{ThreadID: thread, ItemID: page.Nodes[0].Key.ID, Field: value.Body.Field, SourceID: value.Body.SourceID, ThroughBytes: value.Body.Bytes, OffsetBytes: end, LimitBytes: 16<<10 - 1, Reading: &pin, Before: true}
+				chunk, err := service.(ThreadItemTextReader).ReadItemText(ctx, scope, input)
+				raw, encodeErr := json.Marshal(chunk)
+				if err != nil || encodeErr != nil || len(raw) > 64<<10 || chunk.OffsetBytes < 0 || chunk.OffsetBytes >= end || chunk.Text != whole[chunk.OffsetBytes:end] || len(chunk.Text) > input.LimitBytes {
+					t.Fatalf("fragment %d: reverse read at %d returned start %d, bytes %d, error %v", index, end, chunk.OffsetBytes, len(chunk.Text), err)
+				}
+				end = chunk.OffsetBytes
 			}
 			runtime := service.(*threadRuntimeService).runtime(thread)
 			if err := runtime.apply(ctx, func() error {

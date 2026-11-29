@@ -16,6 +16,9 @@ import (
 // freezes a live extent; zero requests the current extent. Callers authorize
 // every read, and must discard chunks if the source identity changes.
 type ThreadItemTextInput struct {
+	// Before reads an indexed committed message ending at OffsetBytes (exclusive).
+	// The returned OffsetBytes is the start of Text and the next reverse cursor.
+	Before       bool                  `json:"before,omitempty"`
 	Reading      *ThreadReadingVersion `json:"reading,omitempty"`
 	ThreadID     identity.ThreadID     `json:"thread_id"`
 	ItemID       string                `json:"item_id"`
@@ -59,7 +62,7 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 	if limit == 0 {
 		limit = 16 << 10
 	}
-	if input.OffsetBytes < 0 || input.ThroughBytes < 0 || limit < utf8.UTFMax || limit > 16<<10 {
+	if input.OffsetBytes < 0 || input.ThroughBytes < 0 || limit < utf8.UTFMax || limit > 16<<10 || input.Before && input.Reading == nil {
 		return empty, threadquery.ErrInvalidQuery
 	}
 	item, err := service.itemTextSource(ctx, scope, input)
@@ -89,22 +92,30 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 	if through > extent || input.OffsetBytes > through {
 		return empty, threadquery.ErrRecordUnavailable
 	}
+	start := input.OffsetBytes
+	size := min(limit, through-start)
+	if input.Before {
+		if !item.indexedText {
+			return empty, ErrUnsupportedStoreCapability
+		}
+		size = min(limit, start)
+		start -= size
+	}
 	text := ""
-	if input.OffsetBytes < through {
-		size := min(limit, through-input.OffsetBytes)
+	if size > 0 {
 		if item.indexedText {
 			reader, ok := service.host.store.repo.(interface {
-				ReadIndexedTextRange(context.Context, string, string, member.NodeVersion, int, int) (string, error)
+				ReadIndexedTextRange(context.Context, string, string, member.NodeVersion, int, int, bool) (string, error)
 			})
 			if !ok || input.Reading == nil {
 				return empty, ErrUnsupportedStoreCapability
 			}
-			text, err = reader.ReadIndexedTextRange(ctx, input.ThreadID.String(), item.ID, *input.Reading.memberVersion(), input.OffsetBytes, size)
+			text, err = reader.ReadIndexedTextRange(ctx, input.ThreadID.String(), item.ID, *input.Reading.memberVersion(), start, size, input.Before)
 			if err != nil {
 				return empty, activityReadError(err)
 			}
 		} else {
-			text, err = service.readItemTextRange(ctx, input.ThreadID.String(), item, input.OffsetBytes, size)
+			text, err = service.readItemTextRange(ctx, input.ThreadID.String(), item, start, size)
 		}
 		if err != nil {
 			return empty, err
@@ -115,6 +126,9 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 	}
 	result := ThreadItemTextChunk{ThreadID: input.ThreadID, ItemID: input.ItemID, RunID: body.RunID, SourceID: body.SourceID, EntryID: body.EntryID, Field: body.Field, Bytes: extent, ThroughBytes: through, OffsetBytes: input.OffsetBytes, Text: text}
 	for {
+		if input.Before {
+			result.OffsetBytes = input.OffsetBytes - len(result.Text)
+		}
 		raw, err := json.Marshal(result)
 		if err != nil {
 			return empty, err
@@ -125,7 +139,15 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 		if result.Text == "" {
 			return empty, threadquery.ErrInvalidQuery
 		}
-		result.Text, _ = boundedThreadText(result.Text, len(result.Text)/2)
+		if input.Before {
+			start := (len(result.Text) + 1) / 2
+			for start < len(result.Text) && !utf8.RuneStart(result.Text[start]) {
+				start++
+			}
+			result.Text = result.Text[start:]
+		} else {
+			result.Text, _ = boundedThreadText(result.Text, len(result.Text)/2)
+		}
 	}
 }
 

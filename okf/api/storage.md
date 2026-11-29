@@ -39,6 +39,10 @@ Reading tails require a published head and report a missing publication to the c
 in one member read transaction. Its revision is the read publication revision,
 in the domain of the thread file. The snapshot includes a scalar usage sample,
 counts of queued, restored and pending inputs, and the newest running compaction.
+For indexed committed prose, `ReadItemText` with `Before` and a reading pin
+seeks the interval ending at `OffsetBytes`. Each response starts on a UTF-8
+boundary and returns its exact starting byte even when the JSON budget shortens
+the interval. The next reverse request uses that start as its exclusive end.
 Missing control publication is an error. Canonical ancestry, archived compactions,
 model sections and interaction payloads are outside this opening operation.
 The active history determines

@@ -62,11 +62,14 @@ func TestPinnedTextSeeksPastUnrelatedCorruptBlock(t *testing.T) {
 		t.Fatal("root page read an off-screen block", err)
 	}
 	pin := member.NodeVersion{Generation: page.Generation, Revision: page.Nodes[0].Revision}
-	text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-8, 7)
+	text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-8, 7, false)
 	if err != nil || text != "🌸" {
 		t.Fatal("tail read", text, err)
 	}
-	if _, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 0, 8); err == nil {
+	if tail, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-7, 7, true); err != nil || tail != "🌸" {
+		t.Fatal("reverse tail read", tail, err)
+	}
+	if _, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 0, 8, false); err == nil {
 		t.Fatal("corrupt selected block returned as text")
 	}
 }

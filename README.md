@@ -1560,6 +1560,11 @@ come from the same published member transaction. `Revision` identifies that
 publication. Opening returns the entry identity of the effective managed model
 context. Full managed facts remain available through the context reader.
 
+For indexed user and assistant message bodies, `ThreadItemTextInput.Before`
+reads backward from an exclusive UTF-8 byte offset under the reading version.
+Start at `Body.Bytes` for the tail. Each returned `OffsetBytes` locates the
+first byte of `Text` and continues the previous interval. Zero is the start.
+
 For a restored snapshot, call `host.PrepareRestore(ctx)` on the staged, deferred
 Host before activating or publishing the storage set. It stops unfinished turns,
 resolves old interactions, and removes queued work from execution while exposing

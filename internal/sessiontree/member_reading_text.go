@@ -206,7 +206,7 @@ func readIndexedText(journal *member.Journal, node *ReadingPageNode, details boo
 	return nil
 }
 
-func (repo *BackendRepo) ReadIndexedTextRange(ctx context.Context, thread, item string, version member.NodeVersion, offset, size int) (string, error) {
+func (repo *BackendRepo) ReadIndexedTextRange(ctx context.Context, thread, item string, version member.NodeVersion, offset, size int, before bool) (string, error) {
 	var text string
 	err := repo.publishedReadingView(ctx, thread, func(tx spi.ReadTx, _ ThreadMeta, _ bool) error {
 		journal := member.From(tx)
@@ -239,12 +239,20 @@ func (repo *BackendRepo) ReadIndexedTextRange(ctx context.Context, thread, item 
 		if err != nil {
 			return err
 		}
+		if before {
+			for skipped := 0; skipped < utf8.UTFMax-1 && len(raw) > 0 && !utf8.RuneStart(raw[0]); skipped++ {
+				raw = raw[1:]
+			}
+		}
 		if len(raw) > 0 && !utf8.RuneStart(raw[0]) {
 			return spi.ErrInvalidArgument
 		}
 		for index := len(raw) - 1; index >= max(0, len(raw)-utf8.UTFMax); index-- {
 			if utf8.RuneStart(raw[index]) {
 				if !utf8.FullRune(raw[index:]) {
+					if before {
+						return spi.ErrInvalidArgument
+					}
 					raw = raw[:index]
 				}
 				break
