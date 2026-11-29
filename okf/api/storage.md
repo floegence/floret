@@ -22,7 +22,7 @@ Host reads thread files through a bounded handle pool. Catalog and existing
 thread writes use one rollback-journal transaction. A fork publishes a newly
 prepared history at the canonical anchor, not a copy of the live source file.
 Neither a fence alone nor an active SQLite main file is an environment backup.
-Physical format 9 uses format-4 thread databases. The active history determines
+Physical format 10 uses format-5 thread databases. The active history determines
 the model-visible context. Execution attempts, retained content blocks and
 rebuildable read metadata have distinct ownership. Directory writes wait for
 read snapshots before starting a write transaction; the member pool bounds
@@ -39,10 +39,12 @@ lost membership instead of reading a live replacement. Message details carry
 the owning turn from the same snapshot; locators do not grant attachment access.
 Current policy and usage retain canonical source references and numeric totals.
 Context lifecycle sources select compactions, their terminal markers and
-unresolved-run observations. Pending work references active non-inherited
-bindings. Both projections advance in the canonical transaction and rebuild
+unresolved-run observations. The host work inbox references the original binding
+and settlement. Recovery selects outstanding owned bindings, stop selects eligible
+unobserved work on uncancelled turns, and notice admission selects settlements
+in binding order. Observing a settled result removes its inbox entry. Both projections advance in the canonical transaction and rebuild
 from the selected path after a leaf change. The fixed fence rejects prior
-formats. Convert format 6, 7 or 8 with the offline operator. Do not
+formats. Convert formats 6 through 9 with the offline operator. Do not
 start a host between installation steps. Back up the complete stopped layout,
 verify file identities and content, and retain the original until acceptance.
 The logical schema remains 20 and the domain schema 43. Monolithic formats are

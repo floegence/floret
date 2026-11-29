@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 4),
+  format INTEGER NOT NULL CHECK (format = 5),
   leaf_seq INTEGER REFERENCES history_events(seq),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
@@ -86,9 +86,16 @@ CREATE UNIQUE INDEX history_attempt ON history_events(attempt_id, ordinal) WHERE
 CREATE UNIQUE INDEX history_open_attempt ON history_events(attempt_id) WHERE work_head = 1 AND attempt_id IS NOT NULL;
 CREATE INDEX history_pending ON history_events(kind, seq) WHERE work_head = 1;
 CREATE INDEX history_boundary ON history_events(object_seq, commit_rev, seq) WHERE kind = 'output_boundary';
-CREATE TABLE pending_host_work (
-  binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq)
+CREATE TABLE host_work_inbox (
+  binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
+  settlement_seq INTEGER REFERENCES history_events(seq) CHECK(settlement_seq > binding_seq),
+  observed INTEGER NOT NULL CHECK(observed IN (0,1) AND (observed=0 OR settlement_seq IS NULL)),
+  owned INTEGER NOT NULL CHECK(owned IN (0,1)),
+  stoppable INTEGER NOT NULL CHECK(stoppable IN (0,1) AND (stoppable=0 OR (owned=1 AND observed=0)))
 ) STRICT;
+CREATE INDEX host_work_pending ON host_work_inbox(binding_seq) WHERE owned=1 AND settlement_seq IS NULL;
+CREATE INDEX host_work_stoppable ON host_work_inbox(binding_seq) WHERE stoppable=1;
+CREATE INDEX host_work_ready ON host_work_inbox(binding_seq) WHERE settlement_seq IS NOT NULL;
 CREATE TABLE context_lifecycle_sources (
   source_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
   kind TEXT NOT NULL CHECK(kind IN ('compaction','terminal','observation')),
@@ -114,6 +121,7 @@ CREATE TABLE read_items (
   pending_response INTEGER NOT NULL DEFAULT 0 CHECK(pending_response IN (0,1) AND (pending_response=0 OR (view_kind='node' AND node_kind='item' AND role='assistant'))),
   final_depth INTEGER CHECK(final_depth IS NULL OR (final_depth>0 AND view_kind='node' AND node_kind='item' AND role IS 'assistant')),
   end_position INTEGER CHECK(end_position >= position),
+  anchor_item TEXT CHECK(anchor_item IS NULL OR (view_kind='node' AND node_kind='compaction')),
   item_id TEXT NOT NULL, position INTEGER NOT NULL CHECK (position >= 0),
   first_seq INTEGER NOT NULL REFERENCES history_events(seq),
   last_seq INTEGER NOT NULL REFERENCES history_events(seq) CHECK (last_seq >= first_seq),
@@ -132,6 +140,7 @@ CREATE TABLE read_items (
   UNIQUE (generation, view_kind, node_kind, item_id)
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, position) WHERE node_kind='item';
+CREATE INDEX read_visible_position ON read_items(generation,position) WHERE view_kind='node' AND node_kind='item' AND fold_flags=0;
 CREATE INDEX read_event_boundary ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind IN ('compaction','receipt');
 CREATE INDEX read_receipts ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind='receipt';
 CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;

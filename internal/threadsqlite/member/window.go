@@ -207,16 +207,6 @@ func (journal *Journal) WindowRange(filter WindowRangeFilter, visit func(role, s
 	return first, last, rows.Err()
 }
 
-func (journal *Journal) WindowAnchorBefore(depth int) (string, error) {
-	var id string
-	events := journal.database + "history_events"
-	err := journal.tx.QueryRowContext(journal.ctx, `SELECT i.item_id FROM `+journal.database+`read_items i JOIN `+events+` e ON e.seq=i.first_seq WHERE `+journal.windowScope()+` AND fold_flags=0 AND e.path_depth<? AND (i.role!='interaction' OR (SELECT path_depth FROM `+events+` WHERE seq=i.last_seq)<?) ORDER BY i.position DESC LIMIT 1`, depth, depth).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return id, err
-}
-
 func (journal *Journal) HiddenBefore(slot int) (int, error) {
 	var count int
 	err := journal.tx.QueryRowContext(journal.ctx, `SELECT count(*) FROM `+journal.database+`read_items WHERE `+journal.windowScope()+` AND fold_flags=1 AND position<?`, slot).Scan(&count)

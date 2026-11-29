@@ -1407,8 +1407,8 @@ For a local environment with one history database per thread, use
 `storage.ThreadSQLite(absolutePath)`. The parent directory must exist. The
 fixed file and its sibling `.d` directory form one environment; do not copy
 the fixed file alone to back it up. This constructor creates and opens only
-physical format 8. Formats 6 and 7 require [offline conversion of the entire stopped
-environment](scripts/testdata/thread-member-cutover/README.md); neither is opened as a fallback. Single-file stores remain a
+physical format 10. Convert formats 6 through 9 using the [offline operator for a stopped
+environment](scripts/testdata/thread-member-cutover/README.md). Single-file stores remain a
 separate source. Fork selects the message prefix at its anchor and freezes the
 reachable output committed in that same fork snapshot. An already frozen output
 keeps its exact boundary, including on a second fork.

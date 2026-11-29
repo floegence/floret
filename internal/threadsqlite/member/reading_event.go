@@ -75,7 +75,19 @@ func (journal *Journal) PendingInteractionSources() ([]string, error) {
 	return sources, rows.Err()
 }
 
-func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status string, summary []byte) error {
+func (journal *Journal) LatestVisibleItem() (string, error) {
+	var id string
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT coalesce((SELECT item_id FROM `+journal.database+`read_items WHERE `+journal.windowScope()+` AND fold_flags=0 ORDER BY position DESC LIMIT 1),'')`).Scan(&id)
+	return id, err
+}
+
+func (journal *Journal) CompactionAnchor(id, source string) (string, error) {
+	var anchor string
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT coalesce(anchor_item,'') FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind='compaction' AND item_id=? AND first_seq=(SELECT seq FROM `+journal.database+`history_events WHERE event_id=?)`, id, source).Scan(&anchor)
+	return anchor, err
+}
+
+func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status, anchor string, summary []byte) error {
 	if journal.readOnly || !key.valid() || key.Kind != "compaction" && key.Kind != "receipt" || entry == "" {
 		return spi.ErrInvalidArgument
 	}
@@ -83,7 +95,7 @@ func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status st
 	if err != nil {
 		return err
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,status,fold_flags,summary) SELECT read_gen,'node',?,?,entry.entry_no,entry.seq,entry.seq,?,nullif(?,''),nullif(?,''),entry.at_ns,?,0,? FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO UPDATE SET last_seq=excluded.last_seq,source_rev=excluded.source_rev,summary=excluded.summary,status=excluded.status WHERE turn_id IS excluded.turn_id AND run_id IS excluded.run_id AND last_seq<=excluded.last_seq`, key.Kind, key.ID, revision, turn, run, status, summary, entry)
+	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,status,fold_flags,anchor_item,summary) SELECT read_gen,'node',?,?,entry.entry_no,entry.seq,entry.seq,?,nullif(?,''),nullif(?,''),entry.at_ns,?,0,nullif(?,''),? FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO UPDATE SET last_seq=excluded.last_seq,source_rev=excluded.source_rev,summary=excluded.summary,status=excluded.status WHERE turn_id IS excluded.turn_id AND run_id IS excluded.run_id AND last_seq<=excluded.last_seq`, key.Kind, key.ID, revision, turn, run, status, anchor, summary, entry)
 	return oneNodeChanged(result, err)
 }
 

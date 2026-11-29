@@ -1,6 +1,6 @@
 # Offline thread member conversion
 
-This macOS/APFS operator tool is built only with `-tags floret_layout_cutover`. It converts a stopped format-6, format-7 or format-8 layout to format 9 with format-4 members. It does not contact a provider. Do not open either layout with a runtime during the procedure.
+This macOS/APFS operator tool is built only with `-tags floret_layout_cutover`. It converts stopped layouts of formats 6 through 9 to format 10 with format-5 members. For a format-9 entrance use `prepare-inbox`. It does not contact a provider. Do not open either layout with a runtime during the procedure.
 
 1. Stop the owning Host and its launcher. Confirm the entrance, catalog, members and their SQLite companions are not in use. Reserve sufficient space on the same APFS volume for a complete independent backup, another working snapshot, a candidate and temporary SQLite work. Select new private directories whose parents are trusted; use absolute, non-symlink paths.
 2. Run `python3 scripts/testdata/thread-member-cutover/snapshot.py "$LIVE" "$BACKUP"`. It locks the entrance, clones the files, checks identity and verifies all digests before writing `snapshot.json`. Preserve the entire backup read-only. Re-run the snapshot command with the backup entrance and a new working directory to obtain writable clones. Never open the backup as the path of a writer.

@@ -48,6 +48,15 @@ func (r *BackendRepo) HostWorkStopSources(ctx context.Context, id string) ([]Hos
 	}
 	var sources []HostWorkExecution
 	err := r.canonicalThreadView(ctx, id, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if member.From(tx) != nil {
+			var works []HostWork
+			if err := visitMemberWork(ctx, tx, meta, member.StoppableWork, func(work HostWork) (bool, error) { works = append(works, work); return false, nil }); err != nil {
+				return err
+			}
+			var err error
+			sources, err = admissionWindowFromWorks(meta.LeafID, works, nil).stopSources(tx, id)
+			return err
+		}
 		window := r.workAdmissions[id]
 		if window == nil || window.leaf != meta.LeafID {
 			path, err := canonicalHostWorkEntries(ctx, tx, meta)
@@ -522,6 +531,23 @@ func (r *BackendRepo) HostWorkContinuationKey(ctx context.Context, id string) (s
 	var key string
 	var eligible bool
 	err := r.canonicalThreadView(ctx, id, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if member.From(tx) != nil {
+			_, active, err := canonicalActiveTurn(tx, id)
+			if err != nil || active {
+				return err
+			}
+			return visitMemberWork(ctx, tx, meta, member.StoppableWork, func(work HostWork) (bool, error) {
+				if work.State != "completed" {
+					return false, nil
+				}
+				turn, err := readTurnEntryLocator(tx, id, work.Invocation.TurnID)
+				if err != nil || turn.Cancellation != "" {
+					return false, err
+				}
+				key, eligible = "host-work-continuation:"+StableHash(work.ID)[:32], true
+				return true, nil
+			})
+		}
 		path, err := canonicalHostWorkPath(ctx, tx, meta)
 		if err != nil {
 			return err

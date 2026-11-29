@@ -218,7 +218,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 	result.Facts.Goal = &goal
 	projection, err := readMemberContextControls(ctx, tx, meta, leaf, func(entry Entry, c ThreadContextCompaction) error {
 		if _, ok := result.Facts.CompactionOrdinals[c.OperationID]; !ok {
-			anchor, err := journal.WindowAnchorBefore(int(entry.PathDepth))
+			anchor, err := journal.CompactionAnchor(c.OperationID, entry.ID)
 			if err != nil {
 				return err
 			}

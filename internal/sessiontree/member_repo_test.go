@@ -650,11 +650,28 @@ func TestMemberRepoFreshEffectFork(t *testing.T) {
 	if pending, err := repo.PendingHostWorks(ctx, "fork"); err != nil || len(pending) != 0 {
 		t.Fatal("inherited binding", pending, err)
 	}
-	if _, err := repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: "thread", ID: work.ID, ExecutorID: work.ExecutorID, State: "completed", Notice: "done"}); err != nil {
+	checkStop := func(thread string, expected int) {
+		t.Helper()
+		sources, err := repo.HostWorkStopSources(ctx, thread)
+		if err != nil || len(sources) != expected || expected == 1 && sources[0] != (HostWorkExecution{"turn", "run"}) {
+			t.Fatalf("stop %s: %+v (%v)", thread, sources, err)
+		}
+	}
+	checkStop("fork", 0)
+	checkStop("thread", 1)
+	if _, err := repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: "thread", ID: work.ID, ExecutorID: work.ExecutorID, State: "completed", Notice: "done", Notify: true}); err != nil {
 		t.Fatal("settlement", err)
 	}
 	if pending, err := repo.PendingHostWorks(ctx, "thread"); err != nil || len(pending) != 0 {
 		t.Fatal("settled binding", pending, err)
+	}
+	checkStop("thread", 1)
+	if entry, err := repo.AdmitHostWork(ctx, "thread", "turn", "run"); err != nil || entry.ID == "" {
+		t.Fatal("settlement admission", entry.ID, err)
+	}
+	checkStop("thread", 0)
+	if entry, err := repo.AdmitHostWork(ctx, "thread", "turn", "run"); err != nil || entry.ID != "" {
+		t.Fatal("repeated admission", entry.ID, err)
 	}
 	if _, err := repo.EffectAttempt(ctx, "fork", dispatch.EffectAttemptID); !errors.Is(err, ErrEffectAttemptNotFound) {
 		t.Fatal("inherited effect", err)

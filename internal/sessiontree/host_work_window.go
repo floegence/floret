@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -102,6 +103,9 @@ func (window *workAdmissionWindow) remove(id string) {
 }
 
 func (mutation *canonicalJournalMutation) nextHostWorkNotice(turn, run string) (Entry, error) {
+	if member.From(mutation.tx) != nil {
+		return memberAdmissionNotice(mutation, turn, run)
+	}
 	thread := mutation.meta.ID
 	window := mutation.repo.workAdmissions[thread]
 	if window == nil || window.leaf != mutation.meta.LeafID {

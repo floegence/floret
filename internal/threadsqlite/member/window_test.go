@@ -99,16 +99,36 @@ func TestCompactionAnchorUsesVisibilityAtObservation(t *testing.T) {
 			}
 			parent = id
 		}
-		for _, item := range []WindowItem{{ID: "question", First: "question", Last: "settle", Role: "tool", Summary: []byte(`{}`)}, {ID: "input", First: "reserve", Last: "reveal", Role: "interaction", Summary: []byte(`{}`)}} {
+		input := WindowItem{ID: "input", First: "reserve", Last: "reserve", Role: "interaction", Hidden: true, Summary: []byte(`{}`)}
+		for _, item := range []WindowItem{{ID: "question", First: "question", Last: "question", Role: "tool", Summary: []byte(`{}`)}, input} {
 			if err := journal.PutWindow(item, true); err != nil {
 				return err
 			}
 		}
-		for depth, want := range map[int]string{1: "", 3: "question", 5: "input"} {
-			got, err := journal.WindowAnchorBefore(depth)
-			if err != nil || got != want {
-				t.Fatalf("depth %d: got %q, want %q (%v)", depth, got, want, err)
+		key := NodeKey{Kind: "compaction", ID: "compact"}
+		update := func(source, expected string) error {
+			anchor, err := journal.LatestVisibleItem()
+			if err != nil || anchor != expected {
+				t.Fatalf("%s: latest visible %q (%v)", source, anchor, err)
 			}
+			return journal.PutReadingEvent(key, source, "turn", "run", "running", anchor, []byte(`{}`))
+		}
+		if err := update("compact", "question"); err != nil {
+			return err
+		}
+		input.Hidden, input.Last = false, "reveal"
+		if err := journal.PutWindow(input, false); err != nil {
+			return err
+		}
+		if err := update("settle", "input"); err != nil {
+			return err
+		}
+		got, err := journal.CompactionAnchor(key.ID, "compact")
+		if err != nil || got != "question" {
+			t.Fatalf("first observation anchor %q (%v)", got, err)
+		}
+		if _, err := journal.CompactionAnchor(key.ID, "settle"); err == nil {
+			t.Fatal("accepted a later source as the observation boundary")
 		}
 		return nil
 	}); err != nil {

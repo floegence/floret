@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.140.0
+
+- Index recoverable host work, eligible stop targets and pending notice admission together on the active branch. Cold reads select outstanding work in canonical binding order. Format-10 catalogs and format-5 members accept offline conversion from physical formats 6 through 9.
+
 ## v7.138.1
 
 - Keep member query continuations bounded independently of the number of completed turns. Late savepoints resolve the selected turn's marker facts on its canonical branch; ordinary appends no longer cross a history-size cliff. The public API and disk format are unchanged.

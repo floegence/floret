@@ -25,7 +25,7 @@ func storeReadingReceipt(journal *member.Journal, entry Entry, owner string) err
 		if err != nil {
 			return err
 		}
-		return journal.PutReadingEvent(member.NodeKey{Kind: "receipt", ID: event.ID}, entry.ID, owner, "", "received", summary)
+		return journal.PutReadingEvent(member.NodeKey{Kind: "receipt", ID: event.ID}, entry.ID, owner, "", "received", "", summary)
 	case EntryParentEventsAdmitted:
 		var interval ParentEventAdmission
 		if err := json.Unmarshal(entry.Payload, &interval); err != nil {
@@ -114,7 +114,7 @@ type ReadingCompaction struct {
 	TokensAfterEstimate int64  `json:"tokens_after_estimate,omitempty"`
 }
 
-func observeReadingCompaction(journal *member.Journal, entry Entry) error {
+func observeReadingCompaction(journal *member.Journal, entry Entry, latestVisible func() (string, error)) error {
 	if ThreadContextEntryKind(entry) == ThreadContextCompactionEntryKind {
 		value, err := DecodeThreadContextCompactionEntry(entry)
 		if err != nil {
@@ -125,7 +125,11 @@ func observeReadingCompaction(journal *member.Journal, entry Entry) error {
 		if err != nil {
 			return err
 		}
-		return journal.PutReadingEvent(member.NodeKey{Kind: "compaction", ID: value.OperationID}, entry.ID, entry.TurnID, entry.RunID, value.Status, raw)
+		anchor, err := latestVisible()
+		if err != nil {
+			return err
+		}
+		return journal.PutReadingEvent(member.NodeKey{Kind: "compaction", ID: value.OperationID}, entry.ID, entry.TurnID, entry.RunID, value.Status, anchor, raw)
 	}
 	if status := settledCompactionStatus(entry); status != "" {
 		return journal.SettleCompactions(entry.ID, entry.TurnID, entry.RunID, status)

@@ -185,6 +185,10 @@ func prepareControls(ctx context.Context, sourcePath, pending string) error {
 	return prepareLayout(ctx, sourcePath, pending, 3)
 }
 
+func prepareWorkInbox(ctx context.Context, sourcePath, pending string) error {
+	return prepareLayout(ctx, sourcePath, pending, 4)
+}
+
 func prepareLayout(ctx context.Context, sourcePath, pending string, version int) (err error) {
 	for _, path := range []string{sourcePath, pending} {
 		parent, err := filepath.EvalSymlinks(filepath.Dir(path))
@@ -458,9 +462,9 @@ func verifyReadingTree(ctx context.Context, reader runtime.ThreadReadingPageRead
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "prepare-controls": prepareControls, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
+	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "prepare-controls": prepareControls, "prepare-inbox": prepareWorkInbox, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
 	if len(os.Args) != 4 || commands[os.Args[1]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|prepare-controls|install FENCE PRIVATE_DIRECTORY; verify-window|verify-pages INSTALLED_FENCE THREAD_ID")
+		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|prepare-controls|prepare-inbox|install FENCE PRIVATE_DIRECTORY; verify-window|verify-pages INSTALLED_FENCE THREAD_ID")
 		os.Exit(2)
 	}
 	if err := commands[os.Args[1]](ctx, os.Args[2], os.Args[3]); err != nil {

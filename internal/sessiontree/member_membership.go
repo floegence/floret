@@ -97,7 +97,14 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		if err := storeReadingReceipt(journal, entry, receiptOwner); err != nil {
 			return err
 		}
-		if err := observeReadingCompaction(journal, entry); err != nil {
+		if err := observeReadingCompaction(journal, entry, func() (string, error) {
+			for index := len(membership.Members) - 1; index >= 0; index-- {
+				if item := membership.Members[index]; !item.Hidden {
+					return item.ID, nil
+				}
+			}
+			return "", nil
+		}); err != nil {
 			return err
 		}
 		state := turns[entry.TurnID]
@@ -215,7 +222,7 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 	if err := appendReadingReceipt(ctx, tx, meta, entry); err != nil {
 		return err
 	}
-	if err := observeReadingCompaction(journal, entry); err != nil {
+	if err := observeReadingCompaction(journal, entry, journal.LatestVisibleItem); err != nil {
 		return err
 	}
 	turn, err := updateReadingTurn(ctx, tx, meta, entry)
