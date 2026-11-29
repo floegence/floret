@@ -38,15 +38,23 @@ func (host *Host) SuspendExecution(ctx context.Context) error {
 	if err := host.available(); err != nil {
 		return err
 	}
+	host.maintenanceMu.Lock()
+	defer host.maintenanceMu.Unlock()
 	host.executionMu.Lock()
-	defer host.executionMu.Unlock()
 	host.executionDeferred = true
+	host.executionMu.Unlock()
+	host.threadRuntimeMu.Lock()
+	service := host.threadRuntime
+	host.threadRuntimeMu.Unlock()
+	if service != nil {
+		service.stopMemberRecovery()
+	}
 	return nil
 }
 
 // Activate enables execution after the host application has finished preparing
-// all of its stores and current authorization. It is idempotent. Hydrated active
-// threads retain the ordinary recovery policy; unopened threads recover on View.
+// all of its stores and current authorization. It is idempotent. Member stores
+// schedule recovery from their published active-thread inventory.
 func (host *Host) Activate(ctx context.Context) error {
 	if ctx == nil {
 		return errors.New("activation context is required")
@@ -69,18 +77,22 @@ func (host *Host) Activate(ctx context.Context) error {
 		return err
 	}
 	host.executionMu.Lock()
-	if !host.executionDeferred {
-		host.executionMu.Unlock()
-		host.closeMu.Unlock()
-		return nil
-	}
+	wasDeferred := host.executionDeferred
 	host.executionDeferred = false
 	host.executionMu.Unlock()
 	host.closeMu.Unlock()
 	host.threadRuntimeMu.Lock()
 	service := host.threadRuntime
+	ready := service != nil && service.factory != nil
 	host.threadRuntimeMu.Unlock()
-	if service == nil {
+	if !ready {
+		return nil
+	}
+	if service.memberRecoveryOwner() != nil {
+		service.startMemberRecovery()
+		return nil
+	}
+	if !wasDeferred {
 		return nil
 	}
 	service.runtimesMu.Lock()

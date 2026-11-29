@@ -1549,6 +1549,11 @@ cannot start execution until `host.Activate(ctx)` succeeds. Default startup
 remains automatic. `ErrExecutionDeferred` identifies commands attempted before
 activation; `ErrStoreTooNew` identifies a newer logical storage contract.
 
+With `storage.ThreadSQLite`, publishing a turn also updates the catalog of
+threads with active work. Registering the execution factory on an active Host,
+or activating a deferred Host with a factory, starts recovery from that catalog.
+Opening a reading window is independent of execution recovery.
+
 For a restored snapshot, call `host.PrepareRestore(ctx)` on the staged, deferred
 Host before activating or publishing the storage set. It stops unfinished turns,
 resolves old interactions, and removes queued work from execution while exposing

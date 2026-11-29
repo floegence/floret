@@ -107,7 +107,7 @@ func (repo *BackendRepo) prepareMemberQuery(ctx context.Context, thread string, 
 		if err := clearThreadMigrationFailure(storagebridge.CatalogWriter(tx), thread); err != nil {
 			return err
 		}
-		return publishQueryLeaf(tx, meta, projected.lifecycle)
+		return publishQueryLeaf(tx, meta, projected.lifecycle, nil)
 	})
 	if err != nil {
 		return err

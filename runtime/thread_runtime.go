@@ -614,9 +614,12 @@ type ThreadService interface {
 var _ ThreadContextReader = (*threadRuntimeService)(nil)
 
 type threadRuntimeService struct {
-	windowPreviews windowTextPreviews
-	textPagesMu    sync.Mutex
-	textPages      []threadTextPage
+	recoveryScanMu     sync.Mutex
+	recoveryScanCancel context.CancelFunc
+	recoveryScanDone   chan struct{}
+	windowPreviews     windowTextPreviews
+	textPagesMu        sync.Mutex
+	textPages          []threadTextPage
 
 	preparationOnce        sync.Once
 	preparationSlots       chan struct{}
@@ -719,6 +722,7 @@ func (host *Host) ThreadService(factory AgentFactory) (ThreadService, error) {
 	if host.threadRuntime != nil {
 		if host.threadRuntime.factory == nil {
 			host.threadRuntime.factory = factory
+			host.threadRuntime.startMemberRecovery()
 		}
 		return host.threadRuntime, nil
 	}
@@ -728,6 +732,7 @@ func (host *Host) ThreadService(factory AgentFactory) (ThreadService, error) {
 		published:   make(map[string]uint64),
 		runtimes:    make(map[string]*threadRuntimeState),
 	}
+	host.threadRuntime.startMemberRecovery()
 	return host.threadRuntime, nil
 }
 
@@ -1880,6 +1885,7 @@ func (service *threadRuntimeService) close() error {
 	if service == nil {
 		return nil
 	}
+	service.stopMemberRecovery()
 	service.mu.Lock()
 	service.subscriptionsClosed = true
 	observations := make(map[identity.ThreadID]map[ThreadExecutionTarget]bool)
@@ -2133,7 +2139,7 @@ func (service *threadRuntimeService) hydrateThreadView(ctx context.Context, thre
 		actor.state.runID = canonical.RunID
 		actor.state.requestKeys = requestKeys
 		actor.state.steering = actor.canonical.pendingSteering(canonical.TurnID)
-		if canonical.Activity == ThreadActivityActive && !actor.state.hydrationStarted && service.host.requireExecution() == nil {
+		if canonical.Activity == ThreadActivityActive && service.memberRecoveryOwner() == nil && !actor.state.hydrationStarted && service.host.requireExecution() == nil {
 			actor.state.hydrationStarted = true
 			startHydration = true
 		}
@@ -2200,7 +2206,11 @@ func hydrateThreadRequestKeys(ctx context.Context, repo sessiontree.JournalRepo,
 }
 
 func (service *threadRuntimeService) recoverHydratedThread(threadID identity.ThreadID) {
-	if service.host.requireExecution() != nil {
+	service.recoverHydratedThreadContext(context.Background(), threadID)
+}
+
+func (service *threadRuntimeService) recoverHydratedThreadContext(ctx context.Context, threadID identity.ThreadID) {
+	if ctx.Err() != nil || service.host.requireExecution() != nil {
 		return
 	}
 	actor := service.runtime(threadID)
@@ -2208,7 +2218,6 @@ func (service *threadRuntimeService) recoverHydratedThread(threadID identity.Thr
 	// Serialize those requests without holding the actor lock over storage I/O.
 	actor.recoveryMu.Lock()
 	defer actor.recoveryMu.Unlock()
-	ctx := context.Background()
 	active := false
 	var candidateTurn identity.TurnID
 	var candidateRun identity.RunID
@@ -2368,9 +2377,14 @@ func (service *threadRuntimeService) restoreSecretInteraction(ctx context.Contex
 }
 
 func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context, threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID) {
+	fail := func(err error) {
+		if ctx.Err() == nil && service.host.requireExecution() == nil {
+			service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+		}
+	}
 	journal, ok := service.host.store.repo.(sessiontree.RuntimeTurnRepo)
 	if !ok {
-		service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, ErrUnsupportedStoreCapability)
+		fail(ErrUnsupportedStoreCapability)
 		return
 	}
 	canonical, found, err := journal.ReadAcceptedTurn(ctx, threadID.String(), turnID.String(), runID.String())
@@ -2378,7 +2392,7 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 		if err == nil {
 			err = ErrAuthorityCorrupt
 		}
-		service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+		fail(err)
 		return
 	}
 	if canonical.Terminal != nil {
@@ -2389,7 +2403,7 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 	requestKey := strings.TrimSpace(canonical.TurnStarted.RequestKey)
 	previousEpoch, err := cache.RecoveredAttemptEpoch(ctx, service.host.store.prompt, threadID.String(), turnID.String(), runID.String(), requestKey)
 	if err != nil {
-		service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+		fail(err)
 		return
 	}
 	var retrySourceTurnID identity.TurnID
@@ -2397,7 +2411,7 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 	if reader, ok := service.host.store.repo.(sessiontree.CanonicalTurnReadRepo); ok && kind != TurnKindContextCompaction {
 		read, readErr := reader.ReadCanonicalTurn(ctx, threadID.String(), turnID.String())
 		if readErr != nil {
-			service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, readErr)
+			fail(readErr)
 			return
 		}
 		if read.Turn.RetrySource != nil {
@@ -2409,7 +2423,7 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 	if retrySourceEntryID != "" && kind == "" {
 		_, canonicalInput, err = service.retrySource(ctx, threadID, retrySourceTurnID)
 		if err != nil {
-			service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+			fail(err)
 			return
 		}
 	}
@@ -2417,7 +2431,7 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 	if kind == TurnKindHostWorkContinuation {
 		agentRequest.HostWorkSourceTurnID, err = service.hostWorkSourceTurn(ctx, threadID, requestKey, retrySourceTurnID)
 		if err != nil {
-			service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+			fail(err)
 			return
 		}
 	}
@@ -2426,12 +2440,12 @@ func (service *threadRuntimeService) redispatchAcceptedTurn(ctx context.Context,
 		if err == nil {
 			err = errors.New("Agent factory returned nil")
 		}
-		service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+		fail(err)
 		return
 	}
 	runner, err := service.host.turnRunner(ctx, threadID, service.executionAgent(service.runtime(threadID), agent))
 	if err != nil {
-		service.finishUnloadedTerminal(ctx, service.runtime(threadID), threadID, turnID, runID, TurnResult{}, err)
+		fail(err)
 		return
 	}
 	executionCtx, cancel := context.WithCancelCause(context.Background())

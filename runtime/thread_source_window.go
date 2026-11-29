@@ -84,7 +84,7 @@ func (service *threadRuntimeService) hydrateThreadWindow(ctx context.Context, in
 		actor.mutations.order = changed && accepted != nil
 		return nil
 	})
-	if err == nil && canonical.Activity == ThreadActivityActive && service.host.requireExecution() == nil {
+	if err == nil && canonical.Activity == ThreadActivityActive && service.memberRecoveryOwner() == nil && service.host.requireExecution() == nil {
 		// Recovery needs complete executable history. Hydrating the same actor at
 		// the frozen leaf preserves its accepted version and window interests.
 		go service.prepareActiveThreadWindow(id, actor)
@@ -97,6 +97,10 @@ func (service *threadRuntimeService) hydrateThreadWindow(ctx context.Context, in
 // forever on a successful-looking active baseline. Explicit reads may retry.
 func (service *threadRuntimeService) prepareActiveThreadWindow(id identity.ThreadID, actor *threadRuntimeState) {
 	err := service.prepareThreadView(context.Background(), id, actor)
+	service.reportActivePreparationError(id, err)
+}
+
+func (service *threadRuntimeService) reportActivePreparationError(id identity.ThreadID, err error) {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrHostClosed) || errors.Is(err, ErrThreadDeleted) {
 		return
 	}

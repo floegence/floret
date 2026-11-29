@@ -262,6 +262,13 @@ activation boundary for coordinated startup. Before activation, `View` and
 execution commands return `ErrExecutionDeferred`. Closing an unactivated Host
 never activates it. Default Hosts preserve immediate execution behavior.
 
+Member stores publish active-thread membership in the same transaction as the
+reading leaf. Registering the execution factory and enabling execution starts
+a paged traversal of this catalog. Recovery checks the selected canonical run,
+pending interactions and uncertain effects before dispatch. Fork publication
+uses the destination's own lifecycle. Closing or suspending the Host stops its
+inventory worker. Reading-window subscriptions can operate without a factory.
+
 `Host.PrepareRestore` requires deferred execution and is applied to a staged
 snapshot. It settles unfinished turns using canonical cancellation and resolves
 outstanding interactions. Queue deletion records retain the original queue input

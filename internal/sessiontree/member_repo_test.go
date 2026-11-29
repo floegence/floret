@@ -38,6 +38,52 @@ func newTestMemberRepo(t *testing.T) (*BackendRepo, string) {
 	return repo, path
 }
 
+func TestMemberExecutionInventoryFollowsPublishedOwnership(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	page := func(after string, limit int, expected []identity.ThreadID, hasMore bool) {
+		t.Helper()
+		ids, more, err := repo.MemberRecoveryThreads(ctx, after, limit)
+		if err != nil || more != hasMore || !reflect.DeepEqual(ids, expected) {
+			t.Fatalf("inventory after %q: %v, more=%v, err=%v", after, ids, more, err)
+		}
+	}
+	page("", 1, nil, false)
+	for _, thread := range []string{"idle", "charlie", "bravo", "alpha"} {
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+			t.Fatal(err)
+		}
+		if thread != "idle" {
+			_, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "turn", RunID: "run", LogicalRequestID: "start", RequestFingerprint: "accepted", InputRequestFingerprint: "text", Input: session.Message{Role: session.User, Content: "hello"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := repo.Fork(ctx, ForkOptions{SourceThreadID: "alpha", NewThreadID: "fork"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	page("", 2, []identity.ThreadID{"alpha", "bravo"}, true)
+	page("bravo", 2, []identity.ThreadID{"charlie"}, false)
+	for _, thread := range []string{"alpha", "bravo"} {
+		status := TurnCompleted
+		if thread == "bravo" {
+			status = TurnWaiting
+		}
+		if _, err := repo.Append(ctx, Entry{ThreadID: thread, TurnID: "turn", RunID: "run", Type: EntryTurnMarker, TurnStatus: status}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := repo.DeleteRootTree(ctx, "charlie"); err != nil {
+		t.Fatal(err)
+	}
+	page("", 1, []identity.ThreadID{"bravo"}, false)
+}
+
 func TestMemberCompactionClearsContinuation(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	req := compactionCommitFixture(t, repo)

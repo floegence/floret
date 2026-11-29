@@ -189,7 +189,7 @@ func initializeCanonicalThread(ctx context.Context, tx spi.WriteTx, meta ThreadM
 				return nil, err
 			}
 		}
-		return state, publishQueryLeaf(tx, meta, state.lifecycle)
+		return state, publishQueryLeaf(tx, meta, state.lifecycle, nil)
 	}
 	if err := putJournalCount(tx, meta.ID, 0); err != nil {
 		return nil, err

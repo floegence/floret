@@ -135,7 +135,7 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 			return nil, err
 		}
 	}
-	return state, publishQueryLeaf(tx, after, state.lifecycle)
+	return state, publishQueryLeaf(tx, after, state.lifecycle, &previous.lifecycle)
 }
 
 func canonicalQueryRecordForAppend(ctx context.Context, tx spi.ReadTx, threadID, key string) (*queryRecord, error) {
@@ -174,10 +174,10 @@ func rebuildCanonicalQuery(ctx context.Context, tx spi.WriteTx, after ThreadMeta
 			return nil, err
 		}
 	}
-	return state, publishQueryLeaf(tx, after, state.lifecycle)
+	return state, publishQueryLeaf(tx, after, state.lifecycle, nil)
 }
 
-func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta, lifecycle CanonicalLifecycle) error {
+func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta, lifecycle CanonicalLifecycle, previous *CanonicalLifecycle) error {
 	if journal := member.From(tx); journal != nil {
 		_, leaf, err := journal.Head()
 		if err != nil || journal.Thread() != meta.ID || leaf != meta.LeafID {
@@ -185,6 +185,9 @@ func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta, lifecycle CanonicalLifecy
 		}
 		if lifecycle.Status == "" {
 			lifecycle.Status = "idle"
+		}
+		if err := publishMemberRecovery(tx, meta.ID, lifecycle, previous); err != nil {
+			return err
 		}
 		return journal.PublishReadLeaf(lifecycle.LatestTurnID, lifecycle.Status)
 	}

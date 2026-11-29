@@ -28,6 +28,9 @@ func (service *threadRuntimeService) prepareThreadRead(ctx context.Context, id i
 			return err
 		}
 		if actor.state.contextErr != nil {
+			if window && service.memberRecoveryOwner() != nil {
+				return actor.state.contextErr
+			}
 			canonical, err := service.loadCanonicalThreadView(ctx, id)
 			if err != nil {
 				return err

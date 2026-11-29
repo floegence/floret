@@ -91,6 +91,9 @@ func (repo *BackendRepo) deleteCanonicalRootTree(ctx context.Context, rootID, re
 					return err
 				}
 				if retire != nil {
+					if err := deleteCanonicalOptionalRecord(tx, memberRecoveryNamespace, []byte(id)); err != nil {
+						return err
+					}
 					if err := releaseThreadOutputCharges(ctx, tx, id); err != nil {
 						return err
 					}
