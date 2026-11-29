@@ -1554,6 +1554,12 @@ threads with active work. Registering the execution factory on an active Host,
 or activating a deferred Host with a factory, starts recovery from that catalog.
 Opening a reading window is independent of execution recovery.
 
+For an initial committed reading page use `runtime.ThreadReadingOpener.OpenThread`.
+The page, current turn, pending counts, token use and latest running compaction
+come from the same published member transaction. `Revision` identifies that
+publication. Opening returns the entry identity of the effective managed model
+context. Full managed facts remain available through the context reader.
+
 For a restored snapshot, call `host.PrepareRestore(ctx)` on the staged, deferred
 Host before activating or publishing the storage set. It stops unfinished turns,
 resolves old interactions, and removes queued work from execution while exposing

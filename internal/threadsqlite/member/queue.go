@@ -30,12 +30,26 @@ func (journal *Journal) RecordQueueSource(source, queueID string, added, restore
 			return err
 		}
 	}
+	var removed int64
 	if !added {
-		if _, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` SET position=NULL WHERE queue_id=? AND position IS NOT NULL`, queueID); err != nil {
+		result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` SET position=NULL WHERE queue_id=? AND position IS NOT NULL`, queueID)
+		if err != nil {
+			return err
+		}
+		removed, err = result.RowsAffected()
+		if err != nil {
 			return err
 		}
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+table+`(source_seq,queue_id,added,position,restored_from) SELECT seq,?,?,CASE WHEN ? AND NOT EXISTS(SELECT 1 FROM `+table+` WHERE queue_id=? AND position IS NOT NULL) THEN (SELECT coalesce(max(position),-1)+1 FROM `+table+` WHERE position IS NOT NULL) END,? FROM `+journal.database+`history_events WHERE event_id=? AND recovery_group='queue'`, queueID, added, added, queueID, restore, source)
+	var inserted int64
+	err := journal.tx.QueryRowContext(journal.ctx, `INSERT INTO `+table+`(source_seq,queue_id,added,position,restored_from) SELECT seq,?,?,CASE WHEN ? AND NOT EXISTS(SELECT 1 FROM `+table+` WHERE queue_id=? AND position IS NOT NULL) THEN (SELECT coalesce(max(position),-1)+1 FROM `+table+` WHERE position IS NOT NULL) END,? FROM `+journal.database+`history_events WHERE event_id=? AND recovery_group='queue' RETURNING position IS NOT NULL`, queueID, added, added, queueID, restore, source).Scan(&inserted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrContentIntegrity
+	}
+	if err != nil || inserted == removed && !restored {
+		return err
+	}
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET queued_count=queued_count+?, restored_count=restored_count+? WHERE singleton=1`, inserted-removed, restored)
 	return oneNodeChanged(result, err)
 }
 

@@ -261,6 +261,10 @@ func (service *threadRuntimeService) ReadMessageDetails(ctx context.Context, sco
 }
 
 func (service *threadRuntimeService) readingSource(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details bool) (sessiontree.ReadingPage, string, error) {
+	return service.readingSourceSnapshot(ctx, scope, input, details, false)
+}
+
+func (service *threadRuntimeService) readingSourceSnapshot(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details, opening bool) (sessiontree.ReadingPage, string, error) {
 	if err := service.authorizeBodyRead(ctx, scope, input.ThreadID); err != nil {
 		return sessiontree.ReadingPage{}, "", err
 	}
@@ -274,6 +278,7 @@ func (service *threadRuntimeService) readingSource(ctx context.Context, scope th
 	options := sessiontree.ReadingPageOptions{ThreadID: input.ThreadID.String(), Parent: member.NodeKey{Kind: string(input.Parent.Kind), ID: input.Parent.ID}, Generation: input.Generation, Before: input.Direction == ThreadWindowBefore, Limit: input.Limit}
 	digest := sessiontree.QueryScopeDigest(scope)
 	options.Details = details
+	options.Open = opening
 	if service.host.enableParentEvents {
 		digest += ":receipts"
 	}
@@ -345,6 +350,10 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 	if err != nil {
 		return ThreadReadingPage{}, err
 	}
+	return projectReadingPage(ctx, input, details, source, digest)
+}
+
+func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, details *ThreadReadingDetailsInput, source sessiontree.ReadingPage, digest string) (ThreadReadingPage, error) {
 	items, err := readingItems(ctx, source)
 	if err != nil {
 		return ThreadReadingPage{}, err

@@ -35,6 +35,12 @@ two, four and successively twice as many branch crossings away. Depth lookup
 seeks the nearest discontinuity and takes the longest applicable jump.
 Contiguous appends require no additional row.
 Reading tails require a published head and report a missing publication to the caller.
+`ThreadReadingOpener.OpenThread` selects the latest root page and display header
+in one member read transaction. Its revision is the read publication revision,
+in the domain of the thread file. The snapshot includes a scalar usage sample,
+counts of queued, restored and pending inputs, and the newest running compaction.
+Missing control publication is an error. Canonical ancestry, archived compactions,
+model sections and interaction payloads are outside this opening operation.
 The active history determines
 the model-visible context. Execution attempts, retained content blocks and
 rebuildable read metadata have distinct ownership. Directory writes wait for

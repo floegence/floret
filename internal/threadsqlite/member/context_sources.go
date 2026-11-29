@@ -12,11 +12,11 @@ func (journal *Journal) ContextSources() ([]byte, error) {
 	return raw, err
 }
 
-func (journal *Journal) StoreContextSources(raw []byte) error {
-	if journal.readOnly || (raw != nil && !json.Valid(raw)) {
+func (journal *Journal) StoreContextSources(raw, display []byte) error {
+	if journal.readOnly || (raw == nil) != (display == nil) || raw != nil && (!json.Valid(raw) || !json.Valid(display)) {
 		return spi.ErrInvalidArgument
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET context_sources=? WHERE singleton=1`, raw)
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET context_sources=?,reading_context=? WHERE singleton=1`, raw, display)
 	return oneNodeChanged(result, err)
 }
 

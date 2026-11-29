@@ -1,7 +1,9 @@
 package member
 
 import (
+	"database/sql"
 	"errors"
+
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -36,16 +38,28 @@ func (journal *Journal) OpenReadingInteraction(id, source string) error {
 	if err != nil {
 		return err
 	}
-	_, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,at_ns,fold_flags,summary) SELECT read_gen,'pending','pending',?,entry.entry_no,entry.seq,entry.seq,?,entry.turn_id,entry.at_ns,0,x'7b7d' FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING`, id, revision, source)
-	return err
+	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,at_ns,fold_flags,summary) SELECT read_gen,'pending','pending',?,entry.entry_no,entry.seq,entry.seq,?,entry.turn_id,entry.at_ns,0,x'7b7d' FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING`, id, revision, source)
+	return journal.adjustPendingCount(1, result, err)
 }
 
 func (journal *Journal) CloseReadingInteraction(id string) error {
 	if journal.readOnly || id == "" {
 		return spi.ErrInvalidArgument
 	}
-	_, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=?`, id)
-	return err
+	result, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=?`, id)
+	return journal.adjustPendingCount(-1, result, err)
+}
+
+func (journal *Journal) adjustPendingCount(direction int64, result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil || count == 0 {
+		return err
+	}
+	result, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET pending_count=pending_count+? WHERE singleton=1`, direction*count)
+	return oneNodeChanged(result, err)
 }
 
 func (journal *Journal) ReceiptPendingInteraction(turn, id string) (bool, error) {

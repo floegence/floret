@@ -21,6 +21,7 @@ type ReadingPageOptions struct {
 	Before     bool
 	Inclusive  bool
 	Details    bool
+	Open       bool
 	Limit      int
 }
 
@@ -34,12 +35,22 @@ type ReadingPageNode struct {
 }
 
 type ReadingPage struct {
+	Header     *ReadingThreadHeader
 	LeafID     string
 	Generation int64
 	HasMore    bool
 	Nodes      []ReadingPageNode
 	Entries    []PathProjectionEntry
 	Turns      map[string]ReadingTurn
+}
+
+type ReadingThreadHeader struct {
+	Meta        ThreadMeta
+	Published   member.ReadingHeader
+	Context     ReadingContext
+	Run, Kind   string
+	FailureCode string
+	Cancelling  bool
 }
 
 type ReadingPageReader interface {
@@ -114,6 +125,9 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 	if fields == nil || input.Limit < 1 || input.Limit > 40 || input.Generation < 0 || input.Anchor != nil && input.Generation == 0 {
 		return ReadingPage{}, spi.ErrInvalidArgument
 	}
+	if input.Open && (input.Parent != (member.NodeKey{}) || input.Anchor != nil || input.Generation != 0 || input.Details || !input.Before) {
+		return ReadingPage{}, spi.ErrInvalidArgument
+	}
 	var page ReadingPage
 	err := repo.publishedReadingView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta, parentEvents bool) error {
 		journal := member.From(tx)
@@ -129,6 +143,27 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 			return err
 		}
 		page = ReadingPage{LeafID: meta.LeafID, Generation: generation, HasMore: more, Nodes: make([]ReadingPageNode, len(nodes))}
+		if input.Open {
+			published, err := journal.ReadingHeader()
+			if err != nil {
+				return err
+			}
+			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			if err := storagecodec.DecodeJSON(published.Context, &header.Context); err != nil {
+				return errors.Join(ErrAuthorityCorrupt, err)
+			}
+			if published.Turn != "" {
+				var controls memberTurnControls
+				if err := storagecodec.DecodeJSON(published.Controls, &controls); err != nil || controls.Run == "" {
+					return errors.Join(ErrAuthorityCorrupt, err)
+				}
+				header.Run, header.Kind, header.Cancelling = controls.Run, controls.Kind, controls.Cancellation != ""
+				if published.Status == "failed" || published.Status == "interrupted" {
+					header.FailureCode = controls.FailureCode
+				}
+			}
+			page.Header = header
+		}
 		var turnIDs []string
 		for _, node := range nodes {
 			if node.Turn != "" {

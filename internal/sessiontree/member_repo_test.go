@@ -702,6 +702,10 @@ func TestMemberQueueReadsOnlyCurrentSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, backend := openDiskMemberRepo(t, path, false)
+	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1, Before: true, Open: true}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || opening.Header == nil || opening.Header.Published.QueuedCount != 1 || opening.Header.Published.RestoredCount != 1 {
+		t.Fatalf("cold queue counts after leaf change: %+v, %v", opening.Header, err)
+	}
 	file, err := backend.Catalog.Resolve(ctx, "thread")
 	if err != nil {
 		t.Fatal(err)

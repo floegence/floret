@@ -51,7 +51,7 @@ func writeMemberContextScalars(ctx context.Context, tx spi.WriteTx, meta ThreadM
 	journal := member.From(tx)
 	snapshot, err := projection.Snapshot(time.Time{})
 	if err != nil {
-		return journal.StoreContextSources(nil)
+		return journal.StoreContextSources(nil, nil)
 	}
 	stored := storedContextProjection{Sources: projection.sources, Totals: snapshot.UsageTotals, UpdatedAt: snapshot.UpdatedAt}
 	for id := range stored.Sources.ids() {
@@ -66,7 +66,11 @@ func writeMemberContextScalars(ctx context.Context, tx spi.WriteTx, meta ThreadM
 	if err != nil {
 		return err
 	}
-	return journal.StoreContextSources(raw)
+	display, err := json.Marshal(readingContext(snapshot))
+	if err != nil {
+		return err
+	}
+	return journal.StoreContextSources(raw, display)
 }
 
 func readMemberContextScalars(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) (ThreadContextProjection, bool, error) {
@@ -109,7 +113,7 @@ func rebuildMemberContextControls(ctx context.Context, tx spi.WriteTx, meta Thre
 		}
 	}
 	if !valid {
-		return journal.StoreContextSources(nil)
+		return journal.StoreContextSources(nil, nil)
 	}
 	return writeMemberContextScalars(ctx, tx, meta, projection)
 }
@@ -127,7 +131,7 @@ func appendMemberContextControls(ctx context.Context, tx spi.WriteTx, meta Threa
 			return rebuildMemberContextControls(ctx, tx, meta)
 		}
 		if err := observeContextScalars(&projection, entry); err != nil {
-			if err := journal.StoreContextSources(nil); err != nil {
+			if err := journal.StoreContextSources(nil, nil); err != nil {
 				return err
 			}
 		} else if err := writeMemberContextScalars(ctx, tx, meta, projection); err != nil {

@@ -8,11 +8,15 @@ CREATE TABLE floret_thread_header (
   summary_seq INTEGER REFERENCES history_events(seq),
   summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
   queue_valid INTEGER NOT NULL DEFAULT 1 CHECK(queue_valid IN (0,1)),
+  queued_count INTEGER NOT NULL DEFAULT 0 CHECK(queued_count >= 0),
+  restored_count INTEGER NOT NULL DEFAULT 0 CHECK(restored_count >= 0),
+  pending_count INTEGER NOT NULL DEFAULT 0 CHECK(pending_count >= 0),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
   read_gen INTEGER NOT NULL DEFAULT 1 CHECK (read_gen > 0),
   window_valid INTEGER NOT NULL DEFAULT 1 CHECK(window_valid IN (0,1)),
   context_sources BLOB DEFAULT X'7b7d',
+  reading_context BLOB DEFAULT X'7b7d' CHECK(length(reading_context)<=8192),
   model_preceding_seq INTEGER REFERENCES history_events(seq),
   model_current_seq INTEGER REFERENCES history_events(seq),
   read_leaf_seq INTEGER REFERENCES history_events(seq),
@@ -193,6 +197,7 @@ CREATE INDEX read_receipts ON read_items(generation,first_seq) WHERE view_kind='
 CREATE INDEX read_visible_siblings ON read_items(generation,parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND fold_flags=0;
 CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;
 CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
+CREATE INDEX read_current_compaction ON read_items(generation,last_seq,item_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;
 CREATE INDEX read_time ON read_items(generation, view_kind, at_ns, item_id);
 CREATE INDEX read_turn ON read_items(generation, view_kind, turn_id, position);
