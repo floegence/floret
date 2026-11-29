@@ -8,6 +8,75 @@ import (
 	"modernc.org/sqlite"
 )
 
+func cacheAccesses(t *testing.T, connection *sql.Conn) int {
+	t.Helper()
+	count := 0
+	err := connection.Raw(func(raw any) error {
+		for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
+			value, _, err := raw.(sqlite.DBStatus).Status(op, true)
+			if err != nil {
+				return err
+			}
+			count += value
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return count
+}
+
+func TestOutputSourceLookupSkipsOtherMessages(t *testing.T) {
+	file := newTestMember(t, "thread", 2)
+	ctx := t.Context()
+	err := file.transaction(ctx, func(journal *Journal) error {
+		_, err := journal.tx.ExecContext(ctx, `WITH RECURSIVE filler(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM filler WHERE n<9999) INSERT INTO history_events(event_id,entry_no,path_depth,parent_no,commit_rev,kind,schema_ver,at_ns,content_source,reasoning_source,payload) SELECT 'event:'||n,n,n+1,nullif(n-1,-1),1,'assistant_message',1,0,CASE WHEN n IN (3,9999) THEN 'selected' ELSE 'other' END,CASE WHEN n IN (3,50) THEN 'selected' END,zeroblob(256) FROM filler`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := file.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	tx, err := connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	journal, err := OpenJournal(ctx, tx, "thread", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(name string, values []string, expected string, err error) {
+		t.Helper()
+		work := cacheAccesses(t, connection)
+		t.Logf("%s: %d page accesses", name, work)
+		if err != nil || fmt.Sprint(values) != expected || work > 120 {
+			t.Errorf("%s: %v (%v), %d page accesses", name, values, err, work)
+		}
+	}
+	cacheAccesses(t, connection)
+	var values []string
+	err = journal.Sources(SourceSelection{Output: "selected"}, 9999, func(event EntryEvent) (bool, error) { values = append(values, event.ID); return false, nil })
+	check("projection", values, "[event:3 event:50 event:9999]", err)
+	values = nil
+	err = journal.VisitOutputSources("selected", 9998, func(id string) (bool, error) { values = append(values, id); return false, nil })
+	check("membership", values, "[event:3 event:50]", err)
+	values = nil
+	entries, more, err := journal.SourcePage("selected", 3, 9999, 1)
+	for _, event := range entries {
+		values = append(values, event.ID)
+	}
+	check("body continuation", values, "[event:50]", err)
+	if !more {
+		t.Fatal("missing continuation")
+	}
+}
+
 func TestReadingPageHiddenWork(t *testing.T) {
 	for _, hidden := range []int{1, 1000, 50000} {
 		t.Run(fmt.Sprint(hidden), func(t *testing.T) {
@@ -35,6 +104,9 @@ func TestReadingPageHiddenWork(t *testing.T) {
 					return nil
 				}
 				_, err := journal.tx.ExecContext(ctx, `WITH RECURSIVE filler(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM filler WHERE n+1 < ?) INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT 1,'node','process:call','extra:'||n,2+n,2,2,1,'tool','turn','run',0,0,zeroblob(256) FROM filler`, hidden)
+				if err == nil {
+					_, err = journal.tx.ExecContext(ctx, `INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT generation,view_kind,'','hidden:'||item_id,position+?,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,1,summary FROM read_items WHERE parent_key='process:call' AND item_id LIKE 'extra:%'`, hidden)
+				}
 				return err
 			})
 			if err != nil {
@@ -45,57 +117,42 @@ func TestReadingPageHiddenWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer connection.Close()
-			pages := func() int {
-				t.Helper()
-				count := 0
-				err := connection.Raw(func(raw any) error {
-					for _, op := range []sqlite.DBStatusOp{sqlite.DBStatusCacheHit, sqlite.DBStatusCacheMiss} {
-						value, _, err := raw.(sqlite.DBStatus).Status(op, true)
-						if err != nil {
-							return err
+			pages := func() int { return cacheAccesses(t, connection) }
+			for _, receipts := range []bool{true, false} {
+				for _, cache := range []string{"cold", "hot"} {
+					if cache == "cold" {
+						if _, err := connection.ExecContext(ctx, `PRAGMA shrink_memory`); err != nil {
+							t.Fatal(err)
 						}
-						count += value
 					}
-					return nil
-				})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return count
-			}
-			for _, cache := range []string{"cold", "hot"} {
-				if cache == "cold" {
-					if _, err := connection.ExecContext(ctx, `PRAGMA shrink_memory`); err != nil {
+					pages()
+					tx, err := connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+					if err != nil {
 						t.Fatal(err)
 					}
-				}
-				pages()
-				tx, err := connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-				if err != nil {
-					t.Fatal(err)
-				}
-				journal, err := OpenJournal(ctx, tx, "thread", false)
-				if err != nil {
-					t.Fatal(err)
-				}
-				root, more, err := journal.NodePage(NodeKey{}, nil, false, true, 40, false)
-				if err != nil || more || len(root) != 3 {
-					t.Fatalf("root: %v, %v", root, err)
-				}
-				sources, err := journal.PageSources(root)
-				if err != nil || len(sources) != 2 || sources[1].ID != "question" || sources[3].ID != "answer" {
-					t.Fatal("page sources", sources, err)
-				}
-				if _, err := journal.TurnSummaries([]string{"turn"}); err != nil {
-					t.Fatal(err)
-				}
-				if err := tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
-				work := pages()
-				t.Logf("%s: %d page accesses", cache, work)
-				if work > 64 {
-					t.Errorf("%s root read touches hidden range: %d pages", cache, work)
+					journal, err := OpenJournal(ctx, tx, "thread", false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					root, more, err := journal.NodePage(NodeKey{}, nil, false, true, 40, receipts)
+					if err != nil || more || len(root) != 3 {
+						t.Fatalf("root: %v, %v", root, err)
+					}
+					sources, err := journal.PageSources(root)
+					if err != nil || len(sources) != 2 || sources[1].ID != "question" || sources[3].ID != "answer" {
+						t.Fatal("page sources", sources, err)
+					}
+					if _, err := journal.TurnSummaries([]string{"turn"}); err != nil {
+						t.Fatal(err)
+					}
+					if err := tx.Commit(); err != nil {
+						t.Fatal(err)
+					}
+					work := pages()
+					t.Logf("%s, receipts=%t: %d page accesses", cache, receipts, work)
+					if work > 64 {
+						t.Errorf("%s root read touches hidden range: %d pages", cache, work)
+					}
 				}
 			}
 			if hidden == 50000 {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/floegence/floret/v7/internal/providertransport"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
+	"math"
 	stdRuntime "runtime"
 	"strconv"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	publicstorage "github.com/floegence/floret/v7/storage"
 	"github.com/floegence/floret/v7/storage/spi"
 	"github.com/floegence/floret/v7/tools"
+	"golang.org/x/sync/semaphore"
 )
 
 // IMPORTANT: An incompatible domain envelope must advance the logical fence.
@@ -185,7 +187,7 @@ type keyedMutexEntry struct {
 // share this short fence instead of surfacing backend-specific write races.
 type serializedBackend struct {
 	gateOnce sync.Once
-	gate     chan struct{}
+	gate     *semaphore.Weighted
 	backend  spi.Backend
 	startup  *storageReadiness
 }
@@ -204,10 +206,14 @@ func (backend *serializedBackend) View(ctx context.Context, read func(spi.ReadTx
 }
 
 func (backend *serializedBackend) ViewThreadRecords(ctx context.Context, request storagebridge.ThreadRead, read func(spi.ReadTx) error) error {
-	if err := backend.acquire(ctx); err != nil {
+	weight := int64(math.MaxInt64)
+	if backend.UsesMemberJournals() {
+		weight = 1
+	}
+	if err := backend.acquireWeight(ctx, weight); err != nil {
 		return err
 	}
-	defer backend.release()
+	defer backend.gate.Release(weight)
 	return storagebridge.ViewThread(ctx, backend.backend, request, read)
 }
 
@@ -284,27 +290,21 @@ func (backend *serializedBackend) Close() error {
 }
 
 func (backend *serializedBackend) acquire(ctx context.Context) error {
+	return backend.acquireWeight(ctx, math.MaxInt64)
+}
+
+func (backend *serializedBackend) acquireWeight(ctx context.Context, weight int64) error {
 	if ctx == nil {
 		return fmt.Errorf("%w: backend operation context is required", spi.ErrInvalidArgument)
 	}
 	backend.gateOnce.Do(func() {
-		backend.gate = make(chan struct{}, 1)
-		backend.gate <- struct{}{}
+		backend.gate = semaphore.NewWeighted(math.MaxInt64)
 	})
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-backend.gate:
-		if err := ctx.Err(); err != nil {
-			backend.release()
-			return err
-		}
-		return nil
-	}
+	return backend.gate.Acquire(ctx, weight)
 }
 
 func (backend *serializedBackend) release() {
-	backend.gate <- struct{}{}
+	backend.gate.Release(math.MaxInt64)
 }
 
 func (mutex *keyedMutex) lock(key string) func() {

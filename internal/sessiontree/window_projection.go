@@ -95,13 +95,22 @@ func (repo *BackendRepo) readWindowProjection(ctx context.Context, options ItemM
 	if options.SummaryOnly {
 		needs = windowPreparationNeeds{window: true}
 	}
-	if err := repo.prepareWindowReadSources(ctx, options.ThreadID, needs); err != nil {
+	if options.ReadingTail {
+		if repo.waitForReady != nil {
+			if err := repo.waitForReady(ctx); err != nil {
+				return WindowProjection{}, err
+			}
+		}
+	} else if err := repo.prepareWindowReadSources(ctx, options.ThreadID, needs); err != nil {
 		return WindowProjection{}, err
 	}
 	// Preparation may publish the deferred repository. Execute the complete
 	// read on that owner so its options and transaction share one authority.
 	if delegate := repo.delegate.Load(); delegate != nil {
 		return delegate.ReadWindowProjection(ctx, options, fields)
+	}
+	if options.ReadingTail && !member.Enabled(repo.backend) {
+		return WindowProjection{}, ErrUnsupportedStoreCapability
 	}
 	if !options.ItemsOnly {
 		if err := repo.prepareCurrentQueueSources(ctx, options.ThreadID); err != nil {

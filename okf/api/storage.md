@@ -27,6 +27,10 @@ locates the latest nonblank preview source on the selected path. Queue source
 positions retain journal-wide pending order across active branch changes. A
 restoration binds its exact deletion to the latest addition for that input.
 Current display windows select bounded receipt metadata in publication order.
+Visible sibling pages seek a partial index for the authorized receipt mode.
+Control requests and resolutions carry indexed turn, run and group identity.
+Goal mutations and branch edges retain the inherited canonical source locations.
+Reading tails require a published head and report a missing publication to the caller.
 The active history determines
 the model-visible context. Execution attempts, retained content blocks and
 rebuildable read metadata have distinct ownership. Directory writes wait for

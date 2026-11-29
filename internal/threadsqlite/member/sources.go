@@ -18,6 +18,7 @@ const (
 )
 
 type SourceSelection struct {
+	ControlKind, ControlKey string
 	StartedOnly             bool
 	Flag                    int64
 	Turn, Run, Output, Call string
@@ -28,6 +29,28 @@ type SourceSelection struct {
 func (journal *Journal) Sources(input SourceSelection, through int, visit func(EntryEvent) (bool, error)) error {
 	if through < 0 || visit == nil {
 		return spi.ErrInvalidArgument
+	}
+	if input.ControlKind != "" {
+		rows, err := journal.tx.QueryContext(journal.ctx, `SELECT entry_no FROM `+journal.database+`control_sources WHERE kind=? AND turn_id=? AND run_id=? AND source_key=? AND entry_no<=? ORDER BY entry_no`, input.ControlKind, input.Turn, input.Run, input.ControlKey, through)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var number int64
+			if err := rows.Scan(&number); err != nil {
+				return err
+			}
+			event, err := journal.EntryNumber(number)
+			if err != nil {
+				return err
+			}
+			stop, err := visit(event)
+			if err != nil || stop {
+				return err
+			}
+		}
+		return rows.Err()
 	}
 	where := []string{"item.entry_no<=?"}
 	args := []any{through}
@@ -84,4 +107,12 @@ func (journal *Journal) Sources(input SourceSelection, through int, visit func(E
 		}
 	}
 	return rows.Err()
+}
+
+func (journal *Journal) AddControlSource(kind, turn, run, key string, number int64) error {
+	if journal.readOnly {
+		return spi.ErrInvalidArgument
+	}
+	_, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`control_sources(kind,turn_id,run_id,source_key,entry_no) VALUES(?,?,?,?,?)`, kind, turn, run, key, number)
+	return err
 }

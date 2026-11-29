@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
+	"github.com/floegence/floret/v7/threadquery"
 	"strings"
 	"time"
 	"unicode"
@@ -95,6 +96,18 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 	var err error
 	if options.LeafID != "" && options.LeafID != meta.LeafID {
 		return result, spi.ErrConflict
+	}
+	if options.ReadingTail {
+		ready, err := journal.QueryReady(meta.LeafID)
+		if err != nil {
+			return result, err
+		}
+		if !ready {
+			return result, threadquery.ErrThreadQueryIndexNotReady
+		}
+		if _, err := journal.ReadingGeneration(); err != nil {
+			return result, err
+		}
 	}
 	if meta.LeafID != "" {
 		leaf, err = readEntryLocator(tx, meta.ID, meta.LeafID)

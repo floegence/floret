@@ -407,6 +407,132 @@ func TestMemberBodyReadsOnlyIntersectingBlocks(t *testing.T) {
 	}
 }
 
+func TestColdReadingTailDoesNotRepairPublication(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "visible"}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE floret_thread_header SET read_rev=0`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+	if !errors.Is(err, threadquery.ErrThreadQueryIndexNotReady) {
+		t.Errorf("unpublished tail: %v", err)
+	}
+	if err := backend.Files.View(ctx, file, func(tx *sql.Tx) error {
+		var revision int64
+		if err := tx.QueryRowContext(ctx, `SELECT read_rev FROM floret_thread_header`).Scan(&revision); err != nil {
+			return err
+		}
+		if revision != 0 {
+			t.Errorf("reader published revision %d", revision)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemberReadingPageSelectsOnlyRequestedInteraction(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"other", "visible"} {
+		value, err := json.Marshal(map[string]string{"id": id, "kind": "input", "turn_id": "turn", "run_id": "run"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryInteractionAsked, Payload: value}, AppendOptions{ID: "interaction-requested:" + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='interaction-requested:other'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "interaction:visible" || len(page.Entries) != 1 {
+		t.Fatalf("selected interaction: %v, %v", page.Nodes, err)
+	}
+}
+
+func TestMemberGoalSourcesIgnoreSupersededChanges(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	set := func(id string, version int64) {
+		t.Helper()
+		raw, err := json.Marshal(GoalChange{State: session.GoalState{Version: version, Text: id, Status: "active", Actor: "user"}, Operation: "set"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Append(ctx, Entry{ThreadID: "thread", Type: EntryGoal, Payload: raw}, AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("old", 1)
+	set("base", 2)
+	set("other", 3)
+	if err := repo.MoveLeaf(ctx, "thread", "base"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "branch"}}, AppendOptions{ID: "branch"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='old'`)
+		if err == nil {
+			if count, err := result.RowsAffected(); count != 1 || err != nil {
+				t.Fatalf("changed %d old goals: %v", count, err)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || page.Facts.Goal == nil || page.Facts.Goal.Text != "base" || page.Facts.Goal.Version != 2 {
+		t.Fatalf("cold branch goal = %+v, %v", page.Facts.Goal, err)
+	}
+}
+
 func TestMemberQueueReadsOnlyCurrentSources(t *testing.T) {
 	ctx := t.Context()
 	repo, path := newTestMemberRepo(t)

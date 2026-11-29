@@ -60,7 +60,7 @@ func StageMemberReadItems(ctx context.Context, source spi.ReadTx, destination sp
 	if err := persistThreadMetadata(ctx, destination, meta); err != nil {
 		return err
 	}
-	if err := stageOfflineQueue(journal); err != nil {
+	if err := stageOfflineControls(ctx, destination, journal); err != nil {
 		return err
 	}
 	_, err = rebuildCanonicalQuery(ctx, destination, meta)
@@ -79,7 +79,7 @@ func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error 
 	if journal == nil {
 		return ErrInvalidThreadAuthority
 	}
-	if err := stageOfflineQueue(journal); err != nil {
+	if err := stageOfflineControls(ctx, tx, journal); err != nil {
 		return err
 	}
 	meta, err := readPublishedThreadMeta(tx, backendDomainV32Format, journal.Thread())
@@ -93,7 +93,19 @@ func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error 
 	return err
 }
 
-func stageOfflineQueue(journal *member.Journal) error {
+func stageOfflineControls(ctx context.Context, tx spi.ReadTx, journal *member.Journal) error {
+	if err := journal.VisitControlBoundaries(func(event member.EntryEvent) error {
+		entry, err := materializeMemberEntry(journal, event)
+		if err != nil {
+			return err
+		}
+		if err := recordMemberControlSources(journal, event, entry); err != nil {
+			return err
+		}
+		return recordMemberGoal(ctx, tx, journal, entry, event.Number)
+	}); err != nil {
+		return err
+	}
 	var expected storedQueueSources
 	latest := map[string]string{}
 	err := journal.VisitRecoveryEntries("queue", func(event member.EntryEvent) error {

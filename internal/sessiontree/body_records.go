@@ -452,6 +452,9 @@ func putCanonicalStoredEntry(ctx context.Context, tx spi.WriteTx, format backend
 	}
 	if journal := member.From(tx); journal != nil {
 		_, err := appendMemberEntry(journal, int64(ordinal), entry)
+		if err == nil {
+			err = recordMemberGoal(ctx, tx, journal, entry, int64(ordinal))
+		}
 		if err == nil && entry.Type == EntryEffectAttempt {
 			return putEffectSourceLocator(tx, entry)
 		}

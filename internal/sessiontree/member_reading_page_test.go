@@ -1,6 +1,7 @@
 package sessiontree
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,46 @@ import (
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
+
+func TestMemberPageDoesNotWaitForAnotherReadingSnapshot(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	for _, thread := range []string{"export", "reader"} {
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Append(ctx, Entry{ThreadID: thread, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "question"}}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- repo.canonicalThreadView(ctx, "export", func(spi.ReadTx, ThreadMeta) error { close(entered); <-release; return nil }, nil)
+	}()
+	<-entered
+	defer func() {
+		close(release)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	readCtx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	read := make(chan error, 1)
+	go func() {
+		_, err := repo.ReadNodePage(readCtx, ReadingPageOptions{ThreadID: "reader", Limit: 1}, func(PathMetadata, bool) []string { return []string{"content"} })
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-readCtx.Done():
+		t.Fatal("independent reading snapshot blocked by export")
+	}
+}
 
 func TestMemberReadingPageAtPublishedGeneration(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)

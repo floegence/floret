@@ -163,10 +163,10 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 		return nil, false, err
 	}
 	table := journal.database + "read_items"
-	where := ` FROM ` + table + ` WHERE ` + journal.nodeScope()
+	where := ` WHERE ` + journal.nodeScope()
 	if parentID != "" {
 		var valid bool
-		err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1`+where+` AND node_kind=? AND item_id=? AND fold_flags=0)`, parent.Kind, parent.ID).Scan(&valid)
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1 FROM `+table+where+` AND node_kind=? AND item_id=? AND fold_flags=0)`, parent.Kind, parent.ID).Scan(&valid)
 		if err != nil {
 			return nil, false, err
 		}
@@ -175,8 +175,10 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 		}
 	}
 	where += ` AND parent_key=? AND fold_flags=0`
+	index := `read_visible_siblings`
 	if !receipts {
 		where += ` AND node_kind!='receipt'`
+		index = `read_without_receipts`
 	}
 	args := []any{parentID}
 	order, comparison := `first_seq,position,node_kind,item_id`, `>`
@@ -188,7 +190,7 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 			return nil, false, spi.ErrInvalidArgument
 		}
 		var position, seq int64
-		err := journal.tx.QueryRowContext(journal.ctx, `SELECT first_seq,position`+where+` AND node_kind=? AND item_id=?`, parentID, anchor.Kind, anchor.ID).Scan(&seq, &position)
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT first_seq,position FROM `+table+where+` AND node_kind=? AND item_id=?`, parentID, anchor.Kind, anchor.ID).Scan(&seq, &position)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, false, spi.ErrConflict
 		}
@@ -201,7 +203,7 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 		where += ` AND (first_seq,position,node_kind,item_id)` + comparison + `(?,?,?,?)`
 		args = append(args, seq, position, anchor.Kind, anchor.ID)
 	}
-	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary`+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary FROM `+table+` INDEXED BY `+index+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
 		return nil, false, err
 	}

@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
+	"github.com/floegence/floret/v7/internal/storagebridge"
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
@@ -50,17 +52,48 @@ func (repo *BackendRepo) SupportsReadingPages() bool {
 	return member.Enabled(repo.backend)
 }
 
+func (repo *BackendRepo) publishedReadingView(ctx context.Context, thread string, read func(spi.ReadTx, ThreadMeta, bool) error) error {
+	if ctx == nil || strings.TrimSpace(thread) == "" {
+		return spi.ErrInvalidArgument
+	}
+	if repo.waitForReady != nil {
+		if err := repo.waitForReady(ctx); err != nil {
+			return err
+		}
+	}
+	if delegate := repo.delegate.Load(); delegate != nil {
+		return delegate.publishedReadingView(ctx, thread, read)
+	}
+	if !member.Enabled(repo.backend) {
+		return ErrUnsupportedStoreCapability
+	}
+	err := repo.viewThreadRecords(ctx, thread, func(tx spi.ReadTx) error {
+		if member.From(tx) == nil {
+			return ErrInvalidThreadAuthority
+		}
+		if err := readThreadMigrationFailure(storagebridge.CatalogReader(tx), thread); err != nil {
+			return err
+		}
+		meta, err := readPublishedThreadMeta(tx, repo.domainFormat(), thread)
+		if err != nil {
+			return err
+		}
+		return read(tx, meta, repo.parentEventsEnabled())
+	})
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return err
+}
+
 func (repo *BackendRepo) LocateReadingNode(ctx context.Context, thread string, key member.NodeKey) (int64, []member.NodeKey, error) {
 	var generation int64
 	var ancestors []member.NodeKey
-	err := repo.canonicalThreadView(ctx, thread, func(tx spi.ReadTx, _ ThreadMeta) error {
-		if key.Kind == "receipt" && !repo.parentEventsEnabled() {
+	err := repo.publishedReadingView(ctx, thread, func(tx spi.ReadTx, _ ThreadMeta, parentEvents bool) error {
+		if key.Kind == "receipt" && !parentEvents {
 			return spi.ErrNotFound
 		}
 		journal := member.From(tx)
-		if journal == nil {
-			return ErrUnsupportedStoreCapability
-		}
 		var err error
 		generation, err = journal.ReadingGeneration()
 		if err != nil {
@@ -68,7 +101,7 @@ func (repo *BackendRepo) LocateReadingNode(ctx context.Context, thread string, k
 		}
 		ancestors, err = journal.NodeAncestors(key)
 		return err
-	}, func(*MemoryRepo) error { return ErrUnsupportedStoreCapability })
+	})
 	if err != nil {
 		return 0, nil, err
 	}
@@ -80,11 +113,8 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 		return ReadingPage{}, spi.ErrInvalidArgument
 	}
 	var page ReadingPage
-	err := repo.canonicalThreadView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+	err := repo.publishedReadingView(ctx, input.ThreadID, func(tx spi.ReadTx, meta ThreadMeta, parentEvents bool) error {
 		journal := member.From(tx)
-		if journal == nil {
-			return ErrUnsupportedStoreCapability
-		}
 		generation, err := journal.ReadingGeneration()
 		if err != nil {
 			return err
@@ -92,7 +122,7 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 		if input.Generation != 0 && input.Generation != generation {
 			return spi.ErrConflict
 		}
-		nodes, more, err := journal.NodePage(input.Parent, input.Anchor, input.Inclusive, input.Before, input.Limit, repo.parentEventsEnabled())
+		nodes, more, err := journal.NodePage(input.Parent, input.Anchor, input.Inclusive, input.Before, input.Limit, parentEvents)
 		if err != nil {
 			return err
 		}
@@ -212,7 +242,7 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 			return err
 		}
 		return attachGoalProjectionBefore(ctx, tx, meta.ID, page.Entries)
-	}, func(*MemoryRepo) error { return ErrUnsupportedStoreCapability })
+	})
 	if err != nil {
 		return ReadingPage{}, err
 	}

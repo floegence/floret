@@ -33,7 +33,7 @@ func goalSourceKey(thread, entry string) []byte {
 }
 func readGoalSourceContext(tx spi.ReadTx, thread, entry string) (goalSourceContext, error) {
 	if journal := member.From(tx); journal != nil {
-		return memberGoalRefs(journal.Context(), tx, thread, entry)
+		return memberGoalRefs(journal, thread, entry)
 	}
 	if entry == "" {
 		return goalSourceContext{}, nil

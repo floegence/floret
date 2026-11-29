@@ -99,6 +99,16 @@ CREATE UNIQUE INDEX queue_pending_id ON queue_sources(queue_id) WHERE position I
 CREATE INDEX queue_pending_order ON queue_sources(position) WHERE position IS NOT NULL;
 CREATE INDEX queue_last_add ON queue_sources(queue_id,source_seq) WHERE added=1;
 CREATE INDEX queue_restored ON queue_sources(source_seq) WHERE restored_from IS NOT NULL;
+CREATE TABLE goal_sources (
+  source_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
+  sources BLOB NOT NULL
+) STRICT;
+CREATE TABLE control_sources (
+  kind TEXT NOT NULL CHECK(kind IN ('steering','interaction','parent_interaction','input_batch','input_ready')),
+  turn_id TEXT NOT NULL, run_id TEXT NOT NULL, source_key TEXT NOT NULL CHECK(length(source_key)>0),
+  entry_no INTEGER NOT NULL REFERENCES history_events(entry_no),
+  PRIMARY KEY(kind,turn_id,run_id,source_key,entry_no)
+) STRICT, WITHOUT ROWID;
 CREATE TABLE host_work_inbox (
   binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
   settlement_seq INTEGER REFERENCES history_events(seq) CHECK(settlement_seq > binding_seq),
@@ -156,6 +166,7 @@ CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, posi
 CREATE INDEX read_visible_position ON read_items(generation,position) WHERE view_kind='node' AND node_kind='item' AND fold_flags=0;
 CREATE INDEX read_event_boundary ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind IN ('compaction','receipt');
 CREATE INDEX read_receipts ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind='receipt';
+CREATE INDEX read_visible_siblings ON read_items(generation,parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND fold_flags=0;
 CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;
 CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;

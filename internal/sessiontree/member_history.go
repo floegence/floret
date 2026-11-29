@@ -150,6 +150,9 @@ func appendMemberEntry(journal *member.Journal, number int64, entry Entry) (int6
 		}
 	}
 	seq, err := storeMemberEntry(journal, event, data)
+	if err == nil {
+		err = recordMemberControlSources(journal, event, entry)
+	}
 	if err == nil && event.RecoveryGroup == "queue" {
 		err = recordMemberQueue(journal, entry)
 	}
