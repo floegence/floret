@@ -128,7 +128,7 @@ func (service *threadRuntimeService) sourceWindowInterests(id identity.ThreadID)
 	for sub := range service.updateSubscribers {
 		sub.mu.Lock()
 		interest, ok := sub.windows[id.String()]
-		if ok && !sub.closed && interest.lifetime != nil {
+		if ok && !sub.closed && !sub.readingOnly && interest.lifetime != nil {
 			input := interest.sourceInput
 			input.RequestID = ""
 			result = append(result, sourceWindowRequest{input: input, lifetime: interest.lifetime})

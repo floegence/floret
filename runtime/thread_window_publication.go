@@ -27,6 +27,7 @@ type windowPublication struct {
 
 func withoutWindowDetail(update ThreadUpdate) ThreadUpdate {
 	update.ReadingLeaf = ""
+	update.ReadingChanged = false
 	update.Items, update.Window, update.Turns = nil, nil, nil
 	update.ItemOrder = nil
 	return update

@@ -529,20 +529,8 @@ func validateWindowSelection(input ThreadWindowInput) error {
 
 func (actor *threadRuntimeState) selectWindowItems(input ThreadWindowInput) ([]ThreadItem, bool, bool, error) {
 	if input.ReadingTail {
-		var selected []ThreadItem
-		for id := range actor.observedItemIDs {
-			if index := actor.itemIndexByID(id); index >= 0 {
-				item := actor.state.view.Items[index]
-				if item.Live || item.CanonicalOrdinal == 0 {
-					selected = append(selected, item)
-				}
-			}
-		}
-		slices.SortFunc(selected, func(left, right ThreadItem) int { return actor.itemIndexByID(left.ID) - actor.itemIndexByID(right.ID) })
-		if len(selected) > input.Limit {
-			return nil, false, false, threadquery.ErrSnapshotLimit
-		}
-		return selected, false, false, nil
+		selected, err := actor.readingDraftItems(input.Limit)
+		return selected, false, false, err
 	}
 	if input.ItemIDs == nil {
 		page, err := actor.selectItemWindow(threadItemWindowInput{anchor: input.AnchorID, anchorOffset: input.AnchorOffset, direction: threadWindowDirection(input.Direction), limit: input.Limit})

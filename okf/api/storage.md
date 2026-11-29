@@ -39,6 +39,12 @@ Reading tails require a published head and report a missing publication to the c
 in one member read transaction. Its revision is the read publication revision,
 in the domain of the thread file. The snapshot includes a scalar usage sample,
 counts of queued, restored and pending inputs, and the newest running compaction.
+`ObserveReading` registers a single-thread subscription at the opening's live
+watermark. Cold registration allocates a subscription. A resident execution
+publishes the positions of uncommitted items as it applies mutations. Opening
+freezes those drafts at its actor version. Updates carry draft changes, the
+committed leaf and a flag for changes to durable control fields. Reordering
+invalidates the interest so the host can register on the new publication.
 For indexed committed prose, `ReadItemText` with `Before` and a reading pin
 seeks the interval ending at `OffsetBytes`. Each response starts on a UTF-8
 boundary and returns its exact starting byte even when the JSON budget shortens

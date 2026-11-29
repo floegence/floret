@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/session"
@@ -59,5 +60,102 @@ func TestOpenThreadPairsPublishedHeadWithRootPage(t *testing.T) {
 	opening, err = reader.OpenThread(ctx, scope, "thread", 1)
 	if err != nil || opening.Preview != "input-39" || opening.Page.Next == nil {
 		t.Fatal("latest publication", opening.Preview, err)
+	}
+}
+
+func TestObserveReadingRegistersWithoutPreparingAnActor(t *testing.T) {
+	ctx := t.Context()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) {
+		t.Error("observation dispatched execution")
+		return nil, errors.ErrUnsupported
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := public.(*threadRuntimeService)
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	for range 2 {
+		opening, stream, err := service.ObserveReading(ctx, scope, "thread", 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer stream.Close()
+		if opening.ViewVersion != 0 || len(opening.Drafts) != 0 || opening.Committed.Preview != "continue work" || opening.Committed.Page.ThreadID != "thread" {
+			t.Fatalf("invalid cold observation %+v", opening)
+		}
+	}
+	service.runtimesMu.Lock()
+	resident := service.runtimes["thread"]
+	service.runtimesMu.Unlock()
+	if resident != nil {
+		t.Fatal("cold observation created an execution actor")
+	}
+	if _, stream, err := service.ObserveReading(ctx, scope, "foreign", 1); !errors.Is(err, threadquery.ErrRecordUnavailable) || stream != nil {
+		t.Fatal("unscoped observation", err)
+	}
+}
+
+func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	gateway := &liveBodyGateway{unit: "first draft 🌸", count: 1, release: make(chan struct{})}
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return testAgent(gateway) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := public.(ThreadReadingObserver)
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	opening, stream, err := observer.ObserveReading(ctx, scope, "thread", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if err := host.Activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	version := opening.ViewVersion
+	var draftID string
+	for draftID == "" {
+		update, err := stream.Next(ctx)
+		if err != nil || update.BaseVersion != version || update.ViewVersion <= version || update.Context != nil || update.Interactions != nil || update.ItemOrder != nil || update.Turns != nil {
+			t.Fatalf("draft continuity from %d: %+v, %v", version, update, err)
+		}
+		version = update.ViewVersion
+		for _, change := range update.Items {
+			if item := change.Item; item != nil && item.Text == gateway.unit {
+				draftID = item.ID
+			}
+		}
+	}
+	warm, second, err := observer.ObserveReading(ctx, scope, "thread", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if warm.ViewVersion < version || len(warm.Drafts) != 1 || warm.Drafts[0].ID != draftID || warm.Drafts[0].Text != gateway.unit {
+		t.Fatalf("warm opening lost visible draft: %+v", warm)
+	}
+	close(gateway.release)
+	for _, client := range []struct {
+		stream *ThreadUpdateSubscription
+		base   uint64
+	}{{stream, version}, {second, warm.ViewVersion}} {
+		removed := false
+		for !removed {
+			update, err := client.stream.Next(ctx)
+			if err != nil || update.BaseVersion != client.base || update.ViewVersion <= client.base {
+				t.Fatalf("settlement after %d: %+v, %v", client.base, update, err)
+			}
+			client.base = update.ViewVersion
+			for _, change := range update.Items {
+				removed = removed || change.ItemID == draftID && change.Kind == ThreadItemRemoved
+			}
+		}
+	}
+	final, err := public.(ThreadReadingOpener).OpenThread(ctx, scope, "thread", 4)
+	if err != nil || final.Preview != gateway.unit {
+		t.Fatal("committed answer", final.Preview, err)
 	}
 }

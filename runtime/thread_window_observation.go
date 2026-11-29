@@ -149,7 +149,11 @@ func (subscription *ThreadUpdateSubscription) SetWindow(ctx context.Context, sco
 		subscription.mu.Lock()
 		allowed := subscription.authorized[input.ThreadID.String()]
 		closed := subscription.closed
+		readingOnly := subscription.readingOnly
 		subscription.mu.Unlock()
+		if readingOnly {
+			return threadquery.ErrInvalidQuery
+		}
 		if closed {
 			return ErrThreadUpdateInvalidated
 		}
@@ -283,6 +287,18 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 		return ThreadUpdate{}, false
 	}
 	interest, reading := subscription.windows[update.ThreadID.String()]
+	if subscription.readingOnly {
+		if !reading || update.ViewVersion <= interest.version {
+			return ThreadUpdate{}, false
+		}
+		if update.ItemOrder != nil {
+			subscription.finishLocked(ErrThreadUpdateInvalidated)
+			return ThreadUpdate{}, false
+		}
+		update.ReadingChanged = update.Context != nil || update.Goal != nil || update.ParentEvents != nil || update.Queue != nil || update.Interactions != nil || update.RestoredInputs != nil || update.Turns != nil
+		update.Context, update.Goal, update.ParentEvents, update.Queue, update.Interactions, update.RestoredInputs, update.Turns, update.ToolCallPreviews = nil, nil, nil, nil, nil, nil, nil, nil
+		update.Facts.Failure, update.Facts.Cancellation = nil, nil
+	}
 	items := update.Items
 	reordered := update.ItemOrder != nil
 	update.Items = nil
@@ -382,6 +398,10 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 		}
 	}
 	if len(interest.items) > threadDisplayPageItems*threadDisplayPages {
+		if subscription.readingOnly {
+			subscription.finishLocked(ErrThreadUpdateInvalidated)
+			return ThreadUpdate{}, false
+		}
 		return subscription.replaceWindow(actor, update, interest)
 	}
 	if update.Turns != nil {

@@ -85,6 +85,7 @@ type ThreadRuntimeFacts struct {
 // A batch may span several actor versions when ordinary growth is coalesced.
 type ThreadUpdate struct {
 	canonicalLeaf    string
+	ReadingChanged   bool                                      `json:"reading_changed,omitempty"`
 	ReadingLeaf      string                                    `json:"reading_leaf,omitempty"`
 	Window           *ThreadComponent[*ThreadWindowSnapshot]   `json:"window,omitempty"`
 	ThreadID         identity.ThreadID                         `json:"thread_id"`
@@ -118,6 +119,7 @@ type ThreadUpdateSubscription struct {
 	service     *threadRuntimeService
 	windowed    bool
 	factsOnly   bool
+	readingOnly bool
 	authorized  map[string]bool
 	windows     map[string]threadWindowInterest
 	windowReads map[string]*windowReadRequest

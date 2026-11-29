@@ -2020,6 +2020,11 @@ field ThreadReadingNode.ToolCount int tag="json:\"tool_count,omitempty\""
 field ThreadReadingNode.FailureCount int tag="json:\"failure_count,omitempty\""
 field ThreadReadingNode.Tool *github.com/floegence/floret/v7/runtime.ThreadReadingTool tag="json:\"tool,omitempty\""
 field ThreadReadingNode.Item *github.com/floegence/floret/v7/runtime.ThreadReadingMessage tag="json:\"item,omitempty\""
+type ThreadReadingObservation struct
+field ThreadReadingObservation.Committed github.com/floegence/floret/v7/runtime.ThreadReadingOpening tag="json:\"committed\""
+field ThreadReadingObservation.ViewVersion uint64 tag="json:\"view_version\""
+field ThreadReadingObservation.Drafts []github.com/floegence/floret/v7/runtime.ThreadItem tag="json:\"drafts\""
+type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
 field ThreadReadingOpening.Page github.com/floegence/floret/v7/runtime.ThreadReadingPage tag="json:\"page\""
@@ -2275,6 +2280,7 @@ const ThreadTurnFailureStorage github.com/floegence/floret/v7/runtime.ThreadTurn
 const ThreadTurnFailureToolArgumentCorrectionExhausted github.com/floegence/floret/v7/runtime.ThreadTurnFailureReason = "tool_argument_correction_exhausted"
 const ThreadTurnFailureToolDispatch github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "tool_dispatch"
 type ThreadUpdate struct
+field ThreadUpdate.ReadingChanged bool tag="json:\"reading_changed,omitempty\""
 field ThreadUpdate.ReadingLeaf string tag="json:\"reading_leaf,omitempty\""
 field ThreadUpdate.Window *github.com/floegence/floret/v7/runtime.ThreadComponent[*github.com/floegence/floret/v7/runtime.ThreadWindowSnapshot] tag="json:\"window,omitempty\""
 field ThreadUpdate.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""

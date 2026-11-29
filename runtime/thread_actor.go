@@ -24,6 +24,8 @@ type threadRuntimeState struct {
 	canonical             *threadCanonicalProjection
 	sourceWindow          *threadSourceProjection
 	observedItemIDs       map[string]bool
+	readingDrafts         map[string]int
+	readingDraftsMoved    bool
 	summaryIndexed        bool
 	summaryPreviewIndex   int
 	summaryTimeIndex      int
@@ -92,6 +94,8 @@ func (runtime *threadRuntimeState) releaseDeletedState() {
 	runtime.canonical = nil
 	runtime.sourceWindow = nil
 	runtime.observedItemIDs = nil
+	runtime.readingDrafts = nil
+	runtime.readingDraftsMoved = false
 	runtime.summaryIndexed = false
 	runtime.summaryPreviewIndex = 0
 	runtime.summaryTimeIndex = 0
@@ -208,6 +212,7 @@ func (runtime *threadRuntimeState) applyLocked(ctx context.Context, mutate func(
 	waitBefore := waitCondition(&runtime.state.view)
 	runtime.mutations = threadMutations{}
 	err := mutate()
+	runtime.updateReadingDrafts()
 	runtime.refreshSummaryPositions()
 	runtime.refreshAttention()
 	if runtime.service != nil {
@@ -705,6 +710,7 @@ func (runtime *threadRuntimeState) ensureItemIndex() {
 	runtime.indexedItems = len(runtime.state.view.Items)
 }
 func (runtime *threadRuntimeState) invalidateItemIndex() {
+	runtime.readingDraftsMoved = len(runtime.readingDrafts) > 0
 	runtime.itemIndex = nil
 	runtime.interactionItems = nil
 	runtime.indexedItems = 0
