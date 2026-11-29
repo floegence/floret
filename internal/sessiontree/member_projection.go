@@ -46,6 +46,22 @@ func memberTextPreview(journal *member.Journal, event member.EntryEvent, field s
 	return f, err
 }
 
+func publishMemberSummary(journal *member.Journal, id string) error {
+	event, err := journal.Entry(id)
+	if err != nil {
+		return err
+	}
+	facts, err := memberTextPreview(journal, event, "content")
+	if err != nil || !facts.NonSpace {
+		return errors.Join(ErrAuthorityCorrupt, err)
+	}
+	text := facts.Summary
+	if !facts.SummaryHasTail {
+		text = strings.TrimRightFunc(text, unicode.IsSpace)
+	}
+	return journal.SetSummarySource(id, text)
+}
+
 func materializeMemberWindow(journal *member.Journal, leaf string, sources []PathMetadata, fields func(PathMetadata, bool) []string, previews bool) (PathProjectionPage, error) {
 	selectFields := projectionBodyFields(sources, fields)
 	textFacts := map[string]map[string]CanonicalTextFacts{}
@@ -120,23 +136,12 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 	}
 	if options.Summary {
 		result.Summary = &WindowSummary{}
-		event, present, err := journal.SummarySource()
+		text, at, err := journal.SummaryPreview()
 		if err != nil {
 			return result, err
 		}
-		if present {
-			facts, err := memberTextPreview(journal, event, "content")
-			if err != nil {
-				return result, err
-			}
-			if !facts.NonSpace {
-				return result, ErrAuthorityCorrupt
-			}
-			text := facts.Summary
-			if !facts.SummaryHasTail {
-				text = strings.TrimRightFunc(text, unicode.IsSpace)
-			}
-			result.Summary = &WindowSummary{Text: text, CreatedAt: time.Unix(0, event.At).UTC()}
+		if text != "" {
+			result.Summary = &WindowSummary{Text: text, CreatedAt: time.Unix(0, at).UTC()}
 		}
 	}
 	if !options.SummaryOnly && !options.ReadingTail {

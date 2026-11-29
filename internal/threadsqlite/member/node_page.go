@@ -63,6 +63,7 @@ type ReadingNode struct {
 	Role, Turn, Run, Tool, Status             string
 	ToolCount, FailureCount                   int
 	Summary                                   []byte
+	TextHead                                  []byte
 }
 
 func (journal *Journal) ReadingGeneration() (int64, error) {
@@ -114,7 +115,7 @@ func (journal *Journal) PageSources(nodes []ReadingNode) (map[int64]EntryEvent, 
 	}
 	var positions []int64
 	for _, node := range nodes {
-		if node.Kind == "item" && node.Role != "tool" {
+		if node.Kind == "item" && node.Role != "tool" && node.TextHead == nil {
 			positions = append(positions, node.FirstSeq)
 		}
 	}
@@ -203,7 +204,7 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 		where += ` AND (first_seq,position,node_kind,item_id)` + comparison + `(?,?,?,?)`
 		args = append(args, seq, position, anchor.Kind, anchor.ID)
 	}
-	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary FROM `+table+` INDEXED BY `+index+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary,reading_text FROM `+table+` INDEXED BY `+index+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -216,7 +217,7 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 			break
 		}
 		var node ReadingNode
-		if err := rows.Scan(&node.Kind, &node.ID, &node.Position, &node.FirstSeq, &node.LastSeq, &node.Revision, &node.At, &node.Role, &node.Turn, &node.Run, &node.Tool, &node.Status, &node.ToolCount, &node.FailureCount, &node.FinalDepth, &node.Summary); err != nil {
+		if err := rows.Scan(&node.Kind, &node.ID, &node.Position, &node.FirstSeq, &node.LastSeq, &node.Revision, &node.At, &node.Role, &node.Turn, &node.Run, &node.Tool, &node.Status, &node.ToolCount, &node.FailureCount, &node.FinalDepth, &node.Summary, &node.TextHead); err != nil {
 			return nil, false, err
 		}
 		nodes = append(nodes, node)

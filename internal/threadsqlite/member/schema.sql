@@ -6,6 +6,7 @@ CREATE TABLE floret_thread_header (
   format INTEGER NOT NULL CHECK (format = 6),
   leaf_seq INTEGER REFERENCES history_events(seq),
   summary_seq INTEGER REFERENCES history_events(seq),
+  summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
   queue_valid INTEGER NOT NULL DEFAULT 1 CHECK(queue_valid IN (0,1)),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
@@ -161,12 +162,25 @@ CREATE TABLE read_items (
   tool_count INTEGER NOT NULL DEFAULT 0 CHECK(tool_count >= 0),
   failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count BETWEEN 0 AND tool_count),
   summary BLOB NOT NULL CHECK (length(summary) <= 8192),
+  reading_text BLOB CHECK(reading_text IS NULL OR (view_kind='node' AND node_kind='item' AND role IN ('assistant','user'))),
   CHECK((view_kind='pending') = (node_kind='pending')),
   CHECK(view_kind='node' OR (node_kind IN ('item','pending') AND parent_key='')),
   CHECK((node_kind IN ('process','sequence')) = (end_position IS NOT NULL)),
   CHECK(node_kind NOT IN ('process','sequence') OR (fold_flags=0 AND turn_id IS NOT NULL AND run_id IS NOT NULL)),
   PRIMARY KEY (generation, view_kind, parent_key, first_seq, position, node_kind, item_id),
   UNIQUE (generation, view_kind, node_kind, item_id)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE read_text_ranges (
+  item_id TEXT NOT NULL,
+  field TEXT NOT NULL CHECK(field IN ('content','sources')),
+  start_byte INTEGER NOT NULL CHECK(start_byte>=0),
+  end_byte INTEGER NOT NULL CHECK(end_byte>start_byte),
+  packed BLOB,
+  body_ref BLOB,
+  checksum BLOB NOT NULL CHECK(length(checksum)=32),
+  CHECK((packed IS NULL) != (body_ref IS NULL)),
+  CHECK(field!='content' OR packed IS NULL OR (length(packed)=end_byte-start_byte AND length(packed)<=8192)),
+  PRIMARY KEY(item_id,field,start_byte)
 ) STRICT, WITHOUT ROWID;
 CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, position) WHERE node_kind='item';
 CREATE INDEX read_visible_position ON read_items(generation,position) WHERE view_kind='node' AND node_kind='item' AND fold_flags=0;

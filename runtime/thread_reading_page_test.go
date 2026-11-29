@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/citation"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/storage"
@@ -216,5 +217,54 @@ func TestReadingPageWithLargeAdmittedContext(t *testing.T) {
 	input.Generation++
 	if _, err = reader.ReadMessageDetails(ctx, scope, input); !errors.Is(err, threadquery.ErrCursorInvalid) {
 		t.Fatal("replaced generation", err)
+	}
+}
+
+func TestReadingPageFragmentCitationOffsetsAndDigest(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(root, "store.sqlite")), DeferExecution: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const thread identity.ThreadID = "citations"
+	if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: thread.String()}); err != nil {
+		t.Fatal(err)
+	}
+	reader := service.(ThreadReadingPageReader)
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
+	for index, title := range []string{"first", strings.Repeat("資料", 1024)} {
+		start, end := 0, 1
+		source := citation.Source{Title: title, URL: "https://example.com", StartIndex: &start, EndIndex: &end}
+		entry := sessiontree.Entry{ID: fmt.Sprint(index), ThreadID: thread.String(), TurnID: "turn", RunID: "run", Type: sessiontree.EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "🌸中", ContentSourceID: "answer", Sources: []citation.Source{source}}}
+		if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		page, err := reader.ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: thread, Limit: 1, Direction: ThreadWindowBefore})
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Item == nil {
+			t.Fatal("citation page", err)
+		}
+		node := page.Nodes[0]
+		if index == 0 {
+			if node.Item.Deferred != nil || len(node.Item.Sources) != 1 || *node.Item.Sources[0].EndIndex != 1 {
+				t.Fatal("small citation", node.Item)
+			}
+			continue
+		}
+		if node.Item.Deferred == nil || node.Item.Deferred.Sources != 2 || len(node.Item.Sources) != 0 || node.Item.Text != "🌸中🌸中" {
+			t.Fatal("large citations", node.Item)
+		}
+		details, err := reader.ReadMessageDetails(ctx, scope, ThreadReadingDetailsInput{ThreadID: thread, ItemID: node.Key.ID, Generation: page.Generation, Revision: node.Revision, SHA256: node.Item.Deferred.SHA256})
+		if err != nil || len(details.Sources) != 2 || *details.Sources[1].StartIndex != 2 || *details.Sources[1].EndIndex != 3 || details.Sources[1].Title != title {
+			t.Fatal("exact citations", err)
+		}
 	}
 }

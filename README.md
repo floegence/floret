@@ -1425,6 +1425,13 @@ report bodies and tool details are not part of a reading page. Every read,
 including cursor continuation and exact location, requires a fresh
 `threadquery.Scope`. Disclosure and scroll position belong to the client.
 
+At commit time the member records the exact visible text extent and citation
+positions of each assistant response. Pinned text reads seek directly to the
+requested UTF-8 range. User messages carry their short text or body locator
+and a bounded attribute descriptor in the reading node. The sidebar preview
+is published with its source. Opening these views does not need the original
+attachment metadata, a completed tool result, or earlier response fragments.
+
 Hosts may observe Floret's product-neutral startup phases without reading
 physical records:
 

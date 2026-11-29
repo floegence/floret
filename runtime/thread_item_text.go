@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/threadquery"
 )
 
@@ -90,7 +91,21 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 	}
 	text := ""
 	if input.OffsetBytes < through {
-		text, err = service.readItemTextRange(ctx, input.ThreadID.String(), item, input.OffsetBytes, min(limit, through-input.OffsetBytes))
+		size := min(limit, through-input.OffsetBytes)
+		if item.indexedText {
+			reader, ok := service.host.store.repo.(interface {
+				ReadIndexedTextRange(context.Context, string, string, member.NodeVersion, int, int) (string, error)
+			})
+			if !ok || input.Reading == nil {
+				return empty, ErrUnsupportedStoreCapability
+			}
+			text, err = reader.ReadIndexedTextRange(ctx, input.ThreadID.String(), item.ID, *input.Reading.memberVersion(), input.OffsetBytes, size)
+			if err != nil {
+				return empty, activityReadError(err)
+			}
+		} else {
+			text, err = service.readItemTextRange(ctx, input.ThreadID.String(), item, input.OffsetBytes, size)
+		}
 		if err != nil {
 			return empty, err
 		}
@@ -123,7 +138,7 @@ func (service *threadRuntimeService) itemTextSource(ctx context.Context, scope t
 		return ThreadItem{}, threadquery.ErrInvalidQuery
 	}
 	key := ThreadReadingKey{Kind: ThreadReadingItem, ID: input.ItemID}
-	source, _, err := service.readingSource(ctx, scope, ThreadReadingPageInput{ThreadID: input.ThreadID, Parent: version.Parent, Generation: version.Generation, StartAt: &key, Direction: ThreadWindowAfter, Limit: 1})
+	source, _, err := service.readingSource(ctx, scope, ThreadReadingPageInput{ThreadID: input.ThreadID, Parent: version.Parent, Generation: version.Generation, StartAt: &key, Direction: ThreadWindowAfter, Limit: 1}, false)
 	if err != nil {
 		return ThreadItem{}, err
 	}

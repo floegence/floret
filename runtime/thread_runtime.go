@@ -364,6 +364,7 @@ type ThreadItem struct {
 	activitySummary  *ThreadActivitySummary
 	activityRevision uint64
 	textOmitted      bool
+	indexedText      bool
 	livePreview      string
 	liveBody         outputbody.Reader
 	textBytes        int

@@ -1,0 +1,113 @@
+package sessiontree
+
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+)
+
+func TestReadingPageWorkIndependentOfOutputFragments(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	for _, count := range []int{1, 64} {
+		thread := fmt.Sprintf("fragments-%d", count)
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+			t.Fatal(err)
+		}
+		for ordinal := range count {
+			entry := Entry{ID: fmt.Sprint(ordinal), ThreadID: thread, TurnID: "turn", RunID: "run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: strings.Repeat("🌸", 2048/count), ContentSourceID: "answer"}}
+			if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: thread, Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "answer" || len(page.Entries) != 0 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Bytes != 8192 {
+			t.Fatalf("%d fragments, %d timeline sources decoded for one visible answer: %v", count, len(page.Entries), err)
+		}
+	}
+}
+
+func TestPinnedTextSeeksPastUnrelatedCorruptBlock(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for ordinal := range 40 {
+		entry := Entry{ID: fmt.Sprint(ordinal), ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: strings.Repeat("🌸", 256), ContentSourceID: "answer"}}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE read_text_ranges SET checksum=zeroblob(32) WHERE item_id='answer' AND start_byte=0`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(page.Nodes) != 1 {
+		t.Fatal("root page read an off-screen block", err)
+	}
+	pin := member.NodeVersion{Generation: page.Generation, Revision: page.Nodes[0].Revision}
+	text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-8, 7)
+	if err != nil || text != "🌸" {
+		t.Fatal("tail read", text, err)
+	}
+	if _, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 0, 8); err == nil {
+		t.Fatal("corrupt selected block returned as text")
+	}
+}
+
+func TestReadingQuestionAndSummarySkipLargeAttributes(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	_, _, err := repo.CreateThreadWithInitialEntry(ctx, ThreadMeta{ID: "thread"}, Entry{ID: "question", ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "short question", Context: []session.MessageContextItem{{Kind: "document", Title: "Reference", Text: strings.Repeat("large context ", 4096)}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		res, err := tx.Exec(`UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq IN (SELECT seq FROM history_events WHERE scope_key='body:entry:user_message:entry_data')`)
+		if err != nil {
+			return err
+		}
+		if count, _ := res.RowsAffected(); count < 1 {
+			return fmt.Errorf("missing attribute body")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fields := func(PathMetadata, bool) []string { return nil }
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1}, fields)
+	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Text != "short question" {
+		t.Fatalf("question: %v", err)
+	}
+	window, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Summary: true, Limit: 1}, fields)
+	if err != nil || window.Summary == nil || window.Summary.Text != "short question" {
+		t.Fatalf("summary: %v", err)
+	}
+	if _, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1, Details: true}, fields); err == nil {
+		t.Fatal("damaged requested attributes were accepted")
+	}
+}

@@ -260,7 +260,7 @@ func (service *threadRuntimeService) ReadMessageDetails(ctx context.Context, sco
 	return result, nil
 }
 
-func (service *threadRuntimeService) readingSource(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput) (sessiontree.ReadingPage, string, error) {
+func (service *threadRuntimeService) readingSource(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details bool) (sessiontree.ReadingPage, string, error) {
 	if err := service.authorizeBodyRead(ctx, scope, input.ThreadID); err != nil {
 		return sessiontree.ReadingPage{}, "", err
 	}
@@ -273,6 +273,7 @@ func (service *threadRuntimeService) readingSource(ctx context.Context, scope th
 	}
 	options := sessiontree.ReadingPageOptions{ThreadID: input.ThreadID.String(), Parent: member.NodeKey{Kind: string(input.Parent.Kind), ID: input.Parent.ID}, Generation: input.Generation, Before: input.Direction == ThreadWindowBefore, Limit: input.Limit}
 	digest := sessiontree.QueryScopeDigest(scope)
+	options.Details = details
 	if service.host.enableParentEvents {
 		digest += ":receipts"
 	}
@@ -322,6 +323,9 @@ func readingItems(ctx context.Context, source sessiontree.ReadingPage) (*threadI
 }
 
 func committedReadingItem(items *threadItemProjection, row sessiontree.ReadingPageNode, leaf string) (ThreadItem, error) {
+	if text := row.Text; text != nil {
+		return ThreadItem{ID: row.ID, Kind: ThreadItemKind(row.Role), TurnID: identity.TurnID(row.Turn), RunID: identity.RunID(row.Run), CanonicalOrdinal: uint64(row.Depth), Text: text.Text, indexedText: true, textOmitted: len(text.Text) < text.Bytes, textBytes: text.Bytes, OutputStartedAt: text.Started, OutputEndedAt: text.Ended, Sources: runtimeSourceRefs(text.Sources), Attachments: runtimeMessageAttachments(text.User.Attachments), References: runtimeMessageReferences(text.User.References), Context: runtimeMessageContext(text.User.Context)}, nil
+	}
 	index, found := items.presentationIndex[row.ID]
 	if !found || items.hiddenItems[index] {
 		return ThreadItem{}, ErrAuthorityCorrupt
@@ -337,7 +341,7 @@ func committedReadingItem(items *threadItemProjection, row sessiontree.ReadingPa
 }
 
 func (service *threadRuntimeService) readPage(ctx context.Context, scope threadquery.Scope, input ThreadReadingPageInput, details *ThreadReadingDetailsInput) (ThreadReadingPage, error) {
-	source, digest, err := service.readingSource(ctx, scope, input)
+	source, digest, err := service.readingSource(ctx, scope, input, details != nil)
 	if err != nil {
 		return ThreadReadingPage{}, err
 	}
@@ -381,6 +385,12 @@ func (service *threadRuntimeService) readPage(ctx context.Context, scope threadq
 				ref, err := readingDetailsRef(attributes)
 				if err != nil {
 					return ThreadReadingPage{}, err
+				}
+				if text := row.Text; text != nil && text.DetailsHash != "" {
+					if details != nil && (ref == nil || ref.SHA256 != text.DetailsHash) {
+						return ThreadReadingPage{}, ErrAuthorityCorrupt
+					}
+					ref = &ThreadReadingDetailsRef{SHA256: text.DetailsHash, Sources: text.SourceCount, Attachments: text.Attachments, References: text.References, Context: text.Context}
 				}
 				if details != nil {
 					if ref == nil || ref.SHA256 != details.SHA256 {

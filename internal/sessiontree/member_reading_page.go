@@ -20,11 +20,13 @@ type ReadingPageOptions struct {
 	Generation int64
 	Before     bool
 	Inclusive  bool
+	Details    bool
 	Limit      int
 }
 
 type ReadingPageNode struct {
 	member.ReadingNode
+	Text       *ReadingText
 	Compaction *ReadingCompaction
 	Receipt    *ParentEventRecord
 	Depth      int64
@@ -209,8 +211,17 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 			if node.Role == "tool" {
 				continue
 			}
+			if node.TextHead != nil {
+				if err := readIndexedText(journal, out, input.Details); err != nil {
+					return err
+				}
+				continue
+			}
 			first, found := bySeq[node.FirstSeq]
 			if !found || first.RawHash != out.Detail.Hash || first.TurnID != node.Turn || first.RunID != node.Run {
+				return ErrAuthorityCorrupt
+			}
+			if node.Role == "user" || node.Role == "assistant" && first.Type == EntryAssistantMessage && first.Message.Kind != "control_signal" {
 				return ErrAuthorityCorrupt
 			}
 			out.Depth = first.PathDepth
@@ -219,7 +230,7 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			for _, group := range groups {
-				needed := group.Kind == "output" && node.Role == "assistant" && group.ID == node.ID && node.LastSeq != node.FirstSeq || group.Kind == "steering" && node.Role == "steering" || node.Role == "interaction" && (group.Kind == "interaction" || group.Kind == "input_batch" || group.Kind == "tool")
+				needed := group.Kind == "steering" && node.Role == "steering" || node.Role == "interaction" && (group.Kind == "interaction" || group.Kind == "input_batch" || group.Kind == "tool")
 				if !needed {
 					continue
 				}

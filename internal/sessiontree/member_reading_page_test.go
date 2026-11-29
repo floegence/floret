@@ -71,13 +71,13 @@ func TestMemberReadingPageAtPublishedGeneration(t *testing.T) {
 	input := ReadingPageOptions{ThreadID: "thread", Limit: 1}
 	fields := func(source PathMetadata, _ bool) []string { return []string{"content"} }
 	page, err := repo.ReadNodePage(ctx, input, fields)
-	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != first.ID || page.Generation < 1 || len(page.Entries) != 1 || page.Entries[0].Entry.Message.Content != first.Message.Content {
+	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != first.ID || page.Generation < 1 || len(page.Entries) != 0 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Text != first.Message.Content {
 		t.Fatalf("first page: %+v, %v", page, err)
 	}
 	appendMessage("new append")
 	input.Anchor, input.Generation = &member.NodeKey{Kind: "item", ID: first.ID}, page.Generation
 	page, err = repo.ReadNodePage(ctx, input, fields)
-	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != second.ID || len(page.Entries) != 1 || page.Entries[0].Entry.Message.Content != "" || page.Entries[0].Entry.ProjectedText["content"].Bytes != len(second.Message.Content) {
+	if err != nil || len(page.Nodes) != 1 || !page.HasMore || page.Nodes[0].ID != second.ID || len(page.Entries) != 0 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Text != "" || page.Nodes[0].Text.Bytes != len(second.Message.Content) {
 		t.Fatalf("continuation: %+v, %v", page, err)
 	}
 	if err := repo.prepareMemberQuery(ctx, "thread", true); err != nil {
@@ -228,7 +228,7 @@ func TestMemberReadingIntermediateOwnership(t *testing.T) {
 		}
 		input.Parent = page.Nodes[1].NodeKey
 		child, err := repo.ReadNodePage(ctx, input, fields)
-		if err != nil || len(child.Nodes) != 1 || child.Nodes[0].Role != "assistant" || len(child.Entries) != 1 || child.Entries[0].Entry.Message.Content != "intermediate" {
+		if err != nil || len(child.Nodes) != 1 || child.Nodes[0].Role != "assistant" || len(child.Entries) != 0 || child.Nodes[0].Text == nil || child.Nodes[0].Text.Text != "intermediate" {
 			t.Fatal("confirmed intermediate", child, err)
 		}
 	}
