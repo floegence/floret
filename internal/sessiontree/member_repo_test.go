@@ -723,13 +723,26 @@ func TestMemberGoalSourcesIgnoreSupersededChanges(t *testing.T) {
 	if err != nil || page.Facts.Goal == nil || page.Facts.Goal.Text != "base" || page.Facts.Goal.Version != 2 {
 		t.Fatalf("cold branch goal = %+v, %v", page.Facts.Goal, err)
 	}
+	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	goal, err := repo.ReadPublishedGoal(ctx, "thread", opening.Generation, *opening.Header.Goal)
+	if err != nil || goal.Text != "base" || goal.Version != 2 {
+		t.Fatalf("selected goal = %+v, %v", goal, err)
+	}
+	for _, wrong := range []ReadingGoal{{Version: 2, Status: "active", EntryID: "other"}, {Version: 3, Status: "active", EntryID: "base"}, {Version: 2, Status: "completed", EntryID: "base"}} {
+		if _, err := repo.ReadPublishedGoal(ctx, "thread", opening.Generation, wrong); !errors.Is(err, spi.ErrConflict) {
+			t.Fatalf("accepted superseded goal %+v: %v", wrong, err)
+		}
+	}
 	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='base'`)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
-	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	opening, err = repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
 	if err != nil || opening.Header == nil || opening.Header.Goal == nil || *opening.Header.Goal != (ReadingGoal{Version: 2, Status: "active", EntryID: "base"}) {
 		t.Fatalf("opening read historical goal content: %+v, %v", opening.Header, err)
 	}

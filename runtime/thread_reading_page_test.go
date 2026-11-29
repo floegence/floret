@@ -59,6 +59,12 @@ func TestReadingPageEncodedBudgetAndContinuation(t *testing.T) {
 			if err != nil || len(raw) > 64<<10 || len(page.Nodes) == 0 || len(page.Nodes) >= 40 {
 				t.Fatalf("budget: nodes=%d bytes=%d err=%v", len(page.Nodes), len(raw), err)
 			}
+			if len(page.Nodes) > 1 {
+				page, err = page.Retain(len(page.Nodes) - 1)
+				if err != nil || page.Next == nil {
+					t.Fatal("missing retained page continuation", err)
+				}
+			}
 			start := consumed
 			if direction == ThreadWindowBefore {
 				start = total - consumed - len(page.Nodes)

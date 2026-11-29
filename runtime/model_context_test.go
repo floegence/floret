@@ -11,13 +11,25 @@ import (
 	"time"
 
 	"github.com/floegence/floret/v7/florettest"
+	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage"
+	"github.com/floegence/floret/v7/threadquery"
 	"github.com/floegence/floret/v7/tools"
 )
 
 func TestModelContextRefreshAfterToolAndRestart(t *testing.T) {
+	for _, member := range []bool{false, true} {
+		name := "sqlite"
+		if member {
+			name = "thread-sqlite"
+		}
+		t.Run(name, func(t *testing.T) { testModelContextRefreshAfterToolAndRestart(t, member) })
+	}
+}
+
+func testModelContextRefreshAfterToolAndRestart(t *testing.T, member bool) {
 	done := florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "done"}, {Type: provider.EventDone, Reason: "stop"}}}
 	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "scripted", StateCompatibilityKey: "test:scripted:v1"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported}, florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "read", Name: "read", Args: `{}`}}}, {Type: provider.EventDone, Reason: "tool_calls"}}}, done, done)
 	var revision atomic.Int32
@@ -43,7 +55,11 @@ func TestModelContextRefreshAfterToolAndRestart(t *testing.T) {
 	}
 	db := t.TempDir() + "/snapshot.sqlite"
 	open := func() (*Host, ThreadService) {
-		host, err := Open(t.Context(), Options{Storage: storage.SQLite(db)})
+		source := storage.SQLite(db)
+		if member {
+			source = storage.ThreadSQLite(db)
+		}
+		host, err := Open(t.Context(), Options{Storage: source})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,6 +113,9 @@ func TestModelContextRefreshAfterToolAndRestart(t *testing.T) {
 	if err != nil || current.ModelContext == nil || current.ModelContext.UsedByRequestID == "" {
 		t.Fatalf("context=%+v err=%v", current.ModelContext, err)
 	}
+	if member {
+		assertPublishedModelContext(t, service, created.ThreadID, current.ModelContext)
+	}
 	if current.ContextUsage == nil || current.ContextUsage.Estimate == nil || current.ContextUsage.Estimate.RequestEstimate.Breakdown.Details == nil {
 		t.Fatal("request-scoped attribution missing from canonical read")
 	}
@@ -139,6 +158,39 @@ func TestModelContextRefreshAfterToolAndRestart(t *testing.T) {
 	}
 	if updates != 1 {
 		t.Fatalf("restart duplicated unchanged snapshot: %d", updates)
+	}
+}
+
+func assertPublishedModelContext(t *testing.T, service ThreadService, thread identity.ThreadID, expected *ThreadModelContext) {
+	t.Helper()
+	scope := threadquery.Scope{Authority: "editor", ThreadIDs: []identity.ThreadID{thread}}
+	opening, err := service.(ThreadReadingOpener).OpenThread(t.Context(), scope, thread, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := service.(ThreadReadingControlReader)
+	model, err := selected.ReadPublishedModelContext(t.Context(), scope, thread, opening.Page.Generation, opening.ModelContextEntryID)
+	expectedWire, encodeErr := json.Marshal(expected)
+	if err != nil || encodeErr != nil {
+		t.Fatal(err, encodeErr)
+	}
+	actualWire, err := json.Marshal(model)
+	if err != nil || !bytes.Equal(actualWire, expectedWire) {
+		t.Fatalf("model editor differs from canonical projection: got %s, expected %s, %v", actualWire, expectedWire, err)
+	}
+	for _, probe := range []struct {
+		id         identity.ThreadID
+		generation int64
+		entry      string
+		err        error
+	}{
+		{thread, opening.Page.Generation, "stale", threadquery.ErrCursorInvalid},
+		{thread, opening.Page.Generation + 1, opening.ModelContextEntryID, threadquery.ErrCursorInvalid},
+		{"other", opening.Page.Generation, opening.ModelContextEntryID, threadquery.ErrRecordUnavailable},
+	} {
+		if value, err := selected.ReadPublishedModelContext(t.Context(), scope, probe.id, probe.generation, probe.entry); value != nil || !errors.Is(err, probe.err) {
+			t.Fatalf("model source %s: %+v %v", probe.entry, value, err)
+		}
 	}
 }
 

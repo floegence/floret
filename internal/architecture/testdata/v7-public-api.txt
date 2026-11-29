@@ -1957,6 +1957,7 @@ field ThreadReadingCompactionFacts.Phase string tag="json:\"phase\""
 field ThreadReadingCompactionFacts.Status string tag="json:\"status\""
 field ThreadReadingCompactionFacts.TokensBefore int64 tag="json:\"tokens_before,omitempty\""
 field ThreadReadingCompactionFacts.TokensAfterEstimate int64 tag="json:\"tokens_after_estimate,omitempty\""
+type ThreadReadingControlReader interface interface{ReadPublishedGoal(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int64, github.com/floegence/floret/v7/runtime.ThreadReadingGoal) (*github.com/floegence/floret/v7/runtime.ThreadGoal, error); ReadPublishedModelContext(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int64, string) (*github.com/floegence/floret/v7/runtime.ThreadModelContext, error)}
 type ThreadReadingCursor struct
 field ThreadReadingCursor.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadReadingCursor.Generation int64 tag="json:\"generation\""
@@ -2066,6 +2067,7 @@ field ThreadReadingPage.Parent github.com/floegence/floret/v7/runtime.ThreadRead
 field ThreadReadingPage.Nodes []github.com/floegence/floret/v7/runtime.ThreadReadingNode tag="json:\"nodes\""
 field ThreadReadingPage.Turns map[github.com/floegence/floret/v7/identity.TurnID]*github.com/floegence/floret/v7/runtime.ThreadReadingTurn tag="json:\"turns,omitempty\""
 field ThreadReadingPage.Next *github.com/floegence/floret/v7/runtime.ThreadReadingCursor tag="json:\"next,omitempty\""
+method ThreadReadingPage.Retain func(count int) (github.com/floegence/floret/v7/runtime.ThreadReadingPage, error)
 type ThreadReadingPageInput struct
 field ThreadReadingPageInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadReadingPageInput.Parent github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"parent\""

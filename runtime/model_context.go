@@ -104,6 +104,12 @@ func (service *threadRuntimeService) modelContextFromHistory(ctx context.Context
 			return nil, ErrAuthorityCorrupt
 		}
 		changed, removed := session.ModelContextChanges(current, next)
+		if len(changed) == 0 {
+			changed = nil
+		}
+		if len(removed) == 0 {
+			removed = nil
+		}
 		out = &ThreadModelContext{Snapshot: *runtimeModelContext(next), EntryID: entry.ID, PathDepth: entry.PathDepth, TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID), UpdatedAt: entry.CreatedAt, ChangedKeys: changed, RemovedKeys: removed}
 		current = next
 	}

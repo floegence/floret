@@ -194,6 +194,8 @@ func readingTurn(facts sessiontree.ReadingTurn) (*ThreadReadingTurn, error) {
 }
 
 type ThreadReadingPage struct {
+	scope      string
+	before     bool
 	ThreadID   identity.ThreadID                      `json:"thread_id"`
 	LeafID     string                                 `json:"leaf_id"`
 	Generation int64                                  `json:"generation"`
@@ -201,6 +203,37 @@ type ThreadReadingPage struct {
 	Nodes      []ThreadReadingNode                    `json:"nodes"`
 	Turns      map[identity.TurnID]*ThreadReadingTurn `json:"turns,omitempty"`
 	Next       *ThreadReadingCursor                   `json:"next,omitempty"`
+}
+
+// Retain returns the nearest count siblings in this read's direction. A host
+// can enforce its own projection budget without querying or signing another page.
+func (page ThreadReadingPage) Retain(count int) (ThreadReadingPage, error) {
+	if count < 0 || count > len(page.Nodes) || count == 0 && len(page.Nodes) > 0 {
+		return ThreadReadingPage{}, threadquery.ErrInvalidQuery
+	}
+	if count == len(page.Nodes) {
+		return page, nil
+	}
+	if page.scope == "" {
+		return ThreadReadingPage{}, threadquery.ErrCursorInvalid
+	}
+	var edge ThreadReadingKey
+	if page.before {
+		page.Nodes = page.Nodes[len(page.Nodes)-count:]
+		edge = page.Nodes[0].Key
+	} else {
+		page.Nodes = page.Nodes[:count:count]
+		edge = page.Nodes[count-1].Key
+	}
+	turns := make(map[identity.TurnID]*ThreadReadingTurn)
+	for _, node := range page.Nodes {
+		if facts := page.Turns[node.TurnID]; facts != nil {
+			turns[node.TurnID] = facts
+		}
+	}
+	page.Turns = turns
+	page.Next = &ThreadReadingCursor{ThreadID: page.ThreadID, Generation: page.Generation, Parent: page.Parent, Anchor: edge, Scope: page.scope}
+	return page, nil
 }
 
 type ThreadReadingPageReader interface {
@@ -421,6 +454,7 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 }
 
 func boundReadingPage(page ThreadReadingPage, scope string, before, more bool) (ThreadReadingPage, error) {
+	page.scope, page.before = scope, before
 	nodes, turns := page.Nodes, page.Turns
 	page.Turns = nil
 	page.Nodes, page.Next = []ThreadReadingNode{}, nil

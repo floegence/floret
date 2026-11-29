@@ -70,6 +70,11 @@ func readMemberModelSources(ctx context.Context, tx spi.ReadTx, meta ThreadMeta)
 	if err != nil {
 		return result, err
 	}
+	return readSelectedMemberModelSources(ctx, tx, meta, ids)
+}
+
+func readSelectedMemberModelSources(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, ids []string) (ModelContextSources, error) {
+	result := ModelContextSources{LeafID: meta.LeafID}
 	read := func(id string) (Entry, error) { return activeLocatedEntry(ctx, tx, meta, id) }
 	for _, id := range ids {
 		entry, err := read(id)

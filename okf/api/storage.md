@@ -40,6 +40,11 @@ Reading tails require a published head and report a missing publication to the c
 in one member read transaction. Its revision is the read publication revision,
 in the domain of the thread file. The snapshot includes a scalar usage sample,
 counts of queued, restored and pending inputs, and the newest running compaction.
+`ThreadReadingControlReader` resolves the Goal or managed model snapshot selected by
+that opening. Each read checks the thread scope and branch generation. A Goal also
+matches its effective version, status and source. The model reader compares the
+current source ID before loading the current and preceding snapshots used for its
+change list. Stale selections return a cursor conflict.
 `ObserveReading` registers a single-thread subscription at the opening's live
 watermark. Cold registration allocates a subscription. A resident execution
 publishes the positions of uncommitted items as it applies mutations. Opening
