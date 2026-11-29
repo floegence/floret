@@ -171,6 +171,8 @@ CREATE TABLE read_items (
   failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count BETWEEN 0 AND tool_count),
   summary BLOB NOT NULL CHECK (length(summary) <= 8192),
   reading_text BLOB CHECK(reading_text IS NULL OR (view_kind='node' AND node_kind='item' AND role IN ('assistant','user'))),
+  inline_bytes INTEGER NOT NULL DEFAULT 0 CHECK(inline_bytes>=0),
+  page_cost INTEGER GENERATED ALWAYS AS (512+inline_bytes+length(summary)+length(CAST(item_id AS BLOB))+coalesce(length(CAST(turn_id AS BLOB)),0)+coalesce(length(CAST(run_id AS BLOB)),0)+coalesce(length(CAST(tool_name AS BLOB)),0)) VIRTUAL,
   CHECK((view_kind='pending') = (node_kind='pending')),
   CHECK(view_kind='node' OR (node_kind IN ('item','pending') AND parent_key='')),
   CHECK((node_kind IN ('process','sequence')) = (end_position IS NOT NULL)),
@@ -194,8 +196,8 @@ CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, posi
 CREATE INDEX read_visible_position ON read_items(generation,position) WHERE view_kind='node' AND node_kind='item' AND fold_flags=0;
 CREATE INDEX read_event_boundary ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind IN ('compaction','receipt');
 CREATE INDEX read_receipts ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind='receipt';
-CREATE INDEX read_visible_siblings ON read_items(generation,parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND fold_flags=0;
-CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;
+CREATE INDEX read_visible_siblings ON read_items(generation,parent_key,first_seq,position,node_kind,item_id,page_cost) WHERE view_kind='node' AND fold_flags=0;
+CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_seq,position,node_kind,item_id,page_cost) WHERE view_kind='node' AND node_kind!='receipt' AND fold_flags=0;
 CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_current_compaction ON read_items(generation,last_seq,item_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;

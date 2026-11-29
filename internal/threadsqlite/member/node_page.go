@@ -204,18 +204,35 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 		where += ` AND (first_seq,position,node_kind,item_id)` + comparison + `(?,?,?,?)`
 		args = append(args, seq, position, anchor.Kind, anchor.ID)
 	}
-	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary,reading_text FROM `+table+` INDEXED BY `+index+where+` ORDER BY `+order+` LIMIT ?`, append(args, limit+1)...)
+	seek := ` FROM ` + table + ` INDEXED BY ` + index + where + ` ORDER BY ` + order + ` LIMIT ?`
+	costs, err := journal.tx.QueryContext(journal.ctx, `SELECT page_cost`+seek, append(args, limit+1)...)
+	if err != nil {
+		return nil, false, err
+	}
+	const bodyBudget = 52 << 10
+	count, used, more := 0, 0, false
+	for costs.Next() {
+		var cost int
+		if err := costs.Scan(&cost); err != nil {
+			return nil, false, errors.Join(err, costs.Close())
+		}
+		if count == limit || count > 0 && used+cost > bodyBudget {
+			more = true
+			break
+		}
+		used += cost
+		count++
+	}
+	if err := errors.Join(costs.Err(), costs.Close()); err != nil || count == 0 {
+		return nil, false, err
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,coalesce(role,''),coalesce(turn_id,''),coalesce(run_id,''),coalesce(tool_name,''),coalesce(status,''),tool_count,failure_count,coalesce(final_depth,0),summary,reading_text`+seek, append(args, count)...)
 	if err != nil {
 		return nil, false, err
 	}
 	defer rows.Close()
-	nodes := make([]ReadingNode, 0, limit)
-	more := false
+	nodes := make([]ReadingNode, 0, count)
 	for rows.Next() {
-		if len(nodes) == limit {
-			more = true
-			break
-		}
 		var node ReadingNode
 		if err := rows.Scan(&node.Kind, &node.ID, &node.Position, &node.FirstSeq, &node.LastSeq, &node.Revision, &node.At, &node.Role, &node.Turn, &node.Run, &node.Tool, &node.Status, &node.ToolCount, &node.FailureCount, &node.FinalDepth, &node.Summary, &node.TextHead); err != nil {
 			return nil, false, err

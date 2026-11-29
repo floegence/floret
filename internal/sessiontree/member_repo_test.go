@@ -525,6 +525,51 @@ func TestMemberManagedFactsAppendSkipsUnrelatedHistory(t *testing.T) {
 	}
 }
 
+func TestMemberRootPageBudgetsEscapedTextBeforeReadingBodies(t *testing.T) {
+	repo, path := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Repeat("<&>", 1200)
+	for index := range 40 {
+		id := fmt.Sprintf("reply-%02d", index)
+		if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, ContentSourceID: id, Content: text}}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	ref, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, ref, func(tx *sql.Tx) error {
+		result, err := tx.Exec(`UPDATE read_text_ranges SET checksum=zeroblob(32) WHERE item_id='reply-05' AND field='content'`)
+		if err == nil {
+			if count, err := result.RowsAffected(); err != nil || count != 1 {
+				t.Fatalf("invalid fault injection: %d, %v", count, err)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, before := range []bool{false, true} {
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40, Before: before}, func(PathMetadata, bool) []string { return []string{"content"} })
+		if err != nil || !page.HasMore || len(page.Nodes) < 1 || len(page.Nodes) > 3 {
+			t.Fatalf("before=%t nodes=%d more=%t err=%v", before, len(page.Nodes), page.HasMore, err)
+		}
+		for _, node := range page.Nodes {
+			if node.Text == nil || node.Text.Text != text {
+				t.Fatalf("lost selected text for %s", node.ID)
+			}
+		}
+	}
+}
+
 func TestColdReadingTailPublishesFailureAndCancellation(t *testing.T) {
 	ctx := t.Context()
 	repo, path := newTestMemberRepo(t)

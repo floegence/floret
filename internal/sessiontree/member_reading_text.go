@@ -18,6 +18,7 @@ import (
 type readingTextHead struct {
 	User        *readingUserHead `json:"user,omitempty"`
 	Bytes       int              `json:"bytes"`
+	InlineBytes int              `json:"inline_bytes,omitempty"`
 	Runes       int              `json:"runes"`
 	Depth       int64            `json:"depth"`
 	Started     *time.Time       `json:"started,omitempty"`
@@ -112,6 +113,15 @@ func (head *readingTextHead) append(journal *member.Journal, entry Entry) error 
 	}
 	head.Bytes += size
 	head.Runes += runes
+	if head.Bytes <= memberInlineFieldBytes {
+		encoded, err := json.Marshal(text)
+		if err != nil {
+			return err
+		}
+		head.InlineBytes += len(encoded) - 2
+	} else {
+		head.InlineBytes = 0
+	}
 	return nil
 }
 
@@ -120,7 +130,14 @@ func (head readingTextHead) store(journal *member.Journal, item string) error {
 	if err != nil {
 		return err
 	}
-	return journal.SetTextHead(item, raw)
+	inline := head.InlineBytes
+	if head.SourceBytes <= memberInlineFieldBytes {
+		inline += head.SourceBytes
+	}
+	if head.User != nil {
+		inline = len(raw)
+	}
+	return journal.SetTextHead(item, raw, inline)
 }
 
 func updateReadingText(journal *member.Journal, entry Entry, create bool) error {

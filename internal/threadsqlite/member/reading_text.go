@@ -15,11 +15,11 @@ func (journal *Journal) TextHead(item string) ([]byte, error) {
 	return raw, err
 }
 
-func (journal *Journal) SetTextHead(item string, raw []byte) error {
-	if journal.readOnly || len(raw) == 0 {
+func (journal *Journal) SetTextHead(item string, raw []byte, inline int) error {
+	if journal.readOnly || len(raw) == 0 || inline < 0 {
 		return spi.ErrInvalidArgument
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`read_items SET reading_text=? WHERE `+journal.windowScope()+` AND item_id=? AND role IN ('assistant','user')`, raw, item)
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`read_items SET reading_text=?,inline_bytes=? WHERE `+journal.windowScope()+` AND item_id=? AND role IN ('assistant','user')`, raw, inline, item)
 	return oneNodeChanged(result, err)
 }
 
