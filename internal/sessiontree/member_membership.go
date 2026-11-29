@@ -90,7 +90,17 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 	}
 	turns := map[string]*accumulatedTurn{}
 	receiptOwner := ""
+	summarySource := ""
 	if err := visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, func(entry Entry) error {
+		if summarySourceCandidate(entry) {
+			visible, err := responseHasText(journal, entry)
+			if err != nil {
+				return err
+			}
+			if visible {
+				summarySource = entry.ID
+			}
+		}
 		if isParentReceiptTurnStart(entry) {
 			receiptOwner = entry.TurnID
 		}
@@ -172,6 +182,11 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		}
 		return err
 	}
+	if summarySource != "" {
+		if err := journal.SetSummarySource(summarySource); err != nil {
+			return err
+		}
+	}
 	for _, item := range membership.Members {
 		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], last[item.ID], true, intermediate[item.ID]); err != nil {
 			return err
@@ -206,6 +221,17 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 
 func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
 	journal := member.From(tx)
+	if summarySourceCandidate(entry) {
+		visible, err := responseHasText(journal, entry)
+		if err != nil {
+			return err
+		}
+		if visible {
+			if err := journal.SetSummarySource(entry.ID); err != nil {
+				return err
+			}
+		}
+	}
 	if err := appendMemberPendingWork(ctx, tx, meta, entry); err != nil {
 		return err
 	}

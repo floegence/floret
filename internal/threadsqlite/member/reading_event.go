@@ -75,6 +75,38 @@ func (journal *Journal) PendingInteractionSources() ([]string, error) {
 	return sources, rows.Err()
 }
 
+func (journal *Journal) ReceiptHead(limit int) ([]ReadingNode, string, error) {
+	if limit < 1 || limit > 100 {
+		return nil, "", spi.ErrInvalidArgument
+	}
+	generation, err := journal.ReadingGeneration()
+	if err != nil {
+		return nil, "", err
+	}
+	source := ` FROM ` + journal.database + `read_items WHERE generation=? AND view_kind='node' AND node_kind='receipt'`
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT item_id,coalesce(turn_id,''),status,summary`+source+` ORDER BY first_seq LIMIT ?`, generation, limit)
+	if err != nil {
+		return nil, "", err
+	}
+	defer rows.Close()
+	var nodes []ReadingNode
+	for rows.Next() {
+		var node ReadingNode
+		if err := rows.Scan(&node.ID, &node.Turn, &node.Status, &node.Summary); err != nil {
+			return nil, "", err
+		}
+		nodes = append(nodes, node)
+	}
+	if err := rows.Err(); err != nil || len(nodes) == 0 {
+		return nil, "", err
+	}
+	last := nodes[len(nodes)-1].ID
+	if len(nodes) == limit {
+		err = journal.tx.QueryRowContext(journal.ctx, `SELECT item_id`+source+` ORDER BY first_seq DESC LIMIT 1`, generation).Scan(&last)
+	}
+	return nodes, last, err
+}
+
 func (journal *Journal) LatestVisibleItem() (string, error) {
 	var id string
 	err := journal.tx.QueryRowContext(journal.ctx, `SELECT coalesce((SELECT item_id FROM `+journal.database+`read_items WHERE `+journal.windowScope()+` AND fold_flags=0 ORDER BY position DESC LIMIT 1),'')`).Scan(&id)

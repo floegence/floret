@@ -149,7 +149,11 @@ func appendMemberEntry(journal *member.Journal, number int64, entry Entry) (int6
 			return 0, err
 		}
 	}
-	return storeMemberEntry(journal, event, data)
+	seq, err := storeMemberEntry(journal, event, data)
+	if err == nil && event.RecoveryGroup == "queue" {
+		err = recordMemberQueue(journal, entry)
+	}
+	return seq, err
 }
 
 const memberInlineFieldBytes = 4096

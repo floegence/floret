@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
@@ -68,6 +69,43 @@ func appendReadingReceipt(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, 
 type readingReceiptSummary struct {
 	ParentEvent
 	Ordinal uint64 `json:"ordinal"`
+}
+
+func readingReceipt(node member.ReadingNode) (ParentEventRecord, error) {
+	var value readingReceiptSummary
+	if err := storagecodec.DecodeJSON(node.Summary, &value); err != nil {
+		return ParentEventRecord{}, errors.Join(ErrAuthorityCorrupt, err)
+	}
+	if value.ID != node.ID || value.Ordinal == 0 || value.Message != "" || node.Status != "received" && node.Status != "admitted" {
+		return ParentEventRecord{}, ErrAuthorityCorrupt
+	}
+	return ParentEventRecord{ParentEvent: value.ParentEvent, ParentTurnID: node.Turn, CanonicalOrdinal: value.Ordinal, Admitted: node.Status == "admitted"}, nil
+}
+
+func memberReceiptHead(tx spi.ReadTx, leaf string, limit int) (ParentEventPage, error) {
+	nodes, last, err := member.From(tx).ReceiptHead(limit)
+	if err != nil {
+		return ParentEventPage{}, err
+	}
+	page := ParentEventPage{LeafID: leaf, Events: make([]ParentEventRecord, len(nodes)), LastEventID: last}
+	receipts := map[string][]*ParentEventRecord{}
+	for index, node := range nodes {
+		record, err := readingReceipt(node)
+		if err != nil {
+			return ParentEventPage{}, err
+		}
+		page.Events[index] = record
+		if record.InteractionID != "" {
+			receipts[record.SourceThreadID] = append(receipts[record.SourceThreadID], &page.Events[index])
+		}
+	}
+	if len(nodes) > 0 {
+		page.FirstEventID = nodes[0].ID
+		if tail := nodes[len(nodes)-1].ID; tail != last {
+			page.NextAfterEventID = tail
+		}
+	}
+	return page, resolveReadingReceipts(tx, receipts)
 }
 
 func resolveReadingReceipts(tx spi.ReadTx, bySource map[string][]*ParentEventRecord) error {

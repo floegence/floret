@@ -148,16 +148,13 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 			out := &page.Nodes[index]
 			out.ReadingNode = node
 			if node.Kind == "receipt" {
-				var value readingReceiptSummary
-				if err := storagecodec.DecodeJSON(node.Summary, &value); err != nil {
-					return errors.Join(ErrAuthorityCorrupt, err)
+				record, err := readingReceipt(node)
+				if err != nil {
+					return err
 				}
-				if value.ID != node.ID || value.Ordinal == 0 || value.Message != "" || node.Status != "received" && node.Status != "admitted" {
-					return ErrAuthorityCorrupt
-				}
-				out.Receipt = &ParentEventRecord{ParentEvent: value.ParentEvent, ParentTurnID: node.Turn, CanonicalOrdinal: value.Ordinal, Admitted: node.Status == "admitted"}
-				if value.InteractionID != "" {
-					receipts[value.SourceThreadID] = append(receipts[value.SourceThreadID], out.Receipt)
+				out.Receipt = &record
+				if record.InteractionID != "" {
+					receipts[record.SourceThreadID] = append(receipts[record.SourceThreadID], out.Receipt)
 				}
 			}
 			if node.Kind == "compaction" {

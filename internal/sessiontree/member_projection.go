@@ -107,20 +107,23 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 	}
 	if options.Summary {
 		result.Summary = &WindowSummary{}
-		err := read(member.SourceSelection{Flag: member.WindowSummary, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+		event, present, err := journal.SummarySource()
+		if err != nil {
+			return result, err
+		}
+		if present {
 			facts, err := memberTextPreview(journal, event, "content")
-			if err != nil || !facts.NonSpace {
-				return false, err
+			if err != nil {
+				return result, err
+			}
+			if !facts.NonSpace {
+				return result, ErrAuthorityCorrupt
 			}
 			text := facts.Summary
 			if !facts.SummaryHasTail {
 				text = strings.TrimRightFunc(text, unicode.IsSpace)
 			}
 			result.Summary = &WindowSummary{Text: text, CreatedAt: time.Unix(0, event.At).UTC()}
-			return true, nil
-		})
-		if err != nil {
-			return result, err
 		}
 	}
 	if !options.SummaryOnly && !options.ReadingTail {
@@ -239,7 +242,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 		return result, err
 	}
 	if parentEvents {
-		page, err := readMemberParentPage(ctx, tx, meta, ParentEventQuery{ThreadID: meta.ID, Limit: 100})
+		page, err := memberReceiptHead(tx, meta.LeafID, 100)
 		if err != nil {
 			return result, err
 		}

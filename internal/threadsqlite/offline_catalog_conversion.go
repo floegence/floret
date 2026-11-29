@@ -47,6 +47,8 @@ func PrepareMemberCatalog(ctx context.Context, source *Backend, destination stri
 		previous = "8"
 	case 4:
 		previous = "9"
+	case 5:
+		previous = "10"
 	default:
 		return nil, ErrFileFormat
 	}

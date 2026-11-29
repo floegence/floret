@@ -13,6 +13,28 @@ func (journal *Journal) ParentRecoveryThrough() (int64, error) {
 	return through, err
 }
 
+func (journal *Journal) SetSummarySource(id string) error {
+	if journal.readOnly || id == "" {
+		return spi.ErrInvalidArgument
+	}
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header AS header SET summary_seq=source.seq FROM `+journal.database+`history_events AS source WHERE header.singleton=1 AND source.event_id=? AND source.entry_no IS NOT NULL AND source.kind IN ('user_message','assistant_message')`, id)
+	return oneNodeChanged(result, err)
+}
+
+func (journal *Journal) SummarySource() (EntryEvent, bool, error) {
+	var id sql.NullString
+	var present bool
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT header.summary_seq IS NOT NULL,source.event_id FROM `+journal.database+`floret_thread_header header LEFT JOIN `+journal.database+`history_events source ON source.seq=header.summary_seq WHERE header.singleton=1`).Scan(&present, &id)
+	if err != nil || !present {
+		return EntryEvent{}, false, err
+	}
+	if !id.Valid {
+		return EntryEvent{}, false, ErrContentIntegrity
+	}
+	event, err := journal.Entry(id.String)
+	return event, true, err
+}
+
 func (journal *Journal) CheckParentRecovery(count int64) error {
 	if journal.readOnly || count < 0 {
 		return spi.ErrInvalidArgument

@@ -2,7 +2,8 @@
 
 ## v7.140.0
 
-- Index recoverable host work, eligible stop targets and pending notice admission together on the active branch. Cold reads select outstanding work in canonical binding order. Format-10 catalogs and format-5 members accept offline conversion from physical formats 6 through 9.
+- Index recoverable host work, eligible stop targets and pending notice admission together on the active branch. Cold reads select outstanding work in canonical binding order.
+- Format-11 catalogs use format-6 members. The thread header locates the last nonblank message on the active branch. Current queue reads select live and restored inputs in order, and display windows select parent receipts from the reading index. The offline operator converts stopped physical formats 6 through 10.
 
 ## v7.138.1
 

@@ -22,7 +22,12 @@ Host reads thread files through a bounded handle pool. Catalog and existing
 thread writes use one rollback-journal transaction. A fork publishes a newly
 prepared history at the canonical anchor, not a copy of the live source file.
 Neither a fence alone nor an active SQLite main file is an environment backup.
-Physical format 10 uses format-5 thread databases. The active history determines
+Physical format 11 uses format-6 thread databases. A committed header reference
+locates the latest nonblank preview source on the selected path. Queue source
+positions retain journal-wide pending order across active branch changes. A
+restoration binds its exact deletion to the latest addition for that input.
+Current display windows select bounded receipt metadata in publication order.
+The active history determines
 the model-visible context. Execution attempts, retained content blocks and
 rebuildable read metadata have distinct ownership. Directory writes wait for
 read snapshots before starting a write transaction; the member pool bounds

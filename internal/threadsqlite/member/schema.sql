@@ -3,8 +3,10 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 5),
+  format INTEGER NOT NULL CHECK (format = 6),
   leaf_seq INTEGER REFERENCES history_events(seq),
+  summary_seq INTEGER REFERENCES history_events(seq),
+  queue_valid INTEGER NOT NULL DEFAULT 1 CHECK(queue_valid IN (0,1)),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
   read_gen INTEGER NOT NULL DEFAULT 1 CHECK (read_gen > 0),
@@ -86,6 +88,17 @@ CREATE UNIQUE INDEX history_attempt ON history_events(attempt_id, ordinal) WHERE
 CREATE UNIQUE INDEX history_open_attempt ON history_events(attempt_id) WHERE work_head = 1 AND attempt_id IS NOT NULL;
 CREATE INDEX history_pending ON history_events(kind, seq) WHERE work_head = 1;
 CREATE INDEX history_boundary ON history_events(object_seq, commit_rev, seq) WHERE kind = 'output_boundary';
+CREATE TABLE queue_sources (
+  source_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
+  queue_id TEXT NOT NULL,
+  added INTEGER NOT NULL CHECK(added IN (0,1)),
+  position INTEGER CHECK(position IS NULL OR (position>=0 AND added=1)),
+  restored_from INTEGER REFERENCES queue_sources(source_seq) CHECK(restored_from IS NULL OR (added=0 AND restored_from<source_seq))
+) STRICT;
+CREATE UNIQUE INDEX queue_pending_id ON queue_sources(queue_id) WHERE position IS NOT NULL;
+CREATE INDEX queue_pending_order ON queue_sources(position) WHERE position IS NOT NULL;
+CREATE INDEX queue_last_add ON queue_sources(queue_id,source_seq) WHERE added=1;
+CREATE INDEX queue_restored ON queue_sources(source_seq) WHERE restored_from IS NOT NULL;
 CREATE TABLE host_work_inbox (
   binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
   settlement_seq INTEGER REFERENCES history_events(seq) CHECK(settlement_seq > binding_seq),

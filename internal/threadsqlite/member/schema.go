@@ -14,7 +14,7 @@ import (
 //go:embed schema.sql
 var schema string
 
-const Format = 5
+const Format = 6
 
 func Definitions() []string {
 	var definitions []string

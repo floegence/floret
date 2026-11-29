@@ -60,6 +60,9 @@ func StageMemberReadItems(ctx context.Context, source spi.ReadTx, destination sp
 	if err := persistThreadMetadata(ctx, destination, meta); err != nil {
 		return err
 	}
+	if err := stageOfflineQueue(journal); err != nil {
+		return err
+	}
 	_, err = rebuildCanonicalQuery(ctx, destination, meta)
 	if err != nil {
 		return err
@@ -76,6 +79,9 @@ func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error 
 	if journal == nil {
 		return ErrInvalidThreadAuthority
 	}
+	if err := stageOfflineQueue(journal); err != nil {
+		return err
+	}
 	meta, err := readPublishedThreadMeta(tx, backendDomainV32Format, journal.Thread())
 	if err != nil {
 		return err
@@ -85,6 +91,38 @@ func RebuildOfflineReadingProjection(ctx context.Context, tx spi.WriteTx) error 
 	}
 	_, err = journal.ReadingGeneration()
 	return err
+}
+
+func stageOfflineQueue(journal *member.Journal) error {
+	var expected storedQueueSources
+	latest := map[string]string{}
+	err := journal.VisitRecoveryEntries("queue", func(event member.EntryEvent) error {
+		entry, err := materializeMemberEntry(journal, event)
+		if err != nil {
+			return err
+		}
+		if err := observeQueueSources(&expected, entry, func(id string) (string, error) { return latest[id], nil }, func(id, source string) error { latest[id] = source; return nil }); err != nil {
+			return err
+		}
+		return recordMemberQueue(journal, entry)
+	})
+	if err != nil {
+		return err
+	}
+	var pending []queueSourceRef
+	var restored []queueRestoreRef
+	err = journal.VisitCurrentQueue(func(id, added, removed string) error {
+		if removed == "" {
+			pending = append(pending, queueSourceRef{id, added})
+		} else {
+			restored = append(restored, queueRestoreRef{added, removed})
+		}
+		return nil
+	})
+	if err != nil || !slices.Equal(pending, expected.Pending) || !slices.Equal(restored, expected.Restored) {
+		return errors.Join(ErrAuthorityCorrupt, err)
+	}
+	return nil
 }
 
 func transferMemberCheckpoints(source spi.ReadTx, target *member.Journal, verify bool) error {

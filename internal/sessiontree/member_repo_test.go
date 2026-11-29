@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -406,6 +407,135 @@ func TestMemberBodyReadsOnlyIntersectingBlocks(t *testing.T) {
 	}
 }
 
+func TestMemberQueueReadsOnlyCurrentSources(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendFacts := func(entries ...Entry) {
+		t.Helper()
+		if _, err := repo.AppendRuntimeFacts(ctx, "thread", entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendFacts(Entry{ID: "past", Type: EntryQueueAdded, Payload: json.RawMessage(`{"id":"old"}`)}, Entry{ID: "promoted", Type: EntryQueuePromoted, Payload: json.RawMessage(`"old"`)})
+	appendFacts(Entry{ID: "first", Type: EntryQueueAdded, Payload: json.RawMessage(`{"id":"a"}`)}, Entry{ID: "second", Type: EntryQueueAdded, Payload: json.RawMessage(`{"id":"b"}`)}, Entry{ID: "order", Type: EntryQueueReordered, Payload: json.RawMessage(`["b","a"]`)})
+	appendFacts(Entry{ID: "again", Type: EntryQueueAdded, Payload: json.RawMessage(`{"id":"a"}`)}, Entry{ID: "restored", Type: EntryQueueDeleted, Payload: json.RawMessage(`"a"`), Metadata: map[string]string{"restored_from_backup": "true"}})
+	if err := repo.MoveLeaf(ctx, "thread", "past"); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='past'`)
+		if err == nil {
+			if count, err := result.RowsAffected(); count != 1 || err != nil {
+				t.Fatalf("changed %d obsolete sources: %v", count, err)
+			}
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queue, err := repo.CurrentQueueSources(ctx, "thread")
+	if err != nil || len(queue.Pending) != 1 || queue.Pending[0].ID != "second" || len(queue.Restored) != 1 || queue.Restored[0].Added.ID != "again" || queue.Restored[0].Removed.ID != "restored" {
+		t.Fatalf("queue %+v, %v", queue, err)
+	}
+}
+
+func TestMemberSummarySkipsBlankSuffixAfterRestart(t *testing.T) {
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "catalog.sqlite")
+	repo, backend := openDiskMemberRepo(t, path, true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range []struct{ id, text string }{{"summary", "  first  "}, {"blank", strings.Repeat("\u3000", 5000)}, {"new", "second"}} {
+		entry := Entry{ThreadID: "thread", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: input.text}}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: input.id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.MoveLeaf(ctx, "thread", "blank"); err != nil {
+		t.Fatal(err)
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='blank'`)
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); count != 1 || err != nil {
+			t.Fatalf("changed %d blank messages: %v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	page, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", SummaryOnly: true, Summary: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || page.Summary == nil || page.Summary.Text != "first" {
+		t.Fatalf("cold summary = %+v, %v", page.Summary, err)
+	}
+}
+
+func TestMemberReadingTailSkipsUnrelatedReceiptSources(t *testing.T) {
+	ctx := t.Context()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, filepath.Join(dir, "catalog.sqlite"), true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, turn := range []string{"previous", "current"} {
+		for _, status := range []TurnMarkerStatus{TurnStarted, TurnCompleted} {
+			entry := Entry{ID: turn + string(status), TurnID: turn, RunID: turn, Type: EntryTurnMarker, TurnStatus: status}
+			if _, err := repo.AppendRuntimeFacts(ctx, "thread", []Entry{entry}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id=? AND recovery_group='parent'`, "previous"+string(TurnStarted))
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); err != nil || count != 1 {
+			t.Fatalf("changed %d previous receipt sources: %v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || page.ParentEvents == nil || page.ParentEvents.Events == nil || len(page.ParentEvents.Events) != 0 || page.ParentEvents.LeafID != "current"+string(TurnCompleted) {
+		t.Fatalf("cold receipt window: %+v, %v", page.ParentEvents, err)
+	}
+}
+
 func TestMemberWindowPendingControlsDoNotReplayClosedRequests(t *testing.T) {
 	ctx := t.Context()
 	path, err := filepath.EvalSymlinks(t.TempDir())
@@ -727,6 +857,19 @@ func TestMemberParentReceipts(t *testing.T) {
 	}
 	checkReading := func() {
 		t.Helper()
+		first, err := repo.ParentEvents(ctx, ParentEventQuery{ThreadID: "parent", Limit: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.canonicalThreadView(ctx, "parent", func(tx spi.ReadTx, meta ThreadMeta) error {
+			head, err := memberReceiptHead(tx, meta.LeafID, 1)
+			if err != nil || !reflect.DeepEqual(head, first) {
+				t.Fatalf("receipt head = %+v, %v; want %+v", head, err, first)
+			}
+			return nil
+		}, nil); err != nil {
+			t.Fatal(err)
+		}
 		canonical, err := repo.ParentEvents(ctx, ParentEventQuery{ThreadID: "parent", Limit: 40})
 		if err != nil {
 			t.Fatal(err)

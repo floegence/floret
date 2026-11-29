@@ -150,13 +150,11 @@ func appendCurrentQueueSources(tx spi.WriteTx, entry Entry, prior sparseSourceCo
 	return storeQueueSourceIndex(tx, entry.ThreadID, index)
 }
 func readCurrentQueueSources(ctx context.Context, tx spi.ReadTx, thread string) (QueueSourceSnapshot, error) {
-	if member.From(tx) != nil {
-		var entries []Entry
-		err := visitSparseSources(ctx, tx, thread, "queue", func(entry Entry) error { entries = append(entries, entry); return nil })
-		if err != nil {
-			return QueueSourceSnapshot{}, err
+	if journal := member.From(tx); journal != nil {
+		if journal.Thread() != thread {
+			return QueueSourceSnapshot{}, ErrInvalidThreadAuthority
 		}
-		return currentQueueSourcesFromEntries(entries)
+		return memberCurrentQueue(journal)
 	}
 	result := QueueSourceSnapshot{Pending: []Entry{}}
 	coverage, err := readSparseCoverage(tx, thread)
