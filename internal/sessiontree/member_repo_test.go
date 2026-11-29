@@ -956,6 +956,8 @@ func TestMemberDeepActivityReadsOnlySelectedSource(t *testing.T) {
 		rows = append(rows, tools.StructuredActivityRow{Content: value, Format: tools.StructuredActivityRowFormatCode})
 	}
 	activity := &tools.ActivityPresentation{Label: "Inspect", Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{Inputs: rows}}
+	activity.Chips = []tools.ActivityChip{{Kind: "assistance", Label: "Verification", Value: "verification"}}
+	activity.TargetRefs = []tools.ActivityTargetRef{{Kind: "surface", Label: "Window", ResourceRef: "window-id"}}
 	if err := activity.Validate(); err != nil {
 		t.Fatal("invalid fixture", err)
 	}
@@ -998,6 +1000,27 @@ func TestMemberDeepActivityReadsOnlySelectedSource(t *testing.T) {
 		t.Fatal("read tool title", err)
 	}
 	input.Reading = &member.NodeVersion{Parent: parent, Generation: generation, Revision: titles.Nodes[0].Revision}
+	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil {
+		t.Fatal("opening after hidden block damage", err)
+	}
+	query := ToolLinkQuery{Thread: "thread", Turn: "turn", Call: "call", Tools: []string{"inspect"}, TargetKind: "surface", Resource: "window-id", Generation: generation, Revision: opening.Header.Published.Revision}
+	matches, latest, err := repo.PublishedToolLinks(ctx, query)
+	if err != nil || len(matches) != 1 || latest < 1 || matches[0].Position != latest || matches[0].Item != input.ItemID {
+		t.Fatal("tool lookup after hidden block damage", matches, latest, err)
+	}
+	var facets ToolLinkFacets
+	if err := json.Unmarshal(matches[0].Facets, &facets); err != nil || len(facets.Chips) != 1 || facets.Chips[0].Value != "verification" || len(facets.Targets) != 1 || facets.Targets[0].Resource != "window-id" {
+		t.Fatal("projected tool references", facets, err)
+	}
+	query.Run = "another-run"
+	if matches, position, err := repo.PublishedToolLinks(ctx, query); err != nil || len(matches) != 0 || position != latest {
+		t.Fatal("call lookup crossed a run or target lookup lost turn scope", matches, position, err)
+	}
+	query.Revision++
+	if _, _, err := repo.PublishedToolLinks(ctx, query); !errors.Is(err, spi.ErrConflict) {
+		t.Fatal("stale tool references", err)
+	}
 	window, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", Limit: 1, ItemsOnly: true, ActivityFields: true}, func(PathMetadata, bool) []string { return nil })
 	if err != nil || len(window.ActivitySummaries) != 1 {
 		t.Fatalf("card summary read an unrelated body block: %v", err)

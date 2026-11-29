@@ -1,5 +1,11 @@
 # Changelog
 
+## v7.143.0
+
+- Publish attention counts, child counts and subtree stop candidacy at thread open. Page direct children in membership order.
+- Resolve usage details, cited tool calls and the newest observation of a target from the selected reading publication.
+- Use format-12 catalogs with format-7 members. The offline operator rebuilds the indexes for stopped stores of physical formats 6 through 11.
+
 ## v7.142.0
 
 - Page published pending interactions, queued inputs and restored inputs by thread, generation and revision.

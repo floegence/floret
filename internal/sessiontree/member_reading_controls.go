@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"context"
+	"time"
 
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
@@ -68,6 +69,29 @@ func (repo *BackendRepo) ReadPublishedModelSources(ctx context.Context, thread s
 			return spi.ErrConflict
 		}
 		result, err = readSelectedMemberModelSources(ctx, tx, meta, ids)
+		return err
+	})
+	return result, err
+}
+
+func (repo *BackendRepo) ReadPublishedUsage(ctx context.Context, thread string, generation, revision int64) (ThreadContextSnapshot, error) {
+	var result ThreadContextSnapshot
+	err := repo.publishedGeneration(ctx, thread, generation, func(tx spi.ReadTx, meta ThreadMeta) error {
+		header, err := member.From(tx).ReadingHeader()
+		if err != nil {
+			return err
+		}
+		if header.Revision != revision {
+			return spi.ErrConflict
+		}
+		scalars, valid, err := readMemberContextScalars(ctx, tx, meta)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return ErrAuthorityCorrupt
+		}
+		result, err = scalars.Snapshot(time.Time{})
 		return err
 	})
 	return result, err

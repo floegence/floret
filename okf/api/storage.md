@@ -22,7 +22,7 @@ Host reads thread files through a bounded handle pool. Catalog and existing
 thread writes use one rollback-journal transaction. A fork publishes a newly
 prepared history at the canonical anchor, not a copy of the live source file.
 Neither a fence alone nor an active SQLite main file is an environment backup.
-Physical format 11 uses format-6 thread databases. A committed header reference
+Physical format 12 uses format-7 thread databases. A committed header reference
 locates the latest nonblank preview source on the selected path. Queue source
 positions retain journal-wide pending order across active branch changes. A
 restoration binds its exact deletion to the latest addition for that input.
@@ -49,6 +49,13 @@ change list. Stale selections return a cursor conflict.
 restored inputs at that opening's generation and publication revision. Queue
 reads follow the current delivery order. A cursor belongs to its authorized
 thread and control set. A changed publication requires a fresh opening.
+The header contains separate approval and input counts. Cold summaries seek
+the newest pending input through a partial index. Tool-call identities and
+merged chip and resource references support point reads at a generation and
+revision. A second index seeks the last observation of a named target in a turn.
+The catalog maintains child membership and a subtree directory of potential
+stop targets when members change. Opening reads a child count and one candidate.
+Explicit child pages and stop commands resolve the selected members separately.
 `ObserveReading` registers a single-thread subscription at the opening's live
 watermark. Cold registration allocates a subscription. A resident execution
 includes its runtime facts at the same watermark as its draft interval and

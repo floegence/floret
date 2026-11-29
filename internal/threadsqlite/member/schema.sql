@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 6),
+  format INTEGER NOT NULL CHECK (format = 7),
   leaf_seq INTEGER REFERENCES history_events(seq),
   summary_seq INTEGER REFERENCES history_events(seq),
   summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
@@ -11,6 +11,7 @@ CREATE TABLE floret_thread_header (
   queued_count INTEGER NOT NULL DEFAULT 0 CHECK(queued_count >= 0),
   restored_count INTEGER NOT NULL DEFAULT 0 CHECK(restored_count >= 0),
   pending_count INTEGER NOT NULL DEFAULT 0 CHECK(pending_count >= 0),
+  approval_count INTEGER NOT NULL DEFAULT 0 CHECK(approval_count BETWEEN 0 AND pending_count),
   parent_checked_seq INTEGER REFERENCES history_events(seq),
   commit_rev INTEGER NOT NULL DEFAULT 0 CHECK (commit_rev >= 0),
   read_gen INTEGER NOT NULL DEFAULT 1 CHECK (read_gen > 0),
@@ -192,6 +193,18 @@ CREATE TABLE read_text_ranges (
   CHECK(field!='content' OR packed IS NULL OR (length(packed)=end_byte-start_byte AND length(packed)<=8192)),
   PRIMARY KEY(item_id,field,start_byte)
 ) STRICT, WITHOUT ROWID;
+CREATE TABLE read_tool_calls (
+  item_id TEXT PRIMARY KEY,
+  turn_id TEXT NOT NULL, run_id TEXT NOT NULL, tool_name TEXT NOT NULL, call_id TEXT NOT NULL,
+  position INTEGER NOT NULL CHECK(position>0), facets BLOB NOT NULL
+) STRICT, WITHOUT ROWID;
+CREATE INDEX read_call_lookup ON read_tool_calls(turn_id,call_id,tool_name,run_id,position);
+CREATE TABLE read_tool_targets (
+  item_id TEXT NOT NULL REFERENCES read_tool_calls(item_id) ON DELETE CASCADE,
+  turn_id TEXT NOT NULL, tool_name TEXT NOT NULL, kind TEXT NOT NULL, resource TEXT NOT NULL, position INTEGER NOT NULL,
+  PRIMARY KEY(item_id,kind,resource)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX read_target_latest ON read_tool_targets(turn_id,kind,resource,tool_name,position DESC);
 CREATE UNIQUE INDEX read_item_position ON read_items(generation, view_kind, position) WHERE node_kind='item';
 CREATE INDEX read_visible_position ON read_items(generation,position) WHERE view_kind='node' AND node_kind='item' AND fold_flags=0;
 CREATE INDEX read_event_boundary ON read_items(generation,first_seq) WHERE view_kind='node' AND node_kind IN ('compaction','receipt');
@@ -201,6 +214,7 @@ CREATE INDEX read_without_receipts ON read_items(generation, parent_key,first_se
 CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_current_compaction ON read_items(generation,last_seq,item_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;
+CREATE INDEX read_latest_input ON read_items(generation,first_seq DESC) WHERE view_kind='pending' AND role='input';
 CREATE INDEX read_time ON read_items(generation, view_kind, at_ns, item_id);
 CREATE INDEX read_turn ON read_items(generation, view_kind, turn_id, position);
 CREATE INDEX read_unfolded ON read_items(generation, view_kind, position) WHERE fold_flags = 0 AND node_kind='item';

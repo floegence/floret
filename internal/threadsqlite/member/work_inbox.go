@@ -10,6 +10,12 @@ func (journal *Journal) ClearWorkInbox() error {
 	return err
 }
 
+func (journal *Journal) StopCandidate() (bool, error) {
+	var candidate bool
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT current_status IN ('running','waiting') OR queued_count>0 OR EXISTS(SELECT 1 FROM `+journal.database+`host_work_inbox WHERE stoppable=1) FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&candidate)
+	return candidate, err
+}
+
 func (journal *Journal) workSequence() string {
 	return `(SELECT seq FROM ` + journal.database + `history_events WHERE event_id=? AND kind='host_work' AND entry_no IS NOT NULL)`
 }

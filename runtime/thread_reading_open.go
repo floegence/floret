@@ -16,6 +16,9 @@ type ThreadReadingOpener interface {
 }
 
 type ThreadReadingOpening struct {
+	HasStopCandidate    bool                    `json:"has_stop_candidate"`
+	ChildCount          uint64                  `json:"child_count"`
+	Attention           AttentionSummary        `json:"attention"`
 	Page                ThreadReadingPage       `json:"page"`
 	Revision            int64                   `json:"revision"`
 	ParentThreadID      identity.ThreadID       `json:"parent_thread_id,omitempty"`
@@ -80,6 +83,7 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 	meta, current := header.Meta, header.Published
 	activity, outcome := threadActivityOutcome(current.Status)
 	opening := ThreadReadingOpening{
+		ChildCount: header.Children, HasStopCandidate: header.StopCandidate,
 		Page: page, Revision: current.Revision, ParentThreadID: identity.ThreadID(meta.ParentThreadID), ParentTurnID: identity.TurnID(meta.ParentTurnID),
 		TaskName: meta.TaskName, TaskDescription: meta.TaskDescription, ForkMode: meta.ForkMode, HostProfileRef: meta.HostProfileRef,
 		TurnID: identity.TurnID(current.Turn), RunID: identity.RunID(header.Run), TurnKind: TurnKind(header.Kind),
@@ -87,6 +91,7 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 		CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, Preview: current.Summary,
 		Activity: activity, LastOutcome: outcome, Cancelling: header.Cancelling, FailureCode: ThreadTurnFailureCode(header.FailureCode),
 		Queued: current.QueuedCount, Restored: current.RestoredCount, Pending: current.PendingCount,
+		Attention:           AttentionSummary{ApprovalCount: current.Approvals, InputCount: current.PendingCount - current.Approvals},
 		Goal:                (*ThreadReadingGoal)(header.Goal),
 		ModelContextEntryID: current.ModelSource, Policy: ThreadContextPolicy(header.Context.Policy),
 		UsageTotals: (*ThreadTokenUsageTotals)(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),

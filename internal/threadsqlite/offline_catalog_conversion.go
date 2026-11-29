@@ -21,6 +21,13 @@ func verifyOfflineNamespace(ctx context.Context, tx *sql.Tx, catalog bool) error
 	kinds, table := memberRecordKinds, "main.floret_backend_records"
 	if catalog {
 		kinds, table = directoryRecordKinds, "source_catalog.floret_backend_records"
+		var version string
+		if err := tx.QueryRowContext(ctx, `SELECT CAST(value AS TEXT) FROM source_catalog.floret_backend_metadata WHERE name='physical_schema'`).Scan(&version); err != nil {
+			return err
+		}
+		if version == "11" {
+			kinds += `,'floret.sessiontree.execution-inventory.v1'`
+		}
 	}
 	var unknown string
 	err := tx.QueryRowContext(ctx, `SELECT namespace FROM `+table+` WHERE namespace NOT IN (`+kinds+`) LIMIT 1`).Scan(&unknown)
@@ -49,6 +56,8 @@ func PrepareMemberCatalog(ctx context.Context, source *Backend, destination stri
 		previous = "9"
 	case 5:
 		previous = "10"
+	case 6:
+		previous = "11"
 	default:
 		return nil, ErrFileFormat
 	}

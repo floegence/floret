@@ -189,7 +189,10 @@ func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta, lifecycle CanonicalLifecy
 		if err := publishMemberRecovery(tx, meta.ID, lifecycle, previous); err != nil {
 			return err
 		}
-		return journal.PublishReadLeaf(lifecycle.LatestTurnID, lifecycle.Status)
+		if err := journal.PublishReadLeaf(lifecycle.LatestTurnID, lifecycle.Status); err != nil {
+			return err
+		}
+		return publishMemberStopCandidate(tx, meta)
 	}
 	return putQueryManifest(tx, meta.ID, meta.LeafID)
 }

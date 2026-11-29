@@ -1950,6 +1950,14 @@ field ThreadReadiness.Ready bool tag="json:\"ready\""
 field ThreadReadiness.DisplayReady bool tag="json:\"display_ready\""
 field ThreadReadiness.DisplayError string tag="json:\"display_error,omitempty\""
 field ThreadReadiness.Storage github.com/floegence/floret/v7/runtime.StorageMigrationStatus tag="json:\"storage\""
+type ThreadReadingChildCursor struct
+field ThreadReadingChildCursor.Parent github.com/floegence/floret/v7/identity.ThreadID tag="json:\"parent\""
+field ThreadReadingChildCursor.After github.com/floegence/floret/v7/identity.ThreadID tag="json:\"after\""
+field ThreadReadingChildCursor.Scope string tag="json:\"scope\""
+type ThreadReadingChildrenPage struct
+field ThreadReadingChildrenPage.Children []github.com/floegence/floret/v7/runtime.ThreadSummary tag="json:\"children\""
+field ThreadReadingChildrenPage.Next *github.com/floegence/floret/v7/runtime.ThreadReadingChildCursor tag="json:\"next,omitempty\""
+type ThreadReadingChildrenReader interface interface{ReadPublishedChildren(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, *github.com/floegence/floret/v7/runtime.ThreadReadingChildCursor, int) (github.com/floegence/floret/v7/runtime.ThreadReadingChildrenPage, error)}
 const ThreadReadingCompaction github.com/floegence/floret/v7/runtime.ThreadReadingKind = "compaction"
 type ThreadReadingCompactionFacts struct
 field ThreadReadingCompactionFacts.Step int tag="json:\"step,omitempty\""
@@ -2054,6 +2062,9 @@ field ThreadReadingObservation.Execution *github.com/floegence/floret/v7/runtime
 type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
+field ThreadReadingOpening.HasStopCandidate bool tag="json:\"has_stop_candidate\""
+field ThreadReadingOpening.ChildCount uint64 tag="json:\"child_count\""
+field ThreadReadingOpening.Attention github.com/floegence/floret/v7/runtime.AttentionSummary tag="json:\"attention\""
 field ThreadReadingOpening.Page github.com/floegence/floret/v7/runtime.ThreadReadingPage tag="json:\"page\""
 field ThreadReadingOpening.Revision int64 tag="json:\"revision\""
 field ThreadReadingOpening.ParentThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"parent_thread_id,omitempty\""
@@ -2117,6 +2128,35 @@ field ThreadReadingTool.Status string tag="json:\"status,omitempty\""
 field ThreadReadingTool.Facts github.com/floegence/floret/v7/runtime.ThreadItemRangeFact tag="json:\"facts,omitempty\""
 field ThreadReadingTool.Renderer string tag="json:\"renderer,omitempty\""
 field ThreadReadingTool.Action string tag="json:\"action,omitempty\""
+type ThreadReadingToolChip struct
+field ThreadReadingToolChip.Kind string
+field ThreadReadingToolChip.Value string
+type ThreadReadingToolLink struct
+field ThreadReadingToolLink.ItemID string
+field ThreadReadingToolLink.CallID string
+field ThreadReadingToolLink.ToolName string
+field ThreadReadingToolLink.TurnID github.com/floegence/floret/v7/identity.TurnID
+field ThreadReadingToolLink.RunID github.com/floegence/floret/v7/identity.RunID
+field ThreadReadingToolLink.CanonicalOrdinal uint64
+field ThreadReadingToolLink.Chips []github.com/floegence/floret/v7/runtime.ThreadReadingToolChip
+field ThreadReadingToolLink.Targets []github.com/floegence/floret/v7/runtime.ThreadReadingToolTarget
+type ThreadReadingToolLinkInput struct
+field ThreadReadingToolLinkInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID
+field ThreadReadingToolLinkInput.TurnID github.com/floegence/floret/v7/identity.TurnID
+field ThreadReadingToolLinkInput.RunID github.com/floegence/floret/v7/identity.RunID
+field ThreadReadingToolLinkInput.Generation int64
+field ThreadReadingToolLinkInput.Revision int64
+field ThreadReadingToolLinkInput.ToolNames []string
+field ThreadReadingToolLinkInput.CallID string
+field ThreadReadingToolLinkInput.TargetKind string
+field ThreadReadingToolLinkInput.ResourceRef string
+type ThreadReadingToolLinkReader interface interface{ReadPublishedToolLinks(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadReadingToolLinkInput) (github.com/floegence/floret/v7/runtime.ThreadReadingToolLinks, error)}
+type ThreadReadingToolLinks struct
+field ThreadReadingToolLinks.Matches []github.com/floegence/floret/v7/runtime.ThreadReadingToolLink
+field ThreadReadingToolLinks.LatestTargetOrdinal uint64
+type ThreadReadingToolTarget struct
+field ThreadReadingToolTarget.Kind string
+field ThreadReadingToolTarget.ResourceRef string
 type ThreadReadingTurn struct
 field ThreadReadingTurn.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id\""
 field ThreadReadingTurn.Kind github.com/floegence/floret/v7/runtime.TurnKind tag="json:\"kind,omitempty\""
@@ -2136,6 +2176,7 @@ field ThreadReadingUsage.WindowTokens int64 tag="json:\"window_tokens\""
 field ThreadReadingUsage.Threshold int64 tag="json:\"threshold\""
 field ThreadReadingUsage.UsedRatio float64 tag="json:\"used_ratio\""
 field ThreadReadingUsage.ObservedAt time.Time tag="json:\"observed_at\""
+type ThreadReadingUsageReader interface interface{ReadPublishedUsage(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int64, int64) (github.com/floegence/floret/v7/runtime.ThreadContextSnapshot, error)}
 type ThreadReadingVersion struct
 field ThreadReadingVersion.Parent github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"parent\""
 field ThreadReadingVersion.Generation int64 tag="json:\"generation\""

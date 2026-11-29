@@ -122,6 +122,9 @@ func (journal *Journal) StartReadGeneration() error {
 	if journal.readOnly {
 		return spi.ErrInvalidArgument
 	}
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_tool_calls`); err != nil {
+		return err
+	}
 	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items`); err != nil {
 		return err
 	}
@@ -131,7 +134,7 @@ func (journal *Journal) StartReadGeneration() error {
 	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_text_ranges`); err != nil {
 		return err
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_gen=read_gen+1,read_rev=0,pending_count=0,summary_seq=NULL,summary_text=NULL WHERE singleton=1`)
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_gen=read_gen+1,read_rev=0,pending_count=0,approval_count=0,summary_seq=NULL,summary_text=NULL WHERE singleton=1`)
 	return oneNodeChanged(result, err)
 }
 

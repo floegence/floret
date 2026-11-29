@@ -19,6 +19,9 @@ func TestControlPageSeeksPastHiddenRows(t *testing.T) {
 				statements := []string{
 					`INSERT INTO read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,at_ns,fold_flags,summary) SELECT 1,'pending','pending',event_id,seq,seq,seq,1,0,0,x'7b7d' FROM history_events`,
 					`INSERT INTO queue_sources(source_seq,queue_id,added,position) SELECT seq,event_id,1,seq FROM history_events`,
+					`UPDATE read_items SET role=CASE WHEN first_seq=1 THEN 'input' ELSE 'approval' END WHERE view_kind='pending'`,
+					`INSERT INTO read_tool_calls(item_id,turn_id,run_id,tool_name,call_id,position,facets) SELECT event_id,'turn','run','inspect',event_id,seq,x'7b7d' FROM history_events`,
+					`INSERT INTO read_tool_targets(item_id,turn_id,tool_name,kind,resource,position) SELECT item_id,turn_id,tool_name,'target','resource',position FROM read_tool_calls`,
 					`UPDATE floret_thread_header SET commit_rev=1,read_rev=1,read_version=1 WHERE singleton=1`,
 				}
 				for _, statement := range statements {
@@ -54,6 +57,21 @@ func TestControlPageSeeksPastHiddenRows(t *testing.T) {
 				}
 				t.Logf("%s after %d: %d SQLite page accesses", set, size-2, pages)
 			}
+			cacheAccesses(t, conn)
+			pending, err := journal.LatestPendingInput()
+			if err != nil || pending.Position != 1 {
+				t.Fatal(pending, err)
+			}
+			calls, err := journal.ToolCallLinks("turn", "run", "inspect", "event:1")
+			if err != nil || len(calls) != 1 || calls[0].Position != 1 {
+				t.Fatal(calls, err)
+			}
+			position, err := journal.LatestToolTarget("turn", "inspect", "target", "resource")
+			pages := cacheAccesses(t, conn)
+			if err != nil || position != int64(size) || pages > 48 {
+				t.Fatal(position, pages, err)
+			}
+			t.Logf("pending input, cited call and latest target: %d SQLite page accesses", pages)
 		})
 	}
 }

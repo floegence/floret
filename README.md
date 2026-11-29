@@ -1407,7 +1407,7 @@ For a local environment with one history database per thread, use
 `storage.ThreadSQLite(absolutePath)`. The parent directory must exist. The
 fixed file and its sibling `.d` directory form one environment; do not copy
 the fixed file alone to back it up. This constructor creates and opens only
-physical format 11. Convert formats 6 through 10 using the [offline operator for a stopped
+physical format 12. Convert formats 6 through 11 using the [offline operator for a stopped
 environment](scripts/testdata/thread-member-cutover/README.md). Single-file stores remain a
 separate source. Fork selects the message prefix at its anchor and freezes the
 reachable output committed in that same fork snapshot. An already frozen output
@@ -1571,6 +1571,14 @@ Use `runtime.ThreadReadingControlPageReader.ReadPublishedControlPage` to open
 pending interactions, queued inputs or restored inputs. Pass the generation
 and revision of the selected opening. Each cursor continues within the same
 thread, authority and set. A reordered queue invalidates the old cursor.
+
+The opening also includes attention counts, the direct child count and whether
+the subtree contains a candidate for stopping. Read the direct children with
+`ThreadReadingChildrenReader` when displaying the child list. Before offering a
+stop command, resolve and authorize the exact targets with `SubtreeExecutions`.
+`ThreadReadingUsageReader` loads current usage details at the selected publication.
+`ThreadReadingToolLinkReader` resolves cited tool identities and the newest target
+ordinal in one turn at that publication. A result with two matches is ambiguous.
 
 For indexed user and assistant message bodies, `ThreadItemTextInput.Before`
 reads backward from an exclusive UTF-8 byte offset under the reading version.

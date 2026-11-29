@@ -10,11 +10,13 @@ import (
 )
 
 type PublishedThreadSummary struct {
-	Meta      ThreadMeta
-	Lifecycle *WindowLifecycle
-	Preview   WindowSummary
-	Queued    int
-	Pending   []ReadingControlSource
+	Meta        ThreadMeta
+	Lifecycle   *WindowLifecycle
+	Preview     WindowSummary
+	Queued      int
+	Approvals   int
+	Inputs      int
+	LatestInput *ReadingControlSource
 }
 
 func (repo *BackendRepo) PublishedMetadata(ctx context.Context, thread string) (ThreadMeta, error) {
@@ -42,29 +44,17 @@ func (repo *BackendRepo) PublishedSummary(ctx context.Context, thread string) (P
 		if head.Summary != "" {
 			result.Preview = WindowSummary{Text: head.Summary, CreatedAt: time.Unix(0, head.SummaryAt).UTC()}
 		}
-		if head.PendingCount == 0 {
+		result.Approvals, result.Inputs = head.Approvals, head.PendingCount-head.Approvals
+		if result.Inputs == 0 {
 			return nil
 		}
-		generation, err := journal.ReadingGeneration()
+		source, err := journal.LatestPendingInput()
 		if err != nil {
 			return err
 		}
-		after := int64(-1)
-		for {
-			page, more, err := readMemberControlPage(journal, "pending", generation, head.Revision, after, 40)
-			if err != nil {
-				return err
-			}
-			result.Pending = append(result.Pending, page...)
-			if !more {
-				break
-			}
-			after = page[len(page)-1].Position
-		}
-		if len(result.Pending) != head.PendingCount {
-			return ErrAuthorityCorrupt
-		}
-		return nil
+		entry, err := readMemberControlSource(journal, "pending", source)
+		result.LatestInput = &ReadingControlSource{source, entry}
+		return err
 	})
 	if err != nil {
 		return PublishedThreadSummary{}, err

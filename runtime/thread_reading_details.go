@@ -16,6 +16,30 @@ type ThreadReadingControlReader interface {
 	ReadPublishedModelContext(context.Context, threadquery.Scope, identity.ThreadID, int64, string) (*ThreadModelContext, error)
 }
 
+type ThreadReadingUsageReader interface {
+	ReadPublishedUsage(context.Context, threadquery.Scope, identity.ThreadID, int64, int64) (ThreadContextSnapshot, error)
+}
+
+func (service *threadRuntimeService) ReadPublishedUsage(ctx context.Context, scope threadquery.Scope, thread identity.ThreadID, generation, revision int64) (ThreadContextSnapshot, error) {
+	if err := service.authorizeBodyRead(ctx, scope, thread); err != nil {
+		return ThreadContextSnapshot{}, err
+	}
+	if generation <= 0 || revision <= 0 {
+		return ThreadContextSnapshot{}, threadquery.ErrInvalidQuery
+	}
+	reader, ok := service.host.store.repo.(interface {
+		ReadPublishedUsage(context.Context, string, int64, int64) (sessiontree.ThreadContextSnapshot, error)
+	})
+	if !ok {
+		return ThreadContextSnapshot{}, ErrUnsupportedStoreCapability
+	}
+	snapshot, err := reader.ReadPublishedUsage(ctx, thread.String(), generation, revision)
+	if err != nil {
+		return ThreadContextSnapshot{}, readingControlError(err)
+	}
+	return runtimeCanonicalContext(snapshot, nil, nil, nil), nil
+}
+
 func readingControlError(err error) error {
 	switch {
 	case errors.Is(err, spi.ErrConflict):

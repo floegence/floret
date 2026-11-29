@@ -45,8 +45,15 @@ func TestPublishedControlPagesFollowOneAuthorizedPublication(t *testing.T) {
 	appendQueue("restore-a", sessiontree.EntryQueueDeleted, `"a"`, true)
 	appendQueue("reorder", sessiontree.EntryQueueReordered, `["c","b"]`, false)
 	opening, err := service.(ThreadReadingOpener).OpenThread(ctx, scope, "thread", 1)
-	if err != nil || opening.Queued != 2 || opening.Restored != 1 || opening.Pending != 2 {
+	if err != nil || opening.Queued != 2 || opening.Restored != 1 || opening.Pending != 2 || opening.Attention.ApprovalCount != 2 || opening.Attention.InputCount != 0 {
 		t.Fatal(opening, err)
+	}
+	usage := service.(ThreadReadingUsageReader)
+	if _, err := usage.ReadPublishedUsage(ctx, scope, "thread", opening.Page.Generation, opening.Revision); err != nil {
+		t.Fatal("published usage", err)
+	}
+	if _, err := usage.ReadPublishedUsage(ctx, threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"other"}}, "thread", opening.Page.Generation, opening.Revision); err == nil {
+		t.Fatal("usage disclosed outside authorized thread")
 	}
 	input := ThreadReadingControlPageInput{ThreadReadingControlVersion: ThreadReadingControlVersion{ThreadID: "thread", Set: ThreadReadingPending, Generation: opening.Page.Generation, Revision: opening.Revision}, Limit: 1}
 	first, err := reader.ReadPublishedControlPage(ctx, scope, input)
@@ -78,6 +85,9 @@ func TestPublishedControlPagesFollowOneAuthorizedPublication(t *testing.T) {
 		t.Fatal(restored, err)
 	}
 	appendQueue("reorder-again", sessiontree.EntryQueueReordered, `["b","c"]`, false)
+	if _, err := usage.ReadPublishedUsage(ctx, scope, "thread", opening.Page.Generation, opening.Revision); !errors.Is(err, threadquery.ErrCursorInvalid) {
+		t.Fatal("stale usage", err)
+	}
 	input.Set, input.Cursor = ThreadReadingQueued, queue.Next
 	if _, err := reader.ReadPublishedControlPage(ctx, scope, input); !errors.Is(err, threadquery.ErrCursorInvalid) {
 		t.Fatal("continued after queue reordered", err)

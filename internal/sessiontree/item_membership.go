@@ -42,6 +42,7 @@ type ItemMembershipStep struct {
 	ReadyInputs                     []string
 	Skip                            bool
 	Pending                         map[string]string
+	pendingKinds                    map[string]string
 	Resolved                        string
 }
 
@@ -90,8 +91,10 @@ func (p *ItemMembership) Observe(entry Entry, ordinal uint64) (ItemMembershipSte
 		p.PendingSources[id] = source
 		if step.Pending == nil {
 			step.Pending = map[string]string{}
+			step.pendingKinds = map[string]string{}
 		}
 		step.Pending[id] = source
+		step.pendingKinds[id] = p.interactions[id].id
 	}
 	if ordinal == 0 {
 		ordinal = p.ordinal + 1

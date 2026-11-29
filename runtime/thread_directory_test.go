@@ -154,7 +154,37 @@ func TestDirectoryChildCompletionPublishesParentReceipt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	readingScope := threadquery.Scope{Authority: "owner", ThreadIDs: []identity.ThreadID{parent.ThreadID}}
+	opener := service.(ThreadReadingOpener)
+	activeChild, err := opener.OpenThread(ctx, readingScope, parent.ThreadID, 1)
+	if err != nil || !activeChild.HasStopCandidate || activeChild.ChildCount != 1 {
+		t.Fatal("idle parent with active child", activeChild, err)
+	}
+	for _, id := range []string{"sibling-a", "sibling-b"} {
+		_, err := kernel.CreateThread(ctx, sessiontree.ThreadMeta{ID: id, ParentThreadID: parent.ThreadID.String(), ParentTurnID: "delegating-turn", TaskName: id, TaskDescription: "objective", AgentPath: "/" + id, HostProfileRef: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	children := service.(ThreadReadingChildrenReader)
+	childPage, err := children.ReadPublishedChildren(ctx, readingScope, parent.ThreadID, nil, 1)
+	if err != nil || len(childPage.Children) != 1 || childPage.Children[0].ID != child || childPage.Next == nil {
+		t.Fatal("first direct child", childPage, err)
+	}
+	foreign := readingScope
+	foreign.Authority = "another"
+	if _, err := children.ReadPublishedChildren(ctx, foreign, parent.ThreadID, childPage.Next, 2); !errors.Is(err, threadquery.ErrCursorInvalid) {
+		t.Fatal("foreign child cursor", err)
+	}
+	childPage, err = children.ReadPublishedChildren(ctx, readingScope, parent.ThreadID, childPage.Next, 2)
+	if err != nil || len(childPage.Children) != 2 || childPage.Children[0].ID != "sibling-a" || childPage.Children[1].ID != "sibling-b" || childPage.Next != nil {
+		t.Fatal("remaining direct children", childPage, err)
+	}
 	parentEventFinish(t, host, child, sessiontree.TurnCompleted)
+	settled, err := opener.OpenThread(ctx, readingScope, parent.ThreadID, 1)
+	if err != nil || settled.HasStopCandidate || settled.ChildCount != 3 {
+		t.Fatal("settled children", settled, err)
+	}
 	if err := host.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}

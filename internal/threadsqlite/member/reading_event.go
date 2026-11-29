@@ -30,36 +30,47 @@ func (journal *Journal) AdmitReadingReceipts(entry, first, last string) error {
 	return err
 }
 
-func (journal *Journal) OpenReadingInteraction(id, source string) error {
-	if journal.readOnly || id == "" || source == "" {
+func (journal *Journal) OpenReadingInteraction(id, source, kind string) error {
+	if journal.readOnly || id == "" || source == "" || kind != "approval" && kind != "input" {
 		return spi.ErrInvalidArgument
 	}
 	revision, err := journal.writeRevision()
 	if err != nil {
 		return err
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,at_ns,fold_flags,summary) SELECT read_gen,'pending','pending',?,entry.entry_no,entry.seq,entry.seq,?,entry.turn_id,entry.at_ns,0,x'7b7d' FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING`, id, revision, source)
-	return journal.adjustPendingCount(1, result, err)
+	var inserted string
+	err = journal.tx.QueryRowContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,role,at_ns,fold_flags,summary) SELECT read_gen,'pending','pending',?,entry.entry_no,entry.seq,entry.seq,?,entry.turn_id,?,entry.at_ns,0,x'7b7d' FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING RETURNING role`, id, revision, kind, source).Scan(&inserted)
+	return journal.adjustPendingCount(1, inserted, err)
 }
 
 func (journal *Journal) CloseReadingInteraction(id string) error {
 	if journal.readOnly || id == "" {
 		return spi.ErrInvalidArgument
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=?`, id)
-	return journal.adjustPendingCount(-1, result, err)
+	var removed string
+	err := journal.tx.QueryRowContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND node_kind='pending' AND item_id=? RETURNING role`, id).Scan(&removed)
+	return journal.adjustPendingCount(-1, removed, err)
 }
 
-func (journal *Journal) adjustPendingCount(direction int64, result sql.Result, err error) error {
+func (journal *Journal) adjustPendingCount(direction int64, kind string, err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	count, err := result.RowsAffected()
-	if err != nil || count == 0 {
-		return err
+	var approvals int64
+	if kind == "approval" {
+		approvals = direction
 	}
-	result, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET pending_count=pending_count+? WHERE singleton=1`, direction*count)
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET pending_count=pending_count+?,approval_count=approval_count+? WHERE singleton=1`, direction, approvals)
 	return oneNodeChanged(result, err)
+}
+
+func (journal *Journal) LatestPendingInput() (ControlSource, error) {
+	var source ControlSource
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT item.first_seq,item.item_id,event.event_id FROM `+journal.database+`read_items item JOIN `+journal.database+`history_events event ON event.seq=item.first_seq WHERE item.generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND item.view_kind='pending' AND item.role='input' ORDER BY item.first_seq DESC LIMIT 1`).Scan(&source.Position, &source.ID, &source.Source)
+	return source, err
 }
 
 func (journal *Journal) ReceiptPendingInteraction(turn, id string) (bool, error) {

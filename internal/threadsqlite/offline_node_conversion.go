@@ -20,9 +20,10 @@ const releasedMemberSchemaDigest = "e06be5f473109fc05e0fd3a121dc91d41be57934b523
 const releasedNodeSchemaDigest = "bc07148ec6befd9160f4921b6607b0549de9b76ed34abe4beb47365bfd7966b3"
 const releasedControlSchemaDigest = "85d6ba118a6c32387ba7014886ebc8e6c028dfd7598bb427c68d4e6453f01ec0"
 const workInboxSchemaDigest = "e5c2127ff0962155a9c293939cb20e1bcddadc8b748438bcb743a2fbc3de775e"
+const readingHeadSchemaDigest = "d86d3e153e5e8d8b29ca532cf8084c3c40af4cf2004d81e130670e40f0d02e1b"
 
 func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
-	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10"}[version]
+	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11"}[version]
 	if catalogVersion == "" {
 		return nil, ErrFileFormat
 	}
@@ -68,7 +69,7 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest}[version] {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
@@ -129,7 +130,7 @@ func (candidate *Backend) StageReadingAuthority(ctx context.Context, ref Referen
 func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Reference, source string, version int) error {
 	return candidate.withReleasedMember(ctx, ref, source, version, func(tx *sql.Tx) error {
 		if version >= 3 {
-			const fields = `view_kind,node_kind,parent_key,nesting,pending_response,final_depth,end_position,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,summary`
+			const fields = `view_kind,node_kind,parent_key,nesting,pending_response,final_depth,end_position,item_id,position,first_seq,last_seq,turn_id,run_id,CASE WHEN view_kind!='pending' THEN role END,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,summary`
 			oldRows := `SELECT ` + fields + ` FROM previous.read_items WHERE generation=(SELECT read_gen FROM previous.floret_thread_header)`
 			newRows := `SELECT ` + fields + ` FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header)`
 			var match bool

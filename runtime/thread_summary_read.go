@@ -83,17 +83,10 @@ func summaryFromPublishedRecord(record sessiontree.PublishedThreadSummary) (Thre
 	if entry := lifecycle.Cancellation; entry != nil {
 		view.Cancellation = threadCancellationForTurn([]sessiontree.Entry{*entry}, turn)
 	}
-	for _, source := range record.Pending {
+	view.Attention = AttentionSummary{ApprovalCount: record.Approvals, InputCount: record.Inputs}
+	if source := record.LatestInput; source != nil {
 		interaction, err := publishedReadingInteraction(source.Entry)
-		if err != nil || interaction.ID != source.ID || interaction.Resolved {
-			return ThreadSummary{}, ErrAuthorityCorrupt
-		}
-		switch interaction.Kind {
-		case ThreadInteractionApproval:
-			view.Attention.ApprovalCount++
-		case ThreadInteractionInput:
-			view.Attention.InputCount++
-		default:
+		if err != nil || interaction.ID != source.ID || interaction.Resolved || interaction.Kind != ThreadInteractionInput {
 			return ThreadSummary{}, ErrAuthorityCorrupt
 		}
 		view.Interactions = append(view.Interactions, interaction)

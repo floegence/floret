@@ -39,6 +39,9 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 				return err
 			}
 			activity = activityFactsFromFields(fields)
+			if err := publishMemberToolLinks(ctx, tx, meta, item, fields); err != nil {
+				return err
+			}
 			item.RangeFacts = activityRangeFacts(activity, item.ActivityStatus) | item.RangeFacts&(ItemRangeApproval|ItemRangeInput)
 		}
 	}
@@ -247,7 +250,7 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		}
 	}
 	for id, source := range membership.PendingSources {
-		if err := journal.OpenReadingInteraction(id, source); err != nil {
+		if err := journal.OpenReadingInteraction(id, source, membership.interactions[id].id); err != nil {
 			return err
 		}
 	}
@@ -394,7 +397,7 @@ func applyMemberWindowStep(ctx context.Context, tx spi.WriteTx, meta ThreadMeta,
 		}
 	}
 	for id, source := range step.Pending {
-		if err := journal.OpenReadingInteraction(id, source); err != nil {
+		if err := journal.OpenReadingInteraction(id, source, step.pendingKinds[id]); err != nil {
 			return err
 		}
 	}

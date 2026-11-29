@@ -45,13 +45,15 @@ type ReadingPage struct {
 }
 
 type ReadingThreadHeader struct {
-	Meta        ThreadMeta
-	Goal        *ReadingGoal
-	Published   member.ReadingHeader
-	Context     ReadingContext
-	Run, Kind   string
-	FailureCode string
-	Cancelling  bool
+	Children      uint64
+	StopCandidate bool
+	Meta          ThreadMeta
+	Goal          *ReadingGoal
+	Published     member.ReadingHeader
+	Context       ReadingContext
+	Run, Kind     string
+	FailureCode   string
+	Cancelling    bool
 }
 
 type ReadingGoal struct {
@@ -156,6 +158,16 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			header.Children, err = readChildCount(tx, meta.ID)
+			if err != nil {
+				return err
+			}
+			prefix := backendDomainKey(meta.ID)
+			candidates, err := storagebridge.CatalogReader(tx).Scan(spi.ScanRequest{Namespace: stopMembersNamespace, Start: prefix, End: backendKeyRangeEnd(prefix), Limit: 1})
+			if err != nil {
+				return err
+			}
+			header.StopCandidate = len(candidates.Records) != 0
 			goal, err := memberGoalRefs(journal, meta.ID, meta.LeafID)
 			if err != nil {
 				return err

@@ -63,7 +63,7 @@ type subtreeStopThread struct {
 
 // Walk in admission order. A running turn owns any host work bound to that
 // execution; an older turn can independently retain continuation authority.
-func (s *threadRuntimeService) subtreeStopInventory(ctx context.Context, root identity.ThreadID) (ordered []ThreadExecutionTarget, latest map[identity.ThreadID]subtreeStopThread, err error) {
+func (s *threadRuntimeService) subtreeStopInventory(ctx context.Context, root identity.ThreadID, retained ...identity.ThreadID) (ordered []ThreadExecutionTarget, latest map[identity.ThreadID]subtreeStopThread, err error) {
 	if err := s.host.available(); err != nil {
 		return nil, nil, err
 	}
@@ -71,7 +71,18 @@ func (s *threadRuntimeService) subtreeStopInventory(ctx context.Context, root id
 	if !ok {
 		return nil, nil, ErrUnsupportedStoreCapability
 	}
-	ids, err := s.subtreeThreadIDs(ctx, root)
+	var ids []identity.ThreadID
+	if directory, ok := s.host.store.repo.(interface {
+		SupportsReadingPages() bool
+		MemberStopCandidates(context.Context, string, []identity.ThreadID) ([]identity.ThreadID, error)
+	}); ok && directory.SupportsReadingPages() {
+		ids, err = directory.MemberStopCandidates(ctx, root.String(), retained)
+		if errors.Is(err, sessiontree.ErrInvalidThreadAuthority) || errors.Is(err, sessiontree.ErrThreadNotFound) {
+			return nil, nil, ErrRequestConflict
+		}
+	} else {
+		ids, err = s.subtreeThreadIDs(ctx, root)
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -142,7 +153,11 @@ func (s *threadRuntimeService) StopSubtree(ctx context.Context, in StopSubtreeIn
 	}
 	s.host.mutationMu.Lock()
 	defer s.host.mutationMu.Unlock()
-	current, latest, err := s.subtreeStopInventory(ctx, in.ThreadID)
+	retained := make([]identity.ThreadID, 0, len(targets))
+	for target := range targets {
+		retained = append(retained, target.ThreadID)
+	}
+	current, latest, err := s.subtreeStopInventory(ctx, in.ThreadID, retained...)
 	if err != nil {
 		return out, err
 	}
