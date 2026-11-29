@@ -147,10 +147,8 @@ func (service *threadRuntimeService) editQueuedCommand(ctx context.Context, in E
 			return runtimeHostError(err)
 		}
 		actor.state.view.Queue[index] = item
-		actor.markComponents(threadQueueChanged)
-		actor.state.view.ViewVersion++
 		actor.state.requestKeys[key] = threadRuntimeRequest{fingerprint: fingerprint}
-		return nil
+		return service.publishQueueChange(ctx, actor)
 	})
 	if err != nil {
 		return ThreadView{}, err

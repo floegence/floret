@@ -48,12 +48,7 @@ func (repo *BackendRepo) PublishedSummary(ctx context.Context, thread string) (P
 		if result.Inputs == 0 {
 			return nil
 		}
-		source, err := journal.LatestPendingInput()
-		if err != nil {
-			return err
-		}
-		entry, err := readMemberControlSource(journal, "pending", source)
-		result.LatestInput = &ReadingControlSource{source, entry}
+		result.LatestInput, err = readLatestMemberInput(journal)
 		return err
 	})
 	if err != nil {
@@ -65,6 +60,18 @@ func (repo *BackendRepo) PublishedSummary(ctx context.Context, thread string) (P
 type ReadingControlSource struct {
 	member.ControlSource
 	Entry Entry
+}
+
+func readLatestMemberInput(journal *member.Journal) (*ReadingControlSource, error) {
+	source, err := journal.LatestPendingInput()
+	if err != nil {
+		return nil, err
+	}
+	entry, err := readMemberControlSource(journal, "pending", source)
+	if err != nil {
+		return nil, err
+	}
+	return &ReadingControlSource{source, entry}, nil
 }
 
 func (repo *BackendRepo) ReadPublishedControlPage(ctx context.Context, thread, kind string, generation, revision, after int64, limit int) ([]ReadingControlSource, bool, error) {

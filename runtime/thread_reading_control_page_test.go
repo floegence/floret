@@ -92,4 +92,11 @@ func TestPublishedControlPagesFollowOneAuthorizedPublication(t *testing.T) {
 	if _, err := reader.ReadPublishedControlPage(ctx, scope, input); !errors.Is(err, threadquery.ErrCursorInvalid) {
 		t.Fatal("continued after queue reordered", err)
 	}
+	if _, err := host.store.repo.Append(ctx, sessiontree.Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: sessiontree.EntryInteractionAsked, Payload: json.RawMessage(`{"id":"question","kind":"input","turn_id":"turn","run_id":"run"}`)}, sessiontree.AppendOptions{ID: "interaction-requested:question"}); err != nil {
+		t.Fatal(err)
+	}
+	opening, err = service.(ThreadReadingOpener).OpenThread(ctx, scope, "thread", 1)
+	if err != nil || opening.LatestInput == nil || opening.LatestInput.ID != "question" || opening.Attention.InputCount != 1 || opening.Attention.ApprovalCount != 2 {
+		t.Fatal("latest input after approvals", opening.LatestInput, opening.Attention, err)
+	}
 }

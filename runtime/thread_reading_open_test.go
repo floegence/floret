@@ -159,3 +159,32 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 		t.Fatal("committed answer", final.Preview, err)
 	}
 }
+
+func TestObserveReadingKeepsQueuedWritesAtTheResidentWatermark(t *testing.T) {
+	ctx := t.Context()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	gateway := &liveBodyGateway{unit: "draft", count: 1, release: make(chan struct{})}
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return testAgent(gateway) }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Activate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer close(gateway.release)
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	for count := 1; count <= 3; count++ {
+		key := fmt.Sprintf("queued-%d", count)
+		if _, err := public.Send(ctx, SendInput{ThreadID: "thread", Input: UserInput{Text: key}, RequestKey: RequestKey(key)}); err != nil {
+			t.Fatal(err)
+		}
+		opening, sub, err := public.(ThreadReadingObserver).ObserveReading(ctx, scope, "thread", 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sub.Close()
+		if opening.Committed.Queued != count || opening.Execution == nil || opening.Execution.QueueCount != count {
+			t.Fatalf("queue watermark %d: %+v", count, opening)
+		}
+	}
+}

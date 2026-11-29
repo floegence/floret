@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.144.0
+
+- Advance the resident reading watermark when queued input changes. An opening returns the latest pending input from the same publication as the root page and attention counts.
+
 ## v7.143.0
 
 - Publish attention counts, child counts and subtree stop candidacy at thread open. Page direct children in membership order.

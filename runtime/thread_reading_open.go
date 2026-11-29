@@ -16,6 +16,7 @@ type ThreadReadingOpener interface {
 }
 
 type ThreadReadingOpening struct {
+	LatestInput         *ThreadInteraction      `json:"latest_input,omitempty"`
 	HasStopCandidate    bool                    `json:"has_stop_candidate"`
 	ChildCount          uint64                  `json:"child_count"`
 	Attention           AttentionSummary        `json:"attention"`
@@ -98,6 +99,13 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 	}
 	if current.Summary != "" {
 		opening.PreviewAt = time.Unix(0, current.SummaryAt).UTC()
+	}
+	if source := header.LatestInput; source != nil {
+		interaction, err := publishedReadingInteraction(source.Entry)
+		if err != nil || interaction.ID != source.ID || interaction.Kind != ThreadInteractionInput || interaction.Resolved {
+			return ThreadReadingOpening{}, errors.Join(ErrAuthorityCorrupt, err)
+		}
+		opening.LatestInput = &interaction
 	}
 	if compact := current.Compaction; compact != nil {
 		var facts ThreadReadingCompactionFacts

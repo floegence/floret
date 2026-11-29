@@ -1643,9 +1643,7 @@ func (service *threadRuntimeService) reorderQueueCommand(ctx context.Context, in
 			return err
 		}
 		actor.state.view.Queue = reordered
-		actor.markComponents(threadQueueChanged)
-		actor.state.view.ViewVersion++
-		return nil
+		return service.publishQueueChange(ctx, actor)
 	}); err != nil {
 		return ThreadView{}, err
 	}
@@ -1698,10 +1696,8 @@ func (service *threadRuntimeService) deleteQueuedCommand(ctx context.Context, in
 					return err
 				}
 				actor.state.view.Queue = append(actor.state.view.Queue[:index], actor.state.view.Queue[index+1:]...)
-				actor.markComponents(threadQueueChanged)
-				actor.state.view.ViewVersion++
 				actor.state.requestKeys[key] = threadRuntimeRequest{fingerprint: fingerprint}
-				return nil
+				return service.publishQueueChange(ctx, actor)
 			}
 		}
 		if in.ExpectedInputSHA256 != "" {
@@ -1830,12 +1826,12 @@ func (service *threadRuntimeService) ImportPendingInputs(ctx context.Context, in
 	if err != nil {
 		return ImportResult{}, err
 	}
-	_ = actor.apply(ctx, func() error {
+	if err := actor.apply(ctx, func() error {
 		actor.state.view.Queue = queue
-		actor.markComponents(threadQueueChanged)
-		actor.state.view.ViewVersion++
-		return nil
-	})
+		return service.publishQueueChange(ctx, actor)
+	}); err != nil {
+		return ImportResult{}, err
+	}
 	view, err := service.completeViewResult(ctx, service.currentView(actor), nil)
 	if err != nil {
 		return ImportResult{}, err
@@ -2616,15 +2612,15 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 			if err := service.appendQueueFact(ctx, threadID, sessiontree.EntryQueueAdded, queued.ID, requestKey, fingerprint, queued); err != nil {
 				return err
 			}
-			actor.state.view.ViewVersion++
 			actor.state.view.Queue = append(actor.state.view.Queue, queued)
-			actor.markComponents(threadQueueChanged)
-			result := threadResult(actor.state.view, mode)
 			if actor.state.requestKeys == nil {
 				actor.state.requestKeys = make(map[string]threadRuntimeRequest)
 			}
 			actor.state.requestKeys[requestKey] = threadRuntimeRequest{fingerprint: fingerprint}
-			replay = result
+			if err := service.publishQueueChange(ctx, actor); err != nil {
+				return err
+			}
+			replay = threadResult(actor.state.view, mode)
 			return nil
 		})
 		if err != nil {
@@ -2820,6 +2816,11 @@ func applyAgentExecutionPolicy(request *turnExecutionRequest, agent *Agent) {
 		Definitions: CoreControlDefinitions(),
 		Project:     ProjectCoreControlSignal,
 	}
+}
+
+func (service *threadRuntimeService) publishQueueChange(ctx context.Context, actor *threadRuntimeState) error {
+	actor.markComponents(threadQueueChanged)
+	return service.advanceAdmission(context.WithoutCancel(ctx), actor)
 }
 
 func (service *threadRuntimeService) appendQueueFact(ctx context.Context, threadID identity.ThreadID, kind sessiontree.EntryType, entryID, requestKey, fingerprint string, payload any) error {

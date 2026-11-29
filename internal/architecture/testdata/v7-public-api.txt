@@ -2062,6 +2062,7 @@ field ThreadReadingObservation.Execution *github.com/floegence/floret/v7/runtime
 type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
+field ThreadReadingOpening.LatestInput *github.com/floegence/floret/v7/runtime.ThreadInteraction tag="json:\"latest_input,omitempty\""
 field ThreadReadingOpening.HasStopCandidate bool tag="json:\"has_stop_candidate\""
 field ThreadReadingOpening.ChildCount uint64 tag="json:\"child_count\""
 field ThreadReadingOpening.Attention github.com/floegence/floret/v7/runtime.AttentionSummary tag="json:\"attention\""

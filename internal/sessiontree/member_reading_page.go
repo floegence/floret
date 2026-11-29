@@ -45,6 +45,7 @@ type ReadingPage struct {
 }
 
 type ReadingThreadHeader struct {
+	LatestInput   *ReadingControlSource
 	Children      uint64
 	StopCandidate bool
 	Meta          ThreadMeta
@@ -158,6 +159,12 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			if published.PendingCount > published.Approvals {
+				header.LatestInput, err = readLatestMemberInput(journal)
+				if err != nil {
+					return err
+				}
+			}
 			header.Children, err = readChildCount(tx, meta.ID)
 			if err != nil {
 				return err
