@@ -135,7 +135,7 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 			return nil, err
 		}
 	}
-	return state, publishQueryLeaf(tx, after)
+	return state, publishQueryLeaf(tx, after, state.lifecycle)
 }
 
 func canonicalQueryRecordForAppend(ctx context.Context, tx spi.ReadTx, threadID, key string) (*queryRecord, error) {
@@ -174,16 +174,19 @@ func rebuildCanonicalQuery(ctx context.Context, tx spi.WriteTx, after ThreadMeta
 			return nil, err
 		}
 	}
-	return state, publishQueryLeaf(tx, after)
+	return state, publishQueryLeaf(tx, after, state.lifecycle)
 }
 
-func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta) error {
+func publishQueryLeaf(tx spi.WriteTx, meta ThreadMeta, lifecycle CanonicalLifecycle) error {
 	if journal := member.From(tx); journal != nil {
 		_, leaf, err := journal.Head()
 		if err != nil || journal.Thread() != meta.ID || leaf != meta.LeafID {
 			return errors.Join(ErrAuthorityCorrupt, err)
 		}
-		return journal.PublishReadLeaf()
+		if lifecycle.Status == "" {
+			lifecycle.Status = "idle"
+		}
+		return journal.PublishReadLeaf(lifecycle.LatestTurnID, lifecycle.Status)
 	}
 	return putQueryManifest(tx, meta.ID, meta.LeafID)
 }

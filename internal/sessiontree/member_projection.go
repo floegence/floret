@@ -162,11 +162,15 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 		turns[item.TurnID] = true
 	}
 	if !options.ItemsOnly {
-		err = read(member.SourceSelection{Kinds: []string{string(EntryTurnMarker)}, Reverse: true}, func(event member.EntryEvent) (bool, error) {
-			seeds = append(seeds, event.ID)
-			turns[event.Turn] = true
-			return true, nil
-		})
+		if options.ReadingTail {
+			result.Lifecycle, err = readMemberLifecycle(ctx, tx, meta)
+		} else {
+			err = read(member.SourceSelection{Kinds: []string{string(EntryTurnMarker)}, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+				seeds = append(seeds, event.ID)
+				turns[event.Turn] = true
+				return true, nil
+			})
+		}
 		if err != nil {
 			return result, err
 		}
@@ -197,7 +201,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 	if len(seeds) > 0 {
 		sources, err := projectionSourceClosureMode(ctx, seeds, func(id string) (Entry, error) { return memberSourceEntry(ctx, tx, meta, id) }, func(g projectionSourceGroup, visit func(Entry) error) error {
 			return visitMemberGroup(ctx, tx, meta, leaf, g, visit)
-		}, false, func(e Entry, visit func(Entry) error) error {
+		}, options.ReadingTail, func(e Entry, visit func(Entry) error) error {
 			return goalProjectionDependencies(ctx, tx, meta, leaf, e, visit)
 		})
 		if err != nil {

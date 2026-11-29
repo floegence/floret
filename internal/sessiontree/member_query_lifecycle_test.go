@@ -55,6 +55,10 @@ func TestMemberIndexedLifecycleFollowsSelectedBranch(t *testing.T) {
 		if actual.Status != want || actual.Status != expected.Status || actual.LatestTurnID != expected.LatestTurnID || actual.Recoverable != expected.Recoverable || len(actual.started)+len(actual.terminal)+len(actual.baseStarted)+len(actual.baseTerminal) != 0 {
 			t.Fatalf("entry %s: got %+v, want %s (%+v)", entry.ID, actual, want, expected)
 		}
+		window, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: thread, ReadingTail: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || window.Lifecycle == nil || window.Lifecycle.Status != want || window.Lifecycle.TurnID != expected.LatestTurnID || window.Lifecycle.RunID != turn || len(window.Entries) != 0 {
+			t.Fatalf("published lifecycle after %s: %+v, sources=%d, err=%v", entry.ID, window.Lifecycle, len(window.Entries), err)
+		}
 	}
 	appendMarker("a", TurnStarted, "running")
 	appendMarker("a", TurnWaiting, "waiting")

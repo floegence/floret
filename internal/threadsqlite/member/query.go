@@ -13,12 +13,34 @@ func (journal *Journal) QueryReady(leaf string) (bool, error) {
 	return ready, err
 }
 
-func (journal *Journal) PublishReadLeaf() error {
+func (journal *Journal) PublishReadLeaf(turn, status string) error {
 	revision, err := journal.writeRevision()
 	if err != nil {
 		return err
 	}
-	_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_version=1,read_leaf_seq=leaf_seq,read_rev=? WHERE singleton=1`, revision)
+	_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_version=1,read_leaf_seq=leaf_seq,read_rev=?,current_turn=nullif(?,''),current_status=? WHERE singleton=1`, revision, turn, status)
+	return err
+}
+
+func (journal *Journal) CurrentLifecycle() (turn, status string, facts []byte, err error) {
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT coalesce(header.current_turn,''),header.current_status,control.facts FROM `+journal.database+`floret_thread_header header LEFT JOIN `+journal.database+`turn_control_sources control ON control.turn_id=header.current_turn WHERE header.singleton=1`).Scan(&turn, &status, &facts)
+	return
+}
+
+func (journal *Journal) TurnControls(turn string) ([]byte, error) {
+	var facts []byte
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT facts FROM `+journal.database+`turn_control_sources WHERE turn_id=?`, turn).Scan(&facts)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return facts, err
+}
+
+func (journal *Journal) PutTurnControls(turn string, facts []byte) error {
+	if journal.readOnly || turn == "" || len(facts) == 0 {
+		return spi.ErrInvalidArgument
+	}
+	_, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`turn_control_sources(turn_id,facts) VALUES(?,?) ON CONFLICT(turn_id) DO UPDATE SET facts=excluded.facts`, turn, facts)
 	return err
 }
 

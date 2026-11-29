@@ -15,6 +15,8 @@ CREATE TABLE floret_thread_header (
   model_preceding_seq INTEGER REFERENCES history_events(seq),
   model_current_seq INTEGER REFERENCES history_events(seq),
   read_leaf_seq INTEGER REFERENCES history_events(seq),
+  current_turn TEXT,
+  current_status TEXT NOT NULL DEFAULT 'idle' CHECK(current_status IN ('idle','running','waiting','completed','failed','interrupted','cancelled')),
   read_version INTEGER NOT NULL CHECK (read_version > 0),
   read_rev INTEGER NOT NULL DEFAULT 0 CHECK (read_rev BETWEEN 0 AND commit_rev)
 ) STRICT;
@@ -22,6 +24,10 @@ CREATE TABLE floret_thread_preparation (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32)
 ) STRICT;
+CREATE TABLE turn_control_sources (
+  turn_id TEXT PRIMARY KEY,
+  facts BLOB NOT NULL
+) WITHOUT ROWID, STRICT;
 CREATE TABLE history_events (
   seq INTEGER PRIMARY KEY,
   event_id TEXT NOT NULL UNIQUE,

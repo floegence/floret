@@ -277,6 +277,16 @@ func (service *threadRuntimeService) projectSourceWindow(ctx context.Context, in
 		view.TurnKind = latest.kind
 		view.Cancellation = cloneThreadCancellation(latest.cancellation)
 	}
+	if current := window.Lifecycle; current != nil {
+		view.TurnID, view.RunID, view.TurnKind = identity.TurnID(current.TurnID), identity.RunID(current.RunID), TurnKind(current.Kind)
+		view.Activity, view.LastOutcome = threadActivityOutcome(current.Status)
+		facts := threadLifecycleFacts{failureMessage: current.FailureMessage, failureCode: ThreadTurnFailureCode(current.FailureCode), timeout: current.Timeout}
+		view.Failure = facts.failure(view.LastOutcome)
+		view.Cancellation = nil
+		if current.Cancellation != nil {
+			view.Cancellation = threadCancellationForTurn([]sessiontree.Entry{*current.Cancellation}, view.TurnID)
+		}
+	}
 	// Restrict membership only after the original reducer has validated complete
 	// final boundaries and selected-turn waits, including off-window dependencies.
 	allTurns, err := projection.turns.snapshot()

@@ -40,15 +40,11 @@ func (turn *ReadingTurn) observe(journal *member.Journal, entry Entry, waits fun
 		turn.Run = run
 	}
 	if entry.Type == EntryRunFailure {
-		message := entry.Error
-		if field := entry.bodyFields["error"]; message == "" && field.Bytes > 0 {
-			var err error
-			message, err = readMemberProjectionField(journal, entry.ID, CanonicalField{Field: "error", Bytes: field.Bytes, SHA256: field.SHA256})
-			if err != nil {
-				return err
-			}
+		message, err := memberFailureMessage(journal, entry)
+		if err != nil {
+			return err
 		}
-		turn.Diagnostic = strings.TrimSpace(message) != ""
+		turn.Diagnostic = message != ""
 	}
 	turn.Diagnostic = turn.Diagnostic || strings.TrimSpace(entry.Metadata["failure_reason"]) != ""
 	if entry.Type == EntryTurnMarker {

@@ -407,6 +407,73 @@ func TestMemberBodyReadsOnlyIntersectingBlocks(t *testing.T) {
 	}
 }
 
+func TestColdReadingTailSkipsSettledToolAndFinalAnswer(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []Entry{
+		{ID: "start", Type: EntryTurnMarker, TurnStatus: TurnStarted},
+		{ID: "call", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "tool", ToolName: "read", ToolArgs: `{}`}},
+		{ID: "result", Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: "tool", ToolName: "read", Content: "done"}},
+		{ID: "answer", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "answer", ContentSourceID: "response"}},
+		{ID: "end", Type: EntryTurnMarker, TurnStatus: TurnCompleted},
+	} {
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, path, false)
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id IN ('call','result')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Summary: true, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || page.Summary == nil || page.Summary.Text != "answer" || len(page.Entries) != 0 || page.Lifecycle == nil || page.Lifecycle.Status != "completed" || page.Lifecycle.TurnID != "turn" || page.Lifecycle.RunID != "run" {
+		t.Fatalf("tail sources=%d, summary=%v, error=%v", len(page.Entries), page.Summary, err)
+	}
+}
+
+func TestColdReadingTailPublishesFailureAndCancellation(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []Entry{
+		{ID: "start", Type: EntryTurnMarker, TurnStatus: TurnStarted, RequestKey: "compact", RequestFingerprint: "fingerprint", Metadata: map[string]string{TurnKindMetadataKey: TurnKindContextCompaction}},
+		{ID: "stop", Type: EntryCancelRequested, Metadata: map[string]string{"cancellation_source": "user_stop", "cancellation_mode": "graceful"}},
+		{ID: "failure", Type: EntryRunFailure, Error: strings.Repeat("old message", 2048)},
+		{ID: "reset", Type: EntryRunFailure, Error: " "},
+		{ID: "failed", Type: EntryTurnMarker, TurnStatus: TurnFailed, Metadata: map[string]string{"failure_reason": "final failure", TurnFailureCodeMetadataKey: "provider", "provider_timeout": `{"stage":"output_idle","started_at":"2026-01-01T00:00:00Z","timed_out_at":"2026-01-01T00:00:02Z"}`}},
+	} {
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	window, err := repo.ReadWindowProjection(ctx, ItemMembershipWindowOptions{ThreadID: "thread", ReadingTail: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	current := window.Lifecycle
+	if err != nil || current == nil || current.RunID != "run" || current.Kind != TurnKindContextCompaction || current.Status != "failed" || current.FailureMessage != "final failure" || current.FailureCode != "provider" || current.Timeout == nil || current.Timeout.Stage != "output_idle" || current.Cancellation == nil || current.Cancellation.ID != "stop" || len(window.Entries) != 0 {
+		t.Fatalf("cold failure controls: %+v, sources=%d, err=%v", current, len(window.Entries), err)
+	}
+}
+
 func TestColdReadingTailDoesNotRepairPublication(t *testing.T) {
 	ctx := t.Context()
 	repo, path := newTestMemberRepo(t)

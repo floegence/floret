@@ -20,6 +20,7 @@ type WindowProjectionReader interface {
 }
 
 type WindowProjection struct {
+	Lifecycle         *WindowLifecycle
 	Meta              ThreadMeta
 	Summary           *WindowSummary
 	Companions        []WindowProjection

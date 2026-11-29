@@ -72,9 +72,14 @@ func (projection *threadLifecycleProjection) snapshot() (identity.TurnID, identi
 	if facts == nil {
 		facts = &threadLifecycleFacts{}
 	}
+	activity, outcome := threadActivityOutcome(lifecycle.Status())
+	return turnID, facts.runID, activity, outcome, facts.failure(outcome)
+}
+
+func threadActivityOutcome(status string) (ThreadActivity, *TurnOutcome) {
 	activity := ThreadActivityIdle
 	var outcome *TurnOutcome
-	switch lifecycle.Status() {
+	switch status {
 	case sessionlifecycle.StatusRunning, sessionlifecycle.StatusWaiting:
 		activity = ThreadActivityActive
 	case sessionlifecycle.StatusCompleted:
@@ -90,7 +95,7 @@ func (projection *threadLifecycleProjection) snapshot() (identity.TurnID, identi
 		value := TurnOutcomeCancelled
 		outcome = &value
 	}
-	return turnID, facts.runID, activity, outcome, facts.failure(outcome)
+	return activity, outcome
 }
 
 func (facts *threadLifecycleFacts) hasFailure(outcome *TurnOutcome) bool {

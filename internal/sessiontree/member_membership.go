@@ -89,9 +89,17 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 		terminal string
 	}
 	turns := map[string]*accumulatedTurn{}
+	controls := map[string]memberTurnControls{}
 	receiptOwner := ""
 	summarySource := ""
 	if err := visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, func(entry Entry) error {
+		if turnControlCandidate(entry) {
+			value := controls[entry.TurnID]
+			if err := value.observe(journal, entry); err != nil {
+				return err
+			}
+			controls[entry.TurnID] = value
+		}
 		if summarySourceCandidate(entry) {
 			visible, err := responseHasText(journal, entry)
 			if err != nil {
@@ -187,6 +195,11 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 			return err
 		}
 	}
+	for turn, value := range controls {
+		if err := value.store(journal, turn); err != nil {
+			return err
+		}
+	}
 	for _, item := range membership.Members {
 		if err := storeWindowMember(ctx, tx, meta, item, hashes[item.SourceID], last[item.ID], true, intermediate[item.ID]); err != nil {
 			return err
@@ -221,6 +234,9 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 
 func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
 	journal := member.From(tx)
+	if err := appendMemberTurnControls(journal, entry); err != nil {
+		return err
+	}
 	if summarySourceCandidate(entry) {
 		visible, err := responseHasText(journal, entry)
 		if err != nil {
