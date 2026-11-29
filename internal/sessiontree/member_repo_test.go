@@ -723,6 +723,16 @@ func TestMemberGoalSourcesIgnoreSupersededChanges(t *testing.T) {
 	if err != nil || page.Facts.Goal == nil || page.Facts.Goal.Text != "base" || page.Facts.Goal.Version != 2 {
 		t.Fatalf("cold branch goal = %+v, %v", page.Facts.Goal, err)
 	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE history_events SET payload=x'00' WHERE event_id='base'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || opening.Header == nil || opening.Header.Goal == nil || *opening.Header.Goal != (ReadingGoal{Version: 2, Status: "active", EntryID: "base"}) {
+		t.Fatalf("opening read historical goal content: %+v, %v", opening.Header, err)
+	}
 }
 
 func TestMemberQueueReadsOnlyCurrentSources(t *testing.T) {

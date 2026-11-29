@@ -46,11 +46,18 @@ type ReadingPage struct {
 
 type ReadingThreadHeader struct {
 	Meta        ThreadMeta
+	Goal        *ReadingGoal
 	Published   member.ReadingHeader
 	Context     ReadingContext
 	Run, Kind   string
 	FailureCode string
 	Cancelling  bool
+}
+
+type ReadingGoal struct {
+	Version int64  `json:"version"`
+	Status  string `json:"status"`
+	EntryID string `json:"entry_id"`
 }
 
 type ReadingPageReader interface {
@@ -149,6 +156,16 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			goal, err := memberGoalRefs(journal, meta.ID, meta.LeafID)
+			if err != nil {
+				return err
+			}
+			if goal.Change.ID != "" {
+				if goal.Version < 0 || goal.Status != "absent" && goal.Status != "active" && goal.Status != "completed" {
+					return ErrAuthorityCorrupt
+				}
+				header.Goal = &ReadingGoal{Version: goal.Version, Status: goal.Status, EntryID: goal.Change.ID}
+			}
 			if err := storagecodec.DecodeJSON(published.Context, &header.Context); err != nil {
 				return errors.Join(ErrAuthorityCorrupt, err)
 			}

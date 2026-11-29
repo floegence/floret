@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/threadquery"
 )
 
@@ -35,6 +36,7 @@ type ThreadReadingOpening struct {
 	Queued              int                     `json:"queued"`
 	Restored            int                     `json:"restored"`
 	Pending             int                     `json:"pending"`
+	Goal                *ThreadReadingGoal      `json:"goal,omitempty"`
 	ModelContextEntryID string                  `json:"model_context_entry_id,omitempty"`
 	Policy              ThreadContextPolicy     `json:"policy,omitzero"`
 	UsageTotals         *ThreadTokenUsageTotals `json:"usage_totals,omitempty"`
@@ -42,6 +44,9 @@ type ThreadReadingOpening struct {
 	Estimate            *ThreadReadingUsage     `json:"estimate,omitempty"`
 	Compaction          *ThreadReadingNode      `json:"compaction,omitempty"`
 }
+
+// ThreadReadingGoal identifies the effective Goal mutation and its current status.
+type ThreadReadingGoal sessiontree.ReadingGoal
 
 type ThreadReadingUsage struct {
 	Available    bool      `json:"available"`
@@ -76,6 +81,7 @@ func (service *threadRuntimeService) OpenThread(ctx context.Context, scope threa
 		CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, Preview: current.Summary,
 		Activity: activity, LastOutcome: outcome, Cancelling: header.Cancelling, FailureCode: ThreadTurnFailureCode(header.FailureCode),
 		Queued: current.QueuedCount, Restored: current.RestoredCount, Pending: current.PendingCount,
+		Goal:                (*ThreadReadingGoal)(header.Goal),
 		ModelContextEntryID: current.ModelSource, Policy: ThreadContextPolicy(header.Context.Policy),
 		UsageTotals: (*ThreadTokenUsageTotals)(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),
 	}

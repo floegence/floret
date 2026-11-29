@@ -15,6 +15,8 @@ import (
 // the current Goal. Each entry inherits its parent's references, so forks and
 // ordinary appends share one canonical path without replaying Goal history.
 type goalSourceContext struct {
+	Version    int64  `json:"version,omitempty"`
+	Status     string `json:"status,omitempty"`
 	Change     contextSourceRef
 	Completion contextSourceRef
 	Reset      contextSourceRef
@@ -161,8 +163,14 @@ func deriveGoalSourceContext(ctx context.Context, tx spi.ReadTx, entry Entry, re
 			return goalSourceContext{}, err
 		}
 		refs = goalSourceContext{Change: source}
+		if member.From(tx) != nil {
+			refs.Version, refs.Status = projection.State.Version, projection.State.Status
+		}
 	} else if entry.Type == EntryUserMessage && entry.Metadata[SubAgentUserMessageOriginMetadataKey] == SubAgentUserMessageOriginDelegatedMission {
 		refs.Reset, refs.Completion = source, contextSourceRef{}
+		if refs.Status != "" {
+			refs.Status = "absent"
+		}
 	} else if entry.Type == EntryTurnMarker && entry.TurnStatus == TurnCompleted && entry.Metadata[GoalCompletedMetadataKey] != "" {
 		parent, err := readEntryLocator(tx, entry.ThreadID, entry.ParentID)
 		if err != nil {
@@ -174,6 +182,9 @@ func deriveGoalSourceContext(ctx context.Context, tx spi.ReadTx, entry Entry, re
 		}
 		if entry.Metadata[GoalCompletedMetadataKey] == fmt.Sprint(state.Version) && state.Text != "" {
 			refs.Completion = source
+			if refs.Status != "" {
+				refs.Status = "completed"
+			}
 		}
 	}
 	if entry.Type == EntryToolCall && session.IsGoalTool(entry.Message) {

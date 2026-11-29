@@ -3,6 +3,7 @@
 ## v7.140.0
 
 - Pair committed opening pages with an ordered, single-thread reading subscription and a versioned live draft interval.
+- Publish the effective Goal source, status and version in the opening header.
 - Support reverse ranges of indexed committed message text using a pinned reading version and an exclusive UTF-8 byte offset.
 - Add `runtime.ThreadReadingOpener.OpenThread` for a committed root page and current controls in a single read snapshot. Publish pending counts and compact token usage during writes. Registering an active member execution factory recovers admitted work independently of reading windows.
 - Seek visible siblings and exact interaction sources when reading member pages. Record inherited Goal sources on changes and branch edges. Independent member readers share the Host transaction gate. A cold reading tail requires a published head.

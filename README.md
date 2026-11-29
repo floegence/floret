@@ -1559,6 +1559,7 @@ The page, current turn, pending counts, token use and latest running compaction
 come from the same published member transaction. `Revision` identifies that
 publication. Opening returns the entry identity of the effective managed model
 context. Full managed facts remain available through the context reader.
+The optional `Goal` identifies its source entry, effective version and status.
 
 `runtime.ThreadReadingObserver.ObserveReading` returns that snapshot, the
 current draft interval and a subscription starting at `ViewVersion`. A cold
