@@ -66,12 +66,16 @@ type ThreadReadingPageInput struct {
 }
 
 type ThreadReadingTool struct {
-	Name     string              `json:"name"`
-	Builtin  string              `json:"builtin,omitempty"`
-	Status   string              `json:"status,omitempty"`
-	Facts    ThreadItemRangeFact `json:"facts,omitempty"`
-	Renderer string              `json:"renderer,omitempty"`
-	Action   string              `json:"action,omitempty"`
+	Goal        *ThreadReadingGoalOperation `json:"goal,omitempty"`
+	Operation   string                      `json:"operation,omitempty"`
+	Label       string                      `json:"label,omitempty"`
+	Description string                      `json:"description,omitempty"`
+	Name        string                      `json:"name"`
+	Builtin     string                      `json:"builtin,omitempty"`
+	Status      string                      `json:"status,omitempty"`
+	Facts       ThreadItemRangeFact         `json:"facts,omitempty"`
+	Renderer    string                      `json:"renderer,omitempty"`
+	Action      string                      `json:"action,omitempty"`
 }
 
 type ThreadReadingNode struct {
@@ -158,11 +162,14 @@ type ThreadReadingTurn struct {
 	EndedAt               time.Time      `json:"ended_at,omitzero"`
 	Outcome               TurnOutcome    `json:"outcome,omitempty"`
 	HasFailure            bool           `json:"has_failure,omitempty"`
+	CancellationSource    string         `json:"cancellation_source,omitempty"`
 	WaitingMS             int64          `json:"waiting_ms"`
 	ElapsedMS             int64          `json:"elapsed_ms"`
 	WorkDurationMS        int64          `json:"work_duration_ms"`
 	FinalBoundaryComplete bool           `json:"final_boundary_complete,omitempty"`
 }
+
+type ThreadReadingGoalOperation sessiontree.ReadingGoalOperation
 
 func readingTurn(facts sessiontree.ReadingTurn) (*ThreadReadingTurn, error) {
 	turn := &ThreadReadingTurn{RunID: identity.RunID(facts.Run), Kind: TurnKind(facts.Kind), StartedAt: facts.Started, EndedAt: facts.Ended, WaitingMS: facts.WaitingMS, FinalBoundaryComplete: facts.BoundaryDepth > 0}
@@ -173,6 +180,7 @@ func readingTurn(facts sessiontree.ReadingTurn) (*ThreadReadingTurn, error) {
 		turn.Outcome = TurnOutcomeFailed
 	case sessionlifecycle.StatusCancelled:
 		turn.Outcome = TurnOutcomeCancelled
+		turn.CancellationSource = facts.CancellationSource
 	case sessionlifecycle.StatusInterrupted:
 		turn.Outcome = TurnOutcomeInterrupted
 	case sessionlifecycle.StatusRunning, sessionlifecycle.StatusWaiting:
@@ -408,6 +416,9 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 	}
 	for _, row := range source.Nodes {
 		node := ThreadReadingNode{Key: ThreadReadingKey{ThreadReadingKind(row.Kind), row.ID}, TurnID: identity.TurnID(row.Turn), RunID: identity.RunID(row.Run), Revision: row.Revision, CreatedAt: time.Unix(0, row.At).UTC(), ToolCount: row.ToolCount, FailureCount: row.FailureCount}
+		if row.Kind == "process" && result.Turns[node.TurnID] != nil {
+			node.RunID = result.Turns[node.TurnID].RunID
+		}
 		if row.Compaction != nil {
 			value := ThreadReadingCompactionFacts(*row.Compaction)
 			node.Compaction = &value
@@ -418,7 +429,8 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 		}
 		if row.Kind == "item" {
 			if row.Role == "tool" {
-				node.Tool = &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action}
+				node.Tool = &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description}
+				node.Tool.Goal = (*ThreadReadingGoalOperation)(row.Detail.Goal)
 			} else {
 				value, err := committedReadingItem(items, row, source.LeafID)
 				if err != nil {

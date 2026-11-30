@@ -152,8 +152,28 @@ func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status, a
 	if err != nil {
 		return err
 	}
-	result, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,status,fold_flags,anchor_item,summary) SELECT read_gen,'node',?,?,entry.entry_no,entry.seq,entry.seq,?,nullif(?,''),nullif(?,''),entry.at_ns,?,0,nullif(?,''),? FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO UPDATE SET last_seq=excluded.last_seq,source_rev=excluded.source_rev,summary=excluded.summary,status=excluded.status WHERE turn_id IS excluded.turn_id AND run_id IS excluded.run_id AND last_seq<=excluded.last_seq`, key.Kind, key.ID, revision, turn, run, status, anchor, summary, entry)
-	return oneNodeChanged(result, err)
+	parent := ""
+	var existing bool
+	if key.Kind == "compaction" && turn != "" && run != "" {
+		parent = "process:" + turn
+		if err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1 FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=?)`, key.Kind, key.ID).Scan(&existing); err != nil {
+			return err
+		}
+	}
+	var node nodeMember
+	err = journal.tx.QueryRowContext(journal.ctx, `INSERT INTO `+journal.database+`read_items(generation,view_kind,node_kind,item_id,position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,status,fold_flags,anchor_item,summary,parent_key) SELECT read_gen,'node',?,?,entry.entry_no,entry.seq,entry.seq,?,nullif(?,''),nullif(?,''),entry.at_ns,?,0,nullif(?,''),?,? FROM `+journal.database+`floret_thread_header h,`+journal.database+`history_events entry WHERE h.singleton=1 AND entry.event_id=? AND entry.entry_no IS NOT NULL ON CONFLICT(generation,view_kind,node_kind,item_id) DO UPDATE SET last_seq=excluded.last_seq,source_rev=excluded.source_rev,summary=excluded.summary,status=excluded.status WHERE turn_id IS excluded.turn_id AND run_id IS excluded.run_id AND last_seq<=excluded.last_seq RETURNING position,first_seq,last_seq,at_ns`, key.Kind, key.ID, revision, turn, run, status, anchor, summary, parent, entry).Scan(&node.position, &node.first, &node.last, &node.at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrContentIntegrity
+	}
+	if err != nil || parent == "" {
+		return err
+	}
+	node.turn, node.run, node.nesting = turn, run, 1
+	prior := node
+	if !existing {
+		prior = nodeMember{}
+	}
+	return journal.updateTurnOutline(prior, node)
 }
 
 func (journal *Journal) SettleCompactions(entry, turn, run, status string) error {

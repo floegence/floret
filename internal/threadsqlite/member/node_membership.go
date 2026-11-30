@@ -6,6 +6,8 @@ import (
 	"strings"
 )
 
+const StandaloneToolNesting = 3
+
 type nodeMember struct {
 	id, parent, turn, run, role, status string
 	position, nesting                   int
@@ -30,7 +32,7 @@ func (journal *Journal) nodeMember(condition string, value any) (node nodeMember
 
 func (journal *Journal) container(key string) (parent string, first, last int, err error) {
 	kind, id, ok := strings.Cut(key, ":")
-	if !ok || (kind != "process" && kind != "sequence") || id == "" {
+	if !ok || (kind != "span" && kind != "sequence") || id == "" {
 		return "", 0, 0, ErrContentIntegrity
 	}
 	err = journal.tx.QueryRowContext(journal.ctx, `SELECT parent_key,position,end_position FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=?`, kind, id).Scan(&parent, &first, &last)
@@ -77,17 +79,14 @@ func (journal *Journal) appendNode(node nodeMember) error {
 	if node.hidden {
 		return journal.setParent(node, "reserved")
 	}
-	if node.nesting == 0 {
-		if node.parent == "" {
-			return nil
-		}
+	if node.nesting == 0 || node.nesting == StandaloneToolNesting {
 		return journal.setParent(node, "")
 	}
 	prior, err := journal.nodeMember(`position=?`, node.position-1)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	start := prior.nesting == 0 || prior.turn != node.turn || prior.run != node.run || prior.hidden
+	start := prior.nesting == 0 || prior.nesting == StandaloneToolNesting || prior.turn != node.turn || prior.run != node.run || prior.hidden
 	if !start && prior.first < node.first {
 		err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1 FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind IN ('compaction','receipt') AND first_seq>? AND first_seq<?)`, prior.first, node.first).Scan(&start)
 		if err != nil {
@@ -95,7 +94,7 @@ func (journal *Journal) appendNode(node nodeMember) error {
 		}
 	}
 	if start {
-		parent, err := journal.startContainer("process", "", node)
+		parent, err := journal.startContainer("span", "segments", node)
 		if err != nil {
 			return err
 		}
@@ -157,13 +156,16 @@ func (journal *Journal) placeMember(prior, node nodeMember, nesting int, create 
 		nesting = 0
 	}
 	node.nesting = nesting
+	if err := journal.updateTurnOutline(prior, node); err != nil {
+		return err
+	}
 	if create {
 		return journal.appendNode(node)
 	}
 	if prior.nesting != nesting || node.hidden != prior.hidden {
 		return journal.repartition(node)
 	}
-	if nesting == 0 {
+	if nesting == 0 || nesting == StandaloneToolNesting {
 		return nil
 	}
 	_, before := prior.toolCounts()
@@ -204,7 +206,7 @@ func (journal *Journal) repartition(node nodeMember) error {
 		}
 		first, last = min(first, start), max(last, end)
 	}
-	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind IN ('process','sequence') AND position BETWEEN ? AND ?`, first, last); err != nil {
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind IN ('span','sequence') AND position BETWEEN ? AND ?`, first, last); err != nil {
 		return err
 	}
 	for position := first; position <= last; position++ {
@@ -287,7 +289,11 @@ func (journal *Journal) ConfirmPendingResponses(turn, run string) error {
 		if node.parent != "" || node.nesting != 0 || node.hidden {
 			return ErrContentIntegrity
 		}
+		prior := node
 		node.nesting = 1
+		if err := journal.updateTurnOutline(prior, node); err != nil {
+			return err
+		}
 		next, err := journal.nodeMember(`position=?`, node.position+1)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err

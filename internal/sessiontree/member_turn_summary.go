@@ -13,16 +13,17 @@ import (
 )
 
 type ReadingTurn struct {
-	First         string    `json:"first"`
-	Run           string    `json:"run"`
-	Kind          string    `json:"kind,omitempty"`
-	Status        string    `json:"status"`
-	Started       time.Time `json:"started"`
-	Ended         time.Time `json:"ended,omitzero"`
-	WaitingMS     int64     `json:"waiting_ms,omitempty"`
-	Segmented     bool      `json:"segmented,omitempty"`
-	BoundaryDepth int64     `json:"boundary_depth,omitempty"`
-	Diagnostic    bool      `json:"diagnostic,omitempty"`
+	First              string    `json:"first"`
+	Run                string    `json:"run"`
+	Kind               string    `json:"kind,omitempty"`
+	Status             string    `json:"status"`
+	Started            time.Time `json:"started"`
+	Ended              time.Time `json:"ended,omitzero"`
+	WaitingMS          int64     `json:"waiting_ms,omitempty"`
+	Segmented          bool      `json:"segmented,omitempty"`
+	BoundaryDepth      int64     `json:"boundary_depth,omitempty"`
+	Diagnostic         bool      `json:"diagnostic,omitempty"`
+	CancellationSource string    `json:"cancellation_source,omitempty"`
 }
 
 func (turn *ReadingTurn) observe(journal *member.Journal, entry Entry, waits func(time.Time, time.Time) (int64, error)) error {
@@ -36,8 +37,13 @@ func (turn *ReadingTurn) observe(journal *member.Journal, entry Entry, waits fun
 		}
 		turn.Started, turn.First, turn.Kind, turn.Segmented = start, entry.ID, entry.Metadata[TurnKindMetadataKey], entry.Metadata[ResponseSegmentsMetadataKey] == "1"
 	}
-	if run := entry.ExecutionRun(); run != "" {
+	if run := entry.ExecutionRun(); run != "" && run != turn.Run {
 		turn.Run = run
+		turn.CancellationSource = ""
+		turn.Diagnostic = false
+	}
+	if entry.Type == EntryCancelRequested && entry.RunID == turn.Run && turn.CancellationSource == "" {
+		turn.CancellationSource = entry.Metadata["cancellation_source"]
 	}
 	if entry.Type == EntryRunFailure {
 		message, err := memberFailureMessage(journal, entry)

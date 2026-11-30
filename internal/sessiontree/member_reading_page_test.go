@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,7 +11,30 @@ import (
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
+	"github.com/floegence/floret/v7/tools"
 )
+
+func TestLongToolHeadingDoesNotPreventPublication(t *testing.T) {
+	for _, description := range []string{strings.Repeat("🌸", 500), strings.Repeat(" ", 64000) + strings.Repeat("<&>", 166) + strings.Repeat(" ", 64000)} {
+		repo, _ := newTestMemberRepo(t)
+		ctx := t.Context()
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+			t.Fatal(err)
+		}
+		activity := &tools.ActivityPresentation{Label: "Inspect", Description: description, Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{Operation: "inspect"}}
+		if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "inspect", Activity: activity}}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 {
+			t.Fatal("missing tool", err)
+		}
+		heading := page.Nodes[0].Detail.Description
+		if heading != strings.TrimSpace(description) || page.Nodes[0].Detail.Label != "Inspect" {
+			t.Fatalf("invalid heading of %d bytes", len(heading))
+		}
+	}
+}
 
 func TestMemberPageDoesNotWaitForAnotherReadingSnapshot(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
@@ -135,6 +159,36 @@ func TestMemberReadingTurnOutcomeMatchesAfterRebuild(t *testing.T) {
 	}
 }
 
+func TestReadingTurnRetainsExactStopSource(t *testing.T) {
+	for _, source := range []string{"user_stop", "runtime_shutdown", "snapshot_restore", "thread_delete", "execution_context", ""} {
+		t.Run(source, func(t *testing.T) {
+			turn := ReadingTurn{}
+			observe := func(kind EntryType, marker TurnMarkerStatus, run string, metadata map[string]string) {
+				t.Helper()
+				entry := Entry{ID: string(kind), ThreadID: "thread", TurnID: "turn", RunID: run, Type: kind, TurnStatus: marker, CreatedAt: time.Now().UTC(), Metadata: metadata}
+				if err := turn.observe(nil, entry, func(time.Time, time.Time) (int64, error) { return 0, nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(want string) {
+				raw, err := json.Marshal(turn)
+				var view struct {
+					Source string `json:"cancellation_source"`
+				}
+				if err != nil || json.Unmarshal(raw, &view) != nil || view.Source != want {
+					t.Fatalf("expected %q: %s", want, raw)
+				}
+			}
+			observe(EntryTurnMarker, TurnStarted, "a", nil)
+			observe(EntryCancelRequested, "", "a", map[string]string{"cancellation_source": source, "cancellation_mode": "immediate"})
+			observe(EntryTurnMarker, TurnAborted, "a", map[string]string{"outcome": "cancelled"})
+			check(source)
+			observe(EntryTurnMarker, TurnStarted, "b", nil)
+			check("")
+		})
+	}
+}
+
 func TestReadingCompactionKeepsItsOriginalPosition(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()
@@ -159,8 +213,12 @@ func TestReadingCompactionKeepsItsOriginalPosition(t *testing.T) {
 	read := func(status string) {
 		t.Helper()
 		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40}, func(PathMetadata, bool) []string { return nil })
-		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].Kind != "compaction" || page.Nodes[1].ID != "operation" || page.Nodes[1].Compaction == nil || page.Nodes[1].Compaction.Status != status || page.Nodes[2].ID != "answer" {
+		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].Kind != "process" || page.Nodes[1].ID != "turn" || page.Nodes[2].ID != "answer" {
 			t.Fatalf("%s: %+v, %v", status, page.Nodes, err)
+		}
+		page, err = repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 40}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "operation" || page.Nodes[0].Compaction == nil || page.Nodes[0].Compaction.Status != status {
+			t.Fatalf("turn compaction %s: %+v, %v", status, page.Nodes, err)
 		}
 	}
 	read("running")
@@ -220,15 +278,15 @@ func TestMemberReadingIntermediateOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(page.Nodes) != 7 || page.Nodes[0].ID != "question" || page.Nodes[1].Kind != "process" || page.Nodes[2].ID != "follow-up" || page.Nodes[3].Role != "assistant" || page.Nodes[3].Run != "another" || page.Nodes[4].Kind != "process" || page.Nodes[5].Role != "assistant" {
+		if len(page.Nodes) != 6 || page.Nodes[0].ID != "question" || page.Nodes[1].Kind != "process" || page.Nodes[1].ID != "turn" || page.Nodes[2].ID != "follow-up" || page.Nodes[3].Role != "assistant" || page.Nodes[3].Run != "another" || page.Nodes[4].Role != "assistant" {
 			t.Fatalf("rebuilt=%t: roots %+v", rebuild, page.Nodes)
 		}
-		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || page.Nodes[5].FinalDepth != boundary || page.Nodes[6].FinalDepth != boundary || page.Nodes[3].FinalDepth != 0 {
+		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || page.Nodes[4].FinalDepth != boundary || page.Nodes[5].FinalDepth != boundary || page.Nodes[3].FinalDepth != 0 {
 			t.Fatalf("final boundary %d: %+v", boundary, page.Nodes)
 		}
 		input.Parent = page.Nodes[1].NodeKey
 		child, err := repo.ReadNodePage(ctx, input, fields)
-		if err != nil || len(child.Nodes) != 1 || child.Nodes[0].Role != "assistant" || len(child.Entries) != 0 || child.Nodes[0].Text == nil || child.Nodes[0].Text.Text != "intermediate" {
+		if err != nil || len(child.Nodes) != 2 || child.Nodes[1].Role != "tool" || child.Nodes[0].Role != "assistant" || len(child.Entries) != 0 || child.Nodes[0].Text == nil || child.Nodes[0].Text.Text != "intermediate" {
 			t.Fatal("confirmed intermediate", child, err)
 		}
 	}

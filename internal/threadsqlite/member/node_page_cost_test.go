@@ -36,7 +36,7 @@ func TestBranchedAncestorReadBudget(t *testing.T) {
 		for level := 1; level <= depth; level++ {
 			for branch := range 2 {
 				name := fmt.Sprintf("node-%d-%d", level, branch)
-				if _, err := journal.AppendEntry(EntryEvent{ID: name, Kind: "user_message", ParentID: parent, Number: int64(2*(level-1)+branch), Depth: int64(level), Payload: []byte(`{}`)}); err != nil {
+				if _, err := journal.AppendEntry(EntryEvent{ID: name, Kind: "user_message", ParentID: parent, Number: int64(2*(level-1) + branch), Depth: int64(level), Payload: []byte(`{}`)}); err != nil {
 					return err
 				}
 			}
@@ -147,9 +147,9 @@ func TestReadingPageHiddenWork(t *testing.T) {
 				if hidden == 1 {
 					return nil
 				}
-				_, err := journal.tx.ExecContext(ctx, `WITH RECURSIVE filler(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM filler WHERE n+1 < ?) INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT 1,'node','process:call','extra:'||n,2+n,2,2,1,'tool','turn','run',0,0,zeroblob(256) FROM filler`, hidden)
+				_, err := journal.tx.ExecContext(ctx, `WITH RECURSIVE filler(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM filler WHERE n+1 < ?) INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT 1,'node','span:call','extra:'||n,2+n,2,2,1,'tool','turn','run',0,0,zeroblob(256) FROM filler`, hidden)
 				if err == nil {
-					_, err = journal.tx.ExecContext(ctx, `INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT generation,view_kind,'','hidden:'||item_id,position+?,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,1,summary FROM read_items WHERE parent_key='process:call' AND item_id LIKE 'extra:%'`, hidden)
+					_, err = journal.tx.ExecContext(ctx, `INSERT INTO read_items(generation,view_kind,parent_key,item_id,position,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,fold_flags,summary) SELECT generation,view_kind,'','hidden:'||item_id,position+?,first_seq,last_seq,source_rev,role,turn_id,run_id,at_ns,1,summary FROM read_items WHERE parent_key='span:call' AND item_id LIKE 'extra:%'`, hidden)
 				}
 				return err
 			})
@@ -201,7 +201,7 @@ func TestReadingPageHiddenWork(t *testing.T) {
 			}
 			if hidden == 50000 {
 				var count int
-				if err := connection.QueryRowContext(ctx, `SELECT count(*) FROM read_items WHERE generation=1 AND view_kind='node' AND parent_key='process:call'`).Scan(&count); err != nil || count != hidden {
+				if err := connection.QueryRowContext(ctx, `SELECT count(*) FROM read_items WHERE generation=1 AND view_kind='node' AND page_parent='process:turn'`).Scan(&count); err != nil || count != hidden {
 					t.Fatal(count, err)
 				}
 				work := pages()

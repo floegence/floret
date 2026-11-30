@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.148.0
+
+- Publish one reading outline per turn, with ordered tool sequences, individual stopped calls and context compactions. The opening page carries the recorded stop source and tool headings. Goal reviews include their operation, version and disposition.
+- Advance the physical catalog to format 13 and thread members to format 8. The offline operator rebuilds the reading index on a private copy and verifies journal entries, content blocks and reading membership before installation.
+
 ## v7.147.0
 
 - Read an exact summary in an authorized root or direct-child scope without enumerating siblings. Explicit waits and already-discovered wait targets use the same bounded lookup.

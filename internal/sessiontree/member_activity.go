@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
@@ -225,7 +224,7 @@ func memberActivitySelection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 	if err != nil {
 		return nil, "", err
 	}
-	if first.Type != EntryToolCall && first.Type != EntryToolResult && first.Type != EntryHostWork || session.IsGoalTool(first.Message) {
+	if first.Type != EntryToolCall && first.Type != EntryToolResult && first.Type != EntryHostWork {
 		return nil, "", ErrUnsupportedStoreCapability
 	}
 	leaf, err := readEntryLocator(tx, meta.ID, meta.LeafID)

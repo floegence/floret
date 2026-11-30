@@ -335,6 +335,12 @@ func TestLiveActivityTargetsLatestCanonicalCallOccurrence(t *testing.T) {
 }
 
 func TestActivityFieldGoalCanonicalRestart(t *testing.T) {
+	for _, layout := range []string{"sqlite", "member"} {
+		t.Run(layout, func(t *testing.T) { exerciseGoalActivityRestart(t, layout == "member") })
+	}
+}
+
+func exerciseGoalActivityRestart(t *testing.T, memberLayout bool) {
 	path := t.TempDir() + "/goal.sqlite"
 	goalText := strings.Repeat("Retain the full canonical goal. ", 3000)
 	evidence := strings.Repeat("Verified canonical result. ", 2000)
@@ -349,7 +355,11 @@ func TestActivityFieldGoalCanonicalRestart(t *testing.T) {
 	}
 	var thread identity.ThreadID
 	for restart := range 2 {
-		host, err := Open(t.Context(), Options{Storage: storage.SQLite(path)})
+		backend := storage.SQLite(path)
+		if memberLayout {
+			backend = storage.ThreadSQLite(path)
+		}
+		host, err := Open(t.Context(), Options{Storage: backend})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -417,13 +427,42 @@ func TestActivityFieldGoalCanonicalRestart(t *testing.T) {
 		if err != nil || len(encoded) > 8192 || strings.Contains(string(encoded), "Retain the full") || strings.Contains(string(encoded), "Verified canonical") {
 			t.Fatalf("hidden Goal text transported: bytes=%d err=%v", len(encoded), err)
 		}
-		value, err := public.(ThreadActivityValueReader).ReadActivityValue(t.Context(), scope, ThreadActivityValueInput{ThreadID: thread, ItemID: item.ID, Path: "/payload/goal", MaximumBytes: 1024, MaximumNodes: 16, Fields: []string{"operation", "applied", "version", "outcome"}, TextFields: []string{"text", "evidence"}})
+		var reading *ThreadReadingVersion
+		if memberLayout {
+			reader := public.(ThreadReadingPageReader)
+			key := ThreadReadingKey{Kind: ThreadReadingItem, ID: item.ID}
+			location, err := reader.LocateReadingNode(t.Context(), scope, thread, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parent ThreadReadingKey
+			if len(location.Ancestors) > 0 {
+				parent = location.Ancestors[len(location.Ancestors)-1]
+			}
+			page, err := reader.ReadPage(t.Context(), scope, ThreadReadingPageInput{ThreadID: thread, Parent: parent, Generation: location.Generation, StartAt: &key, Direction: ThreadWindowAfter, Limit: 1})
+			if err != nil || len(page.Nodes) != 1 {
+				t.Fatal("selected goal", err)
+			}
+			raw, _ := json.Marshal(page.Nodes[0].Tool)
+			var heading struct {
+				Goal struct{ Operation, Outcome string }
+			}
+			if json.Unmarshal(raw, &heading) != nil || heading.Goal.Operation != "review" || heading.Goal.Outcome != "completed" || len(raw) > 1024 {
+				t.Fatalf("goal title lost its outcome or included its body: %d bytes: %.180s", len(raw), raw)
+			}
+			reading = &ThreadReadingVersion{Parent: parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}
+			structure, err := public.(ThreadActivityStructureReader).ActivityStructure(t.Context(), scope, ThreadActivityStructureInput{Reading: reading, ThreadID: thread, ItemID: item.ID, Path: "/payload"})
+			if err != nil || structure.ToolCallID != item.Activity.ToolID {
+				t.Fatalf("open selected goal: %+v %v", structure, err)
+			}
+		}
+		value, err := public.(ThreadActivityValueReader).ReadActivityValue(t.Context(), scope, ThreadActivityValueInput{Reading: reading, ThreadID: thread, ItemID: item.ID, Path: "/payload/goal", MaximumBytes: 1024, MaximumNodes: 16, Fields: []string{"operation", "applied", "version", "outcome"}, TextFields: []string{"text", "evidence"}})
 		if err != nil || len(value.TextFields) != 2 {
 			t.Fatalf("missing frozen Goal fields: %+v %v", value, err)
 		}
 		for _, field := range value.TextFields {
 			var text strings.Builder
-			input := ThreadActivityFieldInput{ThreadID: thread, ItemID: item.ID, Path: field.Path, SourceID: field.SourceID, RunID: field.RunID, EntryID: field.EntryID, SourceSHA256: field.SourceSHA256, SHA256: field.SHA256, OffsetBytes: field.SourceOffsetBytes}
+			input := ThreadActivityFieldInput{Reading: reading, ThreadID: thread, ItemID: item.ID, Path: field.Path, SourceID: field.SourceID, RunID: field.RunID, EntryID: field.EntryID, SourceSHA256: field.SourceSHA256, SHA256: field.SHA256, OffsetBytes: field.SourceOffsetBytes}
 			if field.SourcePath != "" {
 				input.Path = field.SourcePath
 			}

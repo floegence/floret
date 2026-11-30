@@ -14,22 +14,29 @@ import (
 )
 
 type memberWindowDetail struct {
-	Renderer    string              `json:"renderer,omitempty"`
-	Action      string              `json:"action,omitempty"`
-	Hash        string              `json:"hash"`
-	Builtin     session.BuiltinTool `json:"builtin,omitempty"`
-	Facts       ItemRangeFacts      `json:"facts,omitempty"`
-	Response    bool                `json:"response,omitempty"`
-	Final       bool                `json:"final,omitempty"`
-	Activity    *contextSourceRef   `json:"activity,omitempty"`
-	Interaction *contextSourceRef   `json:"interaction,omitempty"`
+	Goal        *ReadingGoalOperation `json:"goal,omitempty"`
+	Label       string                `json:"label,omitempty"`
+	Description string                `json:"description,omitempty"`
+	Renderer    string                `json:"renderer,omitempty"`
+	Action      string                `json:"action,omitempty"`
+	Operation   string                `json:"operation,omitempty"`
+	Hash        string                `json:"hash"`
+	Builtin     session.BuiltinTool   `json:"builtin,omitempty"`
+	Facts       ItemRangeFacts        `json:"facts,omitempty"`
+	Response    bool                  `json:"response,omitempty"`
+	Final       bool                  `json:"final,omitempty"`
+	Activity    *contextSourceRef     `json:"activity,omitempty"`
+	Interaction *contextSourceRef     `json:"interaction,omitempty"`
 }
 
 func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, item ItemMember, hash, last string, create, intermediate bool) error {
 	journal := member.From(tx)
 	var activity ActivityFacts
+	var goal *ReadingGoalOperation
+	var label, description, operation string
 	if item.Kind == "tool" {
-		if strings.HasPrefix(item.ID, "hosted:") || item.ActivityStatus == "" || session.IsGoalTool(session.Message{ToolName: item.ToolName, BuiltinTool: item.BuiltinTool}) {
+		isGoal := session.IsGoalTool(session.Message{ToolName: item.ToolName, BuiltinTool: item.BuiltinTool})
+		if strings.HasPrefix(item.ID, "hosted:") || item.ActivityStatus == "" {
 			item.RangeFacts |= ItemRangeUnknownActivity
 		} else {
 			frozen := meta
@@ -39,13 +46,26 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 				return err
 			}
 			activity = activityFactsFromFields(fields)
+			if isGoal {
+				goal, err = readingGoalOperation(ctx, tx, fields)
+				if err != nil {
+					return err
+				}
+			}
+			operation = fields["/payload/operation"].fact.Value
+			if err := readActivityHeading(ctx, tx, fields, &label, &description); err != nil {
+				return err
+			}
 			if err := publishMemberToolLinks(ctx, tx, meta, item, fields); err != nil {
 				return err
 			}
 			item.RangeFacts = activityRangeFacts(activity, item.ActivityStatus) | item.RangeFacts&(ItemRangeApproval|ItemRangeInput)
+			if isGoal {
+				item.RangeFacts |= ItemRangeUnknownActivity
+			}
 		}
 	}
-	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal, Renderer: activity.Renderer, Action: activity.Action}
+	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal, Renderer: activity.Renderer, Action: activity.Action, Operation: operation, Label: label, Description: description, Goal: goal}
 	if item.ActivitySource.ID != "" {
 		detail.Activity = &item.ActivitySource
 	}
@@ -61,6 +81,8 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 		nesting = 1
 	} else if item.Kind == "tool" && item.RangeFacts & ^ItemRangeErrorPayload == 0 {
 		nesting = 2
+	} else if item.Kind == "tool" && (item.ActivityStatus == "canceled" || item.ActivityStatus == "declined") && item.RangeFacts & ^(ItemRangeErrorPayload|ItemRangeErrorWithoutFailure|ItemRangeCanceled|ItemRangeDeclined) == 0 {
+		nesting = member.StandaloneToolNesting
 	}
 	if err := journal.PutWindow(member.WindowItem{ID: item.ID, First: item.SourceID, Last: last, Role: item.Kind, Tool: item.ToolName, Status: item.ActivityStatus, Hidden: item.Hidden, Nesting: nesting, Summary: raw}, create); err != nil {
 		return err

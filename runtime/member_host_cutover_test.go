@@ -2,6 +2,7 @@ package runtime_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -129,7 +130,11 @@ func TestMemberHostReadingWindow(t *testing.T) {
 }
 
 func TestMemberHostReadingPages(t *testing.T) {
-	fixture := newOutputRuntimeFixtureWithStorage(t, true, tools.Result{Text: "running"}, storage.ThreadSQLite)
+	const description = "Inspect the reading index for this conversation"
+	fixture := newOutputRuntimeFixtureWithStorage(t, true, tools.Result{Text: "running", Activity: &tools.ActivityPresentation{
+		Label: "Inspect index", Description: description, Renderer: tools.ActivityRendererStructured,
+		Payload: tools.StructuredActivityPayload{RowsProvided: true},
+	}}, storage.ThreadSQLite)
 	thread := fixture.binding.ThreadID
 	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
 	reader := fixture.service.(runtime.ThreadReadingPageReader)
@@ -162,6 +167,11 @@ func TestMemberHostReadingPages(t *testing.T) {
 	page, err = reader.ReadPage(t.Context(), scope, input)
 	if err != nil || len(page.Nodes) != 1 || page.Next != nil || page.Nodes[0].Tool == nil || page.Nodes[0].Tool.Name == "" || page.Nodes[0].Item != nil {
 		t.Fatalf("tool title: %+v %v", page, err)
+	}
+	raw, err := json.Marshal(page.Nodes[0].Tool)
+	var heading struct{ Label, Description string }
+	if err != nil || json.Unmarshal(raw, &heading) != nil || heading.Label != "Inspect index" || heading.Description != description {
+		t.Fatalf("paged tool lost its recorded heading: %s", raw)
 	}
 	key := page.Nodes[0].Key
 	version := &runtime.ThreadReadingVersion{Parent: page.Parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}

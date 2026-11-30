@@ -24,7 +24,7 @@ Host reads thread files through a bounded handle pool. Catalog and existing
 thread writes use one rollback-journal transaction. A fork publishes a newly
 prepared history at the canonical anchor, not a copy of the live source file.
 Neither a fence alone nor an active SQLite main file is an environment backup.
-Physical format 12 uses format-7 thread databases. A committed header reference
+Physical format 13 uses format-8 thread databases. Reading pages expose one process key per turn. The writer maintains its membership and tool totals across execution segments. Turn-owned compactions and tool groups retain journal order. Short public tool headings and goal dispositions belong to the indexed node, and the matching run owns its recorded stop source. The operator rebuilds these projections from canonical facts during a stopped-store conversion. A committed header reference
 locates the latest nonblank preview source on the selected path. Queue source
 positions retain journal-wide pending order across active branch changes. A
 restoration binds its exact deletion to the latest addition for that input.

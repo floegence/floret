@@ -546,6 +546,16 @@ func readItemActivitySummary(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 	result.Version = "canonical:" + version
 	result.Facts = activityFactsFromFields(fields)
 	result.Values = map[string]json.RawMessage{}
+	if _, ok := fields["/payload/goal"]; ok && session.IsGoalTool(session.Message{ToolName: member.ToolName, BuiltinTool: member.BuiltinTool}) {
+		goal, err := readingGoalOperation(ctx, tx, fields)
+		if err != nil {
+			return result, err
+		}
+		result.Values["/payload/goal"], err = json.Marshal(goal)
+		if err != nil {
+			return result, err
+		}
+	}
 	paths := make([]string, 0, len(fields))
 	for path := range fields {
 		if path != "/payload" {
@@ -612,36 +622,42 @@ func readItemActivitySummary(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 			result.Values[path], _ = json.Marshal(strings.TrimSpace(value))
 		}
 	}
-	for path, target := range map[string]*string{"/label": &result.Label, "/description": &result.Description} {
+	if err := readActivityHeading(ctx, tx, fields, &result.Label, &result.Description); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
+func readActivityHeading(ctx context.Context, tx spi.ReadTx, fields map[string]activitySourceLocation, label, description *string) error {
+	for path, target := range map[string]*string{"/label": label, "/description": description} {
 		location, exists := fields[path]
 		if !exists {
 			continue
 		}
 		field, err := describeActivityNode(ctx, tx, location, path)
 		if err != nil {
-			return result, err
+			return err
+		}
+		if field.Bytes > 2048 && field.TextExtent != nil {
+			location.trim = true
+			field.SourceOffset = field.TextExtent.Start
+			field.Bytes = field.TextExtent.End - field.TextExtent.Start
+			field.Text = strings.TrimSpace(field.Text)
 		}
 		if field.Kind != "string" || field.Bytes > 2048 {
-			return result, ErrAuthorityCorrupt
+			return ErrAuthorityCorrupt
 		}
 		if field.EntryID == "" {
 			*target = field.Text
 			continue
 		}
-		node, err := activityLocationNode(tx, location)
+		text, err := readActivitySummaryText(ctx, tx, location, field)
 		if err != nil {
-			return result, err
+			return err
 		}
-		text, err := activitySourceText(ctx, tx, location, node, field.SourceOffset, max(4, field.Bytes))
-		if err != nil {
-			return result, err
-		}
-		if len(text) < field.Bytes {
-			return result, ErrAuthorityCorrupt
-		}
-		*target = text[:field.Bytes]
+		*target = text
 	}
-	return result, nil
+	return nil
 }
 
 // Read already selected typed facts only. This is invoked in the same append

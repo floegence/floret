@@ -35,7 +35,7 @@ func TestNodePagesFollowDirectMembership(t *testing.T) {
 			previous = item.ID
 		}
 		root := NodeKey{}
-		process, sequence := NodeKey{"process", "first"}, NodeKey{"sequence", "first"}
+		process, sequence := NodeKey{"process", "turn"}, NodeKey{"sequence", "first"}
 		check := func(parent NodeKey, anchor *NodeKey, before bool, limit int, wantMore bool, want ...NodeKey) []ReadingNode {
 			t.Helper()
 			rows, more, err := journal.NodePage(parent, anchor, false, before, limit, true)
@@ -83,17 +83,20 @@ func TestNodePagesFollowDirectMembership(t *testing.T) {
 		if err := journal.PutWindow(items[2], false); err != nil {
 			return err
 		}
-		later := NodeKey{"process", "third"}
-		check(root, nil, true, 40, false, leaf("question"), process, second, later, leaf("document"))
-		check(process, nil, false, 40, false, leaf("first"))
-		check(later, nil, false, 40, false, NodeKey{"sequence", "third"})
+		later := NodeKey{"sequence", "third"}
+		rows = check(root, nil, true, 40, false, leaf("question"), process, second, leaf("document"))
+		if rows[1].ToolCount != 4 || rows[1].FailureCount != 1 {
+			t.Fatalf("turn count after separating the second tool: %+v", rows[1])
+		}
+		check(process, nil, false, 40, false, leaf("first"), later)
+		check(later, nil, false, 40, false, third, leaf("fourth"))
 		items[2].Nesting = 2
 		if err := journal.PutWindow(items[2], false); err != nil {
 			return err
 		}
 		check(root, nil, true, 40, false, leaf("question"), process, leaf("document"))
 		if _, _, err := journal.NodePage(later, nil, false, false, 40, true); !errors.Is(err, spi.ErrNotFound) {
-			t.Fatalf("removed process: %v", err)
+			t.Fatalf("removed sequence: %v", err)
 		}
 		items[6].Hidden = false
 		if err := journal.PutWindow(items[6], false); err != nil {
@@ -127,8 +130,8 @@ func TestReadingSequencePreservesThinkingBoundaries(t *testing.T) {
 			}
 			prior = id
 		}
-		children, more, err := journal.NodePage(NodeKey{"process", "0"}, nil, false, false, 40, true)
-		if err != nil || more || len(children) != 4 || children[0].Kind != "item" || children[1].Kind != "item" || children[2].ID != "2" || children[3].NodeKey != (NodeKey{"sequence", "3"}) || children[3].ToolCount != 2 {
+		children, more, err := journal.NodePage(NodeKey{"process", "turn"}, nil, false, false, 40, true)
+		if err != nil || more || len(children) != 5 || children[0].Kind != "item" || children[1].Kind != "item" || children[2].ID != "2" || children[3].NodeKey != (NodeKey{"sequence", "3"}) || children[3].ToolCount != 2 || children[4].ID != "9" {
 			t.Fatalf("incorrect direct children: %+v, %v", children, err)
 		}
 		members, _, err := journal.NodePage(children[3].NodeKey, nil, false, false, 40, true)
@@ -139,6 +142,74 @@ func TestReadingSequencePreservesThinkingBoundaries(t *testing.T) {
 			if child.ID != fmt.Sprint(index+3) {
 				t.Fatalf("member %d: %+v", index, child)
 			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTurnReadingDisclosesSeparatedWorkOnlyOnce(t *testing.T) {
+	file := newTestMember(t, "thread", 1)
+	err := file.transaction(t.Context(), func(journal *Journal) error {
+		parent := ""
+		for position, id := range []string{"question", "one", "two", "context", "stopped", "three", "four", "approval", "answer"} {
+			if _, err := journal.AppendEntry(EntryEvent{ID: id, Turn: "turn", Run: "run", ParentID: parent, Depth: int64(position + 1), Number: int64(position), Kind: "event", Payload: []byte(`{}`)}); err != nil {
+				return err
+			}
+			parent = id
+			if id == "context" {
+				if err := journal.PutReadingEvent(NodeKey{Kind: "compaction", ID: id}, id, "turn", "run", "compacted", "", []byte(`{}`)); err != nil {
+					return err
+				}
+				continue
+			}
+			item := WindowItem{ID: id, First: id, Last: id, Role: "tool", Status: "success", Nesting: 2, Summary: []byte(`{}`)}
+			switch id {
+			case "question":
+				item.Role, item.Nesting = "user", 0
+			case "answer":
+				item.Role, item.Nesting = "assistant", 0
+			case "stopped":
+				item.Status, item.Nesting = "canceled", StandaloneToolNesting
+			case "approval":
+				item.Status, item.Nesting = "waiting", 0
+			}
+			if err := journal.PutWindow(item, true); err != nil {
+				return err
+			}
+		}
+		root, _, err := journal.NodePage(NodeKey{}, nil, false, false, 40, true)
+		if err != nil {
+			return err
+		}
+		var processes []ReadingNode
+		for _, node := range root {
+			if node.Kind == "process" {
+				processes = append(processes, node)
+			}
+		}
+		if len(root) != 4 || root[2].ID != "approval" || len(processes) != 1 || processes[0].ToolCount != 6 {
+			t.Fatalf("expected the turn outline and the outstanding approval at the root, got %+v", root)
+		}
+		children, _, err := journal.NodePage(processes[0].NodeKey, nil, false, false, 40, true)
+		if err != nil {
+			return err
+		}
+		var groups []NodeKey
+		var ordered []NodeKey
+		for _, node := range children {
+			ordered = append(ordered, node.NodeKey)
+			if node.Kind == "sequence" {
+				groups = append(groups, node.NodeKey)
+			}
+		}
+		if !slices.Equal(groups, []NodeKey{{"sequence", "one"}, {"sequence", "three"}}) {
+			t.Fatalf("lost the tool sequence boundary: %v", groups)
+		}
+		if !slices.Equal(ordered, []NodeKey{{"sequence", "one"}, {"compaction", "context"}, {"item", "stopped"}, {"sequence", "three"}}) {
+			t.Fatalf("turn children out of canonical order: %v", ordered)
 		}
 		return nil
 	})

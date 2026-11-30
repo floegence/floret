@@ -35,7 +35,7 @@ func (journal *Journal) VerifyNodeVersion(key NodeKey, version NodeVersion) erro
 		return spi.ErrConflict
 	}
 	var revision int64
-	err = journal.tx.QueryRowContext(journal.ctx, `SELECT source_rev FROM `+journal.database+`read_items WHERE generation=? AND view_kind='node' AND node_kind=? AND item_id=? AND parent_key=? AND fold_flags=0`, generation, key.Kind, key.ID, parent).Scan(&revision)
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT source_rev FROM `+journal.database+`read_items WHERE generation=? AND view_kind='node' AND node_kind=? AND item_id=? AND page_parent=? AND fold_flags=0`, generation, key.Kind, key.ID, parent).Scan(&revision)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && revision != version.Revision {
 		return spi.ErrNotFound
 	}
@@ -86,7 +86,7 @@ func (journal *Journal) NodeAncestors(key NodeKey) ([]NodeKey, error) {
 	var ancestors []NodeKey
 	for {
 		var parent string
-		err := journal.tx.QueryRowContext(journal.ctx, `SELECT parent_key FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=? AND fold_flags=0`, key.Kind, key.ID).Scan(&parent)
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT page_parent FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=? AND fold_flags=0`, key.Kind, key.ID).Scan(&parent)
 		if errors.Is(err, sql.ErrNoRows) {
 			if len(ancestors) == 0 {
 				return nil, spi.ErrNotFound
@@ -175,7 +175,7 @@ func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, bef
 			return nil, false, spi.ErrNotFound
 		}
 	}
-	where += ` AND parent_key=? AND fold_flags=0`
+	where += ` AND page_parent=? AND fold_flags=0`
 	index := `read_visible_siblings`
 	if !receipts {
 		where += ` AND node_kind!='receipt'`
