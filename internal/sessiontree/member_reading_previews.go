@@ -1,0 +1,71 @@
+package sessiontree
+
+import (
+	"cmp"
+	"errors"
+	"slices"
+
+	"github.com/floegence/floret/v7/internal/storagecodec"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+)
+
+func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions, page *ReadingPage, receipts bool) error {
+	if len(input.ToolPreviews) == 0 || input.Parent.Kind != "process" {
+		return nil
+	}
+	turn, exists := page.Turns[input.Parent.ID]
+	if !exists || !turn.Ended.IsZero() {
+		return nil
+	}
+	groups := make(map[member.NodeKey]*ReadingPageNode)
+	for index := range page.Nodes {
+		node := &page.Nodes[index]
+		if node.Kind == "sequence" && node.Turn == input.Parent.ID && node.Run == turn.Run {
+			groups[node.NodeKey] = node
+		}
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	hints := slices.Clone(input.ToolPreviews)
+	slices.SortFunc(hints, func(left, right ReadingToolHint) int {
+		if left.Running != right.Running {
+			if left.Running {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(right.At, left.At), cmp.Compare(right.Position, left.Position))
+	})
+	for _, hint := range hints {
+		if hint.Run != turn.Run {
+			continue
+		}
+		id, heading, err := journal.SequenceToolHeading(input.Parent.ID, turn.Run, hint.ID)
+		if err != nil {
+			return err
+		}
+		group := groups[member.NodeKey{Kind: "sequence", ID: id}]
+		if group == nil || group.SequencePreview != nil {
+			continue
+		}
+		if !hint.Running {
+			last, err := journal.LastVisibleSibling(input.Parent, receipts)
+			if err != nil {
+				return err
+			}
+			if last != group.NodeKey {
+				continue
+			}
+		}
+		if hint.Running != (heading.Status == "running") {
+			continue
+		}
+		preview := &ReadingToolPreview{Member: heading, StartedMS: hint.At, EndedMS: hint.EndedMS}
+		if err := storagecodec.DecodeJSON(heading.Summary, &preview.Detail); err != nil {
+			return errors.Join(ErrAuthorityCorrupt, err)
+		}
+		group.SequencePreview = preview
+	}
+	return nil
+}

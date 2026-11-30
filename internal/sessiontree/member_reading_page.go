@@ -16,17 +16,18 @@ import (
 )
 
 type ReadingPageOptions struct {
-	Resident   *ReadingResident
-	Controls   bool
-	ThreadID   string
-	Parent     member.NodeKey
-	Anchor     *member.NodeKey
-	Generation int64
-	Before     bool
-	Inclusive  bool
-	Details    bool
-	Open       bool
-	Limit      int
+	ToolPreviews []ReadingToolHint
+	Resident     *ReadingResident
+	Controls     bool
+	ThreadID     string
+	Parent       member.NodeKey
+	Anchor       *member.NodeKey
+	Generation   int64
+	Before       bool
+	Inclusive    bool
+	Details      bool
+	Open         bool
+	Limit        int
 }
 
 type ReadingResident struct {
@@ -71,11 +72,26 @@ func joinReadingResident(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, re
 
 type ReadingPageNode struct {
 	member.ReadingNode
-	Text       *ReadingText
-	Compaction *ReadingCompaction
-	Receipt    *ParentEventRecord
-	Depth      int64
-	Detail     memberWindowDetail
+	SequencePreview *ReadingToolPreview
+	Text            *ReadingText
+	Compaction      *ReadingCompaction
+	Receipt         *ParentEventRecord
+	Depth           int64
+	Detail          memberWindowDetail
+}
+
+type ReadingToolHint struct {
+	EndedMS  int64
+	ID, Run  string
+	Running  bool
+	At       int64
+	Position int
+}
+
+type ReadingToolPreview struct {
+	Member             member.ReadingNode
+	Detail             memberWindowDetail
+	StartedMS, EndedMS int64
 }
 
 type ReadingPage struct {
@@ -413,6 +429,9 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 					return err
 				}
 			}
+		}
+		if err := attachReadingToolPreviews(journal, input, &page, parentEvents); err != nil {
+			return err
 		}
 		if err := resolveReadingReceipts(tx, receipts); err != nil {
 			return err

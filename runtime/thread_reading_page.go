@@ -79,18 +79,26 @@ type ThreadReadingTool struct {
 	Action      string                      `json:"action,omitempty"`
 }
 
+type ThreadReadingToolPreview struct {
+	ThreadReadingTool
+	ItemID          string `json:"item_id"`
+	StartedAtUnixMS int64  `json:"started_at_unix_ms,omitempty"`
+	EndedAtUnixMS   int64  `json:"ended_at_unix_ms,omitempty"`
+}
+
 type ThreadReadingNode struct {
-	Receipt      *ParentEvent                  `json:"receipt,omitempty"`
-	Compaction   *ThreadReadingCompactionFacts `json:"compaction,omitempty"`
-	Key          ThreadReadingKey              `json:"key"`
-	TurnID       identity.TurnID               `json:"turn_id,omitempty"`
-	RunID        identity.RunID                `json:"run_id,omitempty"`
-	Revision     int64                         `json:"revision"`
-	CreatedAt    time.Time                     `json:"created_at"`
-	ToolCount    int                           `json:"tool_count,omitempty"`
-	FailureCount int                           `json:"failure_count,omitempty"`
-	Tool         *ThreadReadingTool            `json:"tool,omitempty"`
-	Item         *ThreadReadingMessage         `json:"item,omitempty"`
+	SequencePreview *ThreadReadingToolPreview     `json:"sequence_preview,omitempty"`
+	Receipt         *ParentEvent                  `json:"receipt,omitempty"`
+	Compaction      *ThreadReadingCompactionFacts `json:"compaction,omitempty"`
+	Key             ThreadReadingKey              `json:"key"`
+	TurnID          identity.TurnID               `json:"turn_id,omitempty"`
+	RunID           identity.RunID                `json:"run_id,omitempty"`
+	Revision        int64                         `json:"revision"`
+	CreatedAt       time.Time                     `json:"created_at"`
+	ToolCount       int                           `json:"tool_count,omitempty"`
+	FailureCount    int                           `json:"failure_count,omitempty"`
+	Tool            *ThreadReadingTool            `json:"tool,omitempty"`
+	Item            *ThreadReadingMessage         `json:"item,omitempty"`
 }
 
 type ThreadReadingCompactionFacts struct {
@@ -327,6 +335,9 @@ func (service *threadRuntimeService) readingSourceForResident(ctx context.Contex
 	options.Open = opening
 	options.Resident = resident
 	options.Controls = controls
+	if input.Parent.Kind == ThreadReadingProcess {
+		options.ToolPreviews = service.readingToolPreviews(input.ThreadID, input.Parent.ID)
+	}
 	if service.host.enableParentEvents {
 		digest += ":receipts"
 	}
@@ -428,11 +439,13 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 			value := publicParentEvent(*row.Receipt, false)
 			node.Receipt = &value
 		}
+		if preview := row.SequencePreview; preview != nil {
+			tool := readingToolFacts(sessiontree.ReadingPageNode{ReadingNode: preview.Member, Detail: preview.Detail})
+			node.SequencePreview = &ThreadReadingToolPreview{ThreadReadingTool: *tool, ItemID: preview.Member.ID, StartedAtUnixMS: preview.StartedMS, EndedAtUnixMS: preview.EndedMS}
+		}
 		if row.Kind == "item" {
 			if row.Role == "tool" {
-				node.Tool = &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description}
-				node.Tool.Goal = (*ThreadReadingGoalOperation)(row.Detail.Goal)
-				node.Tool.TargetURL = row.Detail.TargetURL
+				node.Tool = readingToolFacts(row)
 			} else {
 				value, err := committedReadingItem(items, row, source.LeafID)
 				if err != nil {

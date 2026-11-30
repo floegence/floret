@@ -185,6 +185,41 @@ func readingObservationWindow(id identity.ThreadID) ThreadWindowInput {
 	return normalizeWindowInput(ThreadWindowInput{ThreadID: id, ReadingTail: true, PreviewBytes: 512, ActivityFields: true})
 }
 
+func readingToolFacts(row sessiontree.ReadingPageNode) *ThreadReadingTool {
+	return &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description, Goal: (*ThreadReadingGoalOperation)(row.Detail.Goal), TargetURL: row.Detail.TargetURL}
+}
+
+func (service *threadRuntimeService) readingToolPreviews(thread identity.ThreadID, turn string) []sessiontree.ReadingToolHint {
+	service.runtimesMu.Lock()
+	actor := service.runtimes[thread.String()]
+	service.runtimesMu.Unlock()
+	if actor == nil {
+		return nil
+	}
+	actor.mu.Lock()
+	defer actor.mu.Unlock()
+	if actor.state.turnID.String() != turn || actor.state.view.Activity != ThreadActivityActive || actor.closed || actor.deleted {
+		return nil
+	}
+	var hints []sessiontree.ReadingToolHint
+	for id, position := range actor.readingDrafts {
+		if position < 0 || position >= len(actor.state.view.Items) {
+			continue
+		}
+		item := actor.state.view.Items[position]
+		if item.ID == id && item.RunID == actor.state.runID && item.TurnID == actor.state.turnID && item.Activity != nil && item.Activity.Status == "running" {
+			hints = append(hints, sessiontree.ReadingToolHint{ID: id, Run: item.RunID.String(), Running: true, Position: position, At: item.Activity.StartedAtUnixMS})
+		}
+	}
+	if position := actor.itemIndexByID(actor.recentReadingTool); position >= 0 {
+		item := actor.state.view.Items[position]
+		if item.RunID == actor.state.runID && item.TurnID == actor.state.turnID && item.Activity != nil && threadToolActivityTerminal(item.Activity.Status) {
+			hints = append(hints, sessiontree.ReadingToolHint{ID: item.ID, Run: item.RunID.String(), Position: position, At: item.Activity.StartedAtUnixMS, EndedMS: item.Activity.EndedAtUnixMS})
+		}
+	}
+	return hints
+}
+
 func (subscription *ThreadUpdateSubscription) acceptReading(ctx context.Context, id identity.ThreadID, observation ThreadReadingObservation, join *readingJoin) error {
 	subscription.mu.Lock()
 	defer subscription.mu.Unlock()

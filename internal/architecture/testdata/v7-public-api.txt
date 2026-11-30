@@ -2049,6 +2049,7 @@ field ThreadReadingMessageDetails.References []github.com/floegence/floret/v7/ru
 field ThreadReadingMessageDetails.Context []github.com/floegence/floret/v7/runtime.MessageContextItem tag="json:\"context,omitempty\""
 field ThreadReadingMessageDetails.Interaction *github.com/floegence/floret/v7/runtime.ThreadInteraction tag="json:\"interaction,omitempty\""
 type ThreadReadingNode struct
+field ThreadReadingNode.SequencePreview *github.com/floegence/floret/v7/runtime.ThreadReadingToolPreview tag="json:\"sequence_preview,omitempty\""
 field ThreadReadingNode.Receipt *github.com/floegence/floret/v7/runtime.ParentEvent tag="json:\"receipt,omitempty\""
 field ThreadReadingNode.Compaction *github.com/floegence/floret/v7/runtime.ThreadReadingCompactionFacts tag="json:\"compaction,omitempty\""
 field ThreadReadingNode.Key github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"key\""
@@ -2173,6 +2174,11 @@ type ThreadReadingToolLinkReader interface interface{ReadPublishedToolLinks(cont
 type ThreadReadingToolLinks struct
 field ThreadReadingToolLinks.Matches []github.com/floegence/floret/v7/runtime.ThreadReadingToolLink
 field ThreadReadingToolLinks.LatestTargetOrdinal uint64
+type ThreadReadingToolPreview struct
+field ThreadReadingToolPreview.<embedded> github.com/floegence/floret/v7/runtime.ThreadReadingTool
+field ThreadReadingToolPreview.ItemID string tag="json:\"item_id\""
+field ThreadReadingToolPreview.StartedAtUnixMS int64 tag="json:\"started_at_unix_ms,omitempty\""
+field ThreadReadingToolPreview.EndedAtUnixMS int64 tag="json:\"ended_at_unix_ms,omitempty\""
 type ThreadReadingToolTarget struct
 field ThreadReadingToolTarget.Kind string
 field ThreadReadingToolTarget.ResourceRef string

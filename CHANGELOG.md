@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.153.0
+
+- Return the latest running tool heading on its published sequence. Between calls, the trailing sequence of the active run can carry its most recently completed tool heading and timing.
+
 ## v7.152.0
 
 - Keep the opening user message and confirmed final replies on the indexed root page. Expanding the turn reveals its intermediate work. A completed direct question and answer have no empty process disclosure.

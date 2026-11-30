@@ -26,6 +26,7 @@ type threadRuntimeState struct {
 	observedItemIDs       map[string]bool
 	readingDrafts         map[string]int
 	readingDraftsMoved    bool
+	recentReadingTool     string
 	summaryIndexed        bool
 	summaryPreviewIndex   int
 	summaryTimeIndex      int
@@ -95,6 +96,7 @@ func (runtime *threadRuntimeState) releaseDeletedState() {
 	runtime.sourceWindow = nil
 	runtime.observedItemIDs = nil
 	runtime.readingDrafts = nil
+	runtime.recentReadingTool = ""
 	runtime.readingDraftsMoved = false
 	runtime.summaryIndexed = false
 	runtime.summaryPreviewIndex = 0
@@ -437,6 +439,12 @@ func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID
 		}
 		if index < 0 {
 			runtime.markItem(id, ThreadItemAdded)
+		}
+		if !live {
+			previous := runtime.itemIndexByID(runtime.recentReadingTool)
+			if previous < 0 || runtime.state.view.Items[previous].RunID != runID || runtime.state.view.Items[previous].Activity == nil || activity.EndedAtUnixMS >= runtime.state.view.Items[previous].Activity.EndedAtUnixMS {
+				runtime.recentReadingTool = id
+			}
 		}
 		if runtime.observedItemIDs == nil {
 			runtime.observedItemIDs = map[string]bool{}

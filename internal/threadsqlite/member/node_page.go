@@ -155,6 +155,34 @@ func (journal *Journal) PageSources(nodes []ReadingNode) (map[int64]EntryEvent, 
 	return entries, nil
 }
 
+func (journal *Journal) LastVisibleSibling(parent NodeKey, receipts bool) (key NodeKey, err error) {
+	parentID, err := parent.parentKey()
+	if err != nil {
+		return key, err
+	}
+	where := ` WHERE ` + journal.nodeScope() + ` AND page_parent=? AND fold_flags=0`
+	index := "read_visible_siblings"
+	if !receipts {
+		where += ` AND node_kind!='receipt'`
+		index = "read_without_receipts"
+	}
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT node_kind,item_id FROM `+journal.database+`read_items INDEXED BY `+index+where+` ORDER BY first_seq DESC,position DESC,node_kind DESC,item_id DESC LIMIT 1`, parentID).Scan(&key.Kind, &key.ID)
+	return key, err
+}
+
+func (journal *Journal) SequenceToolHeading(turn, run, id string) (group string, tool ReadingNode, err error) {
+	var parent string
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT page_parent,tool_name,status,summary FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind='item' AND item_id=? AND role='tool' AND turn_id=? AND run_id=? AND fold_flags=0`, id, turn, run).Scan(&parent, &tool.Tool, &tool.Status, &tool.Summary)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", tool, nil
+	}
+	if memberGroup, grouped := strings.CutPrefix(parent, "sequence:"); grouped {
+		group = memberGroup
+	}
+	tool.NodeKey = NodeKey{Kind: "item", ID: id}
+	return group, tool, err
+}
+
 func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, before bool, limit int, receipts bool) ([]ReadingNode, bool, error) {
 	if limit < 1 || limit > 40 || inclusive && anchor == nil {
 		return nil, false, spi.ErrInvalidArgument
