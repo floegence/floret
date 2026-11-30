@@ -25,10 +25,10 @@ func verifyOfflineNamespace(ctx context.Context, tx *sql.Tx, catalog bool) error
 		if err := tx.QueryRowContext(ctx, `SELECT CAST(value AS TEXT) FROM source_catalog.floret_backend_metadata WHERE name='physical_schema'`).Scan(&version); err != nil {
 			return err
 		}
-		if version == "11" || version == "12" || version == "13" {
+		if version == "11" || version == "12" || version == "13" || version == "14" {
 			kinds += `,'floret.sessiontree.execution-inventory.v1'`
 		}
-		if version == "12" || version == "13" {
+		if version == "12" || version == "13" || version == "14" {
 			kinds += `,'floret.sessiontree.stop-members.v1'`
 		}
 	}
@@ -65,6 +65,8 @@ func PrepareMemberCatalog(ctx context.Context, source *Backend, destination stri
 		previous = "12"
 	case 8:
 		previous = "13"
+	case 9:
+		previous = "14"
 	default:
 		return nil, ErrFileFormat
 	}

@@ -89,6 +89,7 @@ type ReadingPage struct {
 }
 
 type ReadingThreadHeader struct {
+	TurnContent     *member.TurnContent
 	Joined          bool
 	JoinedDepth     int64
 	CommittedDrafts map[string]bool
@@ -288,6 +289,12 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 			header.Lifecycle, err = publishedLifecycle(ctx, tx, meta, published.Turn, published.Status, published.Controls)
 			if err != nil {
 				return err
+			}
+			if current := header.Lifecycle; current.TurnID != "" && current.RunID != "" {
+				header.TurnContent, err = journal.CurrentTurnContent(current.TurnID, current.RunID)
+				if err != nil {
+					return err
+				}
 			}
 			page.Header = header
 		}

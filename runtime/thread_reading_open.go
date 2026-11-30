@@ -16,6 +16,7 @@ type ThreadReadingOpener interface {
 }
 
 type ThreadReadingOpening struct {
+	TurnContent         *ThreadReadingTurnContent                            `json:"turn_content,omitempty"`
 	Failure             *ThreadTurnFailure                                   `json:"failure,omitempty"`
 	Cancellation        *ThreadCancellation                                  `json:"cancellation,omitempty"`
 	RunProgress         *ThreadRunProgress                                   `json:"run_progress,omitempty"`
@@ -62,6 +63,11 @@ type ThreadReadingOpening struct {
 
 // ThreadReadingGoal identifies the effective Goal mutation and its current status.
 type ThreadReadingGoal sessiontree.ReadingGoal
+
+type ThreadReadingTurnContent struct {
+	LatestAssistantItemID string `json:"latest_assistant_item_id,omitempty"`
+	HasFinalText          bool   `json:"has_final_text"`
+}
 
 type ThreadReadingUsage struct {
 	Available    bool      `json:"available"`
@@ -122,6 +128,7 @@ func (service *threadRuntimeService) openReading(ctx context.Context, scope thre
 		ModelContextEntryID: current.ModelSource, Policy: ThreadContextPolicy(header.Context.Policy),
 		UsageTotals: (*ThreadTokenUsageTotals)(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),
 	}
+	opening.TurnContent = (*ThreadReadingTurnContent)(header.TurnContent)
 	for name, controls := range header.ControlPages {
 		set := ThreadReadingControlSet(name)
 		version := ThreadReadingControlVersion{ThreadID: id, Set: set, Generation: page.Generation, Revision: current.Revision}

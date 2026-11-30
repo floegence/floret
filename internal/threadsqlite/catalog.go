@@ -43,7 +43,7 @@ type Replacement struct {
 }
 
 const metadataSchema = `CREATE TABLE floret_backend_metadata (name TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID`
-const memberCatalogVersion = "14"
+const memberCatalogVersion = "15"
 const routesSchema = `CREATE TABLE floret_thread_routes (thread TEXT NOT NULL PRIMARY KEY,file BLOB UNIQUE CHECK(file IS NULL OR length(file)=16)) WITHOUT ROWID`
 const decisionsSchema = `CREATE TABLE floret_thread_decisions (operation TEXT NOT NULL PRIMARY KEY,fingerprint BLOB NOT NULL CHECK(length(fingerprint)=32)) WITHOUT ROWID`
 const stagingSchema = `CREATE TABLE floret_thread_staging (file BLOB PRIMARY KEY CHECK(length(file)=16), thread TEXT NOT NULL UNIQUE) WITHOUT ROWID`

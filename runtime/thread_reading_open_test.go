@@ -13,6 +13,73 @@ import (
 	"github.com/floegence/floret/v7/threadquery"
 )
 
+func TestOpenThreadPreservesStoppedRunTextLocationOutsideRootPage(t *testing.T) {
+	ctx := t.Context()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry sessiontree.Entry) {
+		t.Helper()
+		entry.ThreadID = "thread"
+		if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(sessiontree.Entry{Type: sessiontree.EntryAssistantMessage, TurnID: "turn", RunID: "run", Message: session.Message{Role: session.Assistant, ContentSourceID: "progress", Content: "Verified the first two results."}})
+	appendEntry(sessiontree.Entry{Type: sessiontree.EntryAssistantMessage, TurnID: "turn", RunID: "run", Message: session.Message{Role: session.Assistant, ContentSourceID: "space", Content: "  \n"}})
+	appendEntry(sessiontree.Entry{Type: sessiontree.EntryTurnMarker, TurnStatus: sessiontree.TurnAborted, TurnID: "turn", RunID: "run"})
+	appendEntry(sessiontree.Entry{Type: sessiontree.EntryUserMessage, Message: session.Message{Role: session.User, Content: "unowned note"}})
+	scope := threadquery.Scope{Authority: "reading", ThreadIDs: []identity.ThreadID{"thread"}}
+	opening, err := service.(ThreadReadingOpener).OpenThread(ctx, scope, "thread", 1)
+	if err != nil || opening.TurnID != "turn" || len(opening.Page.Nodes) != 1 || opening.Page.Nodes[0].TurnID != "" {
+		t.Fatal("missing unowned tail", opening, err)
+	}
+	if content := opening.TurnContent; content == nil || content.LatestAssistantItemID != "progress" || content.HasFinalText {
+		t.Fatalf("missing stopped run progress: %+v", content)
+	}
+}
+
+func TestOpeningTextBelongsToTheCurrentExecution(t *testing.T) {
+	ctx := t.Context()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	check := func(run, item string, final bool) {
+		t.Helper()
+		head, err := service.(ThreadReadingOpener).OpenThread(ctx, scope, "thread", 1)
+		if err != nil || head.RunID.String() != run || head.TurnContent == nil || head.TurnContent.LatestAssistantItemID != item || head.TurnContent.HasFinalText != final {
+			t.Fatalf("run %s: %+v, %v", run, head.TurnContent, err)
+		}
+	}
+	appendEntry := func(id, run string, entry sessiontree.Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", run
+		if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("run", "", false)
+	appendEntry("answer", "run", sessiontree.Entry{Type: sessiontree.EntryAssistantMessage, Message: session.Message{Role: session.Assistant, ContentSourceID: "answer-item", Content: "Done."}})
+	check("run", "answer-item", false)
+	appendEntry("complete", "run", sessiontree.Entry{Type: sessiontree.EntryTurnMarker, TurnStatus: sessiontree.TurnCompleted, Metadata: map[string]string{sessiontree.FinalResponseEntriesMetadataKey: `["answer"]`}})
+	check("run", "answer-item", true)
+	_, err = host.store.repo.Append(ctx, sessiontree.Entry{ThreadID: "thread", Type: sessiontree.EntryTurnMarker, TurnID: "turn", RunID: "run", TurnStatus: sessiontree.TurnAborted}, sessiontree.AppendOptions{ID: "late-stop"})
+	if !errors.Is(err, sessiontree.ErrStaleAuthority) {
+		t.Fatalf("late stop after final delivery: %v", err)
+	}
+	check("run", "answer-item", true)
+	_, err = host.store.repo.(sessiontree.RuntimeTurnRepo).AcceptTurn(ctx, sessiontree.AcceptTurnRequest{ThreadID: "thread", TurnID: "next", RunID: "next-run", LogicalRequestID: "second", RequestFingerprint: "second", InputRequestFingerprint: "second-input", Input: session.Message{Role: session.User, Content: "next question"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("next-run", "", false)
+}
+
 func TestOpenThreadPairsPublishedHeadWithRootPage(t *testing.T) {
 	ctx := t.Context()
 	host := reopenDeferredMemberWithAcceptedTurn(t)

@@ -197,6 +197,24 @@ func TestReadingPageHiddenWork(t *testing.T) {
 					if work > 64 {
 						t.Errorf("%s root read touches hidden range: %d pages", cache, work)
 					}
+					tx, err = connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+					if err != nil {
+						t.Fatal(err)
+					}
+					journal, err = OpenJournal(ctx, tx, "thread", false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					content, err := journal.CurrentTurnContent("turn", "run")
+					if err != nil || content == nil || content.LatestAssistantItemID != "" || content.HasFinalText {
+						t.Fatal(content, err)
+					}
+					if err := tx.Commit(); err != nil {
+						t.Fatal(err)
+					}
+					if work := pages(); work > 32 {
+						t.Fatalf("%s current turn text touches hidden range: %d pages", cache, work)
+					}
 				}
 			}
 			if hidden == 50000 {

@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.150.0
+
+- Publish the current run's latest readable assistant item and confirmed final-text presence in the opening snapshot, including when the turn lies outside the root page. Format-10 members index both facts during publication. The offline converter accepts stopped catalogs through format 14.
+
 ## v7.149.0
 
 - Page every visible turn-owned record through one stable outline, including user replies, final output, receipts, tool sequences and compactions. Tool rows can display the requested web fetch origin and path directly from the indexed heading.

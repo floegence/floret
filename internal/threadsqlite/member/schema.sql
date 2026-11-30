@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 9),
+  format INTEGER NOT NULL CHECK (format = 10),
   leaf_seq INTEGER REFERENCES history_events(seq),
   summary_seq INTEGER REFERENCES history_events(seq),
   summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
@@ -174,6 +174,7 @@ CREATE TABLE read_items (
   failure_count INTEGER NOT NULL DEFAULT 0 CHECK(failure_count BETWEEN 0 AND tool_count),
   summary BLOB NOT NULL CHECK (length(summary) <= 8192),
   reading_text BLOB CHECK(reading_text IS NULL OR (view_kind='node' AND node_kind='item' AND role IN ('assistant','user'))),
+  readable_assistant INTEGER NOT NULL DEFAULT 0 CHECK(readable_assistant IN (0,1) AND (readable_assistant=0 OR (role IS 'assistant' AND reading_text IS NOT NULL))),
   inline_bytes INTEGER NOT NULL DEFAULT 0 CHECK(inline_bytes>=0),
   page_cost INTEGER GENERATED ALWAYS AS (512+inline_bytes+length(summary)+length(CAST(item_id AS BLOB))+coalesce(length(CAST(turn_id AS BLOB)),0)+coalesce(length(CAST(run_id AS BLOB)),0)+coalesce(length(CAST(tool_name AS BLOB)),0)) VIRTUAL,
   CHECK((view_kind='pending') = (node_kind='pending')),
@@ -217,6 +218,8 @@ CREATE INDEX read_without_receipts ON read_items(generation,page_parent,first_se
 CREATE INDEX read_open_compaction ON read_items(generation,turn_id,run_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_current_compaction ON read_items(generation,last_seq,item_id) WHERE view_kind='node' AND node_kind='compaction' AND status='running';
 CREATE INDEX read_pending_response ON read_items(generation,turn_id,run_id,position) WHERE pending_response=1;
+CREATE INDEX read_run_text ON read_items(generation,turn_id,run_id,position DESC,item_id) WHERE readable_assistant=1 AND fold_flags=0;
+CREATE INDEX read_run_final ON read_items(generation,turn_id,run_id) WHERE readable_assistant=1 AND fold_flags=0 AND final_depth IS NOT NULL;
 CREATE INDEX read_latest_input ON read_items(generation,first_seq DESC) WHERE view_kind='pending' AND role='input';
 CREATE INDEX read_time ON read_items(generation, view_kind, at_ns, item_id);
 CREATE INDEX read_turn ON read_items(generation, view_kind, turn_id, position);

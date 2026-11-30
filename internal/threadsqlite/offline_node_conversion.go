@@ -24,9 +24,10 @@ const workInboxSchemaDigest = "e5c2127ff0962155a9c293939cb20e1bcddadc8b748438bcb
 const readingHeadSchemaDigest = "d86d3e153e5e8d8b29ca532cf8084c3c40af4cf2004d81e130670e40f0d02e1b"
 const readingControlsSchemaDigest = "3b3210d58a2c3217247efa7edbc7697a403919680b335ba57e568f36dee6d11a"
 const turnOutlineSchemaDigest = "d8a2aeb7977218e5bfb48a199cefd355fb39017578d29ed03d540a0edaf81b25"
+const wholeTurnSchemaDigest = "90f4e2b52f1c5f155c04849bd02f38fb315bad482cea1f93d9a56c194577f321"
 
 func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
-	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13"}[version]
+	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13", 9: "14"}[version]
 	if catalogVersion == "" {
 		return nil, ErrFileFormat
 	}
@@ -72,7 +73,7 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest}[version] {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest, 9: wholeTurnSchemaDigest}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
@@ -135,13 +136,23 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 		if err := verifyTurnOutlineCounts(ctx, tx); err != nil {
 			return err
 		}
-		if version == 8 {
-			const fields = `generation,view_kind,node_kind,CASE WHEN node_kind='receipt' THEN '' ELSE parent_key END,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,reading_text,inline_bytes,`
-			const where = ` WHERE node_kind!='process'`
-			const summary = `CASE WHEN view_kind='node' AND role='tool' THEN json_remove(CAST(summary AS TEXT),'$.target_url') ELSE CAST(summary AS TEXT) END`
-			if err := compareReadingSets(ctx, tx, "reading members", `SELECT `+fields+summary+` FROM previous.read_items`+where, `SELECT `+fields+summary+` FROM main.read_items`+where); err != nil {
+		const releasedPage = ` FROM previous.read_items WHERE generation=(SELECT read_gen FROM previous.floret_thread_header)`
+		const convertedPage = ` FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header)`
+		if version == 9 {
+			const rows = `view_kind,node_kind,parent_key,page_parent,member_count,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,summary,reading_text,inline_bytes,page_cost`
+			if err := compareReadingSets(ctx, tx, "whole turn rows", `SELECT `+rows+releasedPage, `SELECT `+rows+convertedPage); err != nil {
 				return err
 			}
+		}
+		if version == 8 {
+			const fields = `view_kind,node_kind,CASE WHEN node_kind='receipt' THEN '' ELSE parent_key END,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,reading_text,inline_bytes,`
+			const where = ` AND node_kind!='process'`
+			const summary = `CASE WHEN view_kind='node' AND role='tool' THEN json_remove(CAST(summary AS TEXT),'$.target_url') ELSE CAST(summary AS TEXT) END`
+			if err := compareReadingSets(ctx, tx, "reading members", `SELECT `+fields+summary+releasedPage+where, `SELECT `+fields+summary+convertedPage+where); err != nil {
+				return err
+			}
+		}
+		if version >= 8 {
 			for _, table := range []string{"read_text_ranges", "read_tool_calls", "read_tool_targets", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "host_work_inbox", "context_lifecycle_sources", "branch_ancestors"} {
 				if err := compareReadingSets(ctx, tx, table, `SELECT * FROM previous.`+table, `SELECT * FROM main.`+table); err != nil {
 					return err

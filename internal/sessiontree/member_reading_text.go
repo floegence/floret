@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -16,16 +17,17 @@ import (
 )
 
 type readingTextHead struct {
-	User        *readingUserHead `json:"user,omitempty"`
-	Bytes       int              `json:"bytes"`
-	InlineBytes int              `json:"inline_bytes,omitempty"`
-	Runes       int              `json:"runes"`
-	Depth       int64            `json:"depth"`
-	Started     *time.Time       `json:"started,omitempty"`
-	Ended       *time.Time       `json:"ended,omitempty"`
-	SourceCount int              `json:"source_count,omitempty"`
-	SourceBytes int              `json:"source_bytes,omitempty"`
-	SourceHash  []byte           `json:"source_hash,omitempty"`
+	readableAssistant bool
+	User              *readingUserHead `json:"user,omitempty"`
+	Bytes             int              `json:"bytes"`
+	InlineBytes       int              `json:"inline_bytes,omitempty"`
+	Runes             int              `json:"runes"`
+	Depth             int64            `json:"depth"`
+	Started           *time.Time       `json:"started,omitempty"`
+	Ended             *time.Time       `json:"ended,omitempty"`
+	SourceCount       int              `json:"source_count,omitempty"`
+	SourceBytes       int              `json:"source_bytes,omitempty"`
+	SourceHash        []byte           `json:"source_hash,omitempty"`
 }
 
 type ReadingText struct {
@@ -105,8 +107,10 @@ func (head *readingTextHead) append(journal *member.Journal, entry Entry) error 
 			return ErrAuthorityCorrupt
 		}
 		body, size, runes = &ref, facts.Bytes, facts.Runes
+		head.readableAssistant = head.readableAssistant || facts.NonSpace
 	} else {
 		packed = []byte(text)
+		head.readableAssistant = head.readableAssistant || strings.TrimSpace(text) != ""
 	}
 	if err := journal.AppendTextRange(item, "content", head.Bytes, size, packed, body); err != nil {
 		return err
@@ -137,7 +141,7 @@ func (head readingTextHead) store(journal *member.Journal, item string) error {
 	if head.User != nil {
 		inline = len(raw)
 	}
-	return journal.SetTextHead(item, raw, inline)
+	return journal.SetTextHead(item, raw, inline, head.readableAssistant)
 }
 
 func updateReadingText(journal *member.Journal, entry Entry, create bool) error {

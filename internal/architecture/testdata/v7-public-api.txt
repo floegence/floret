@@ -2067,6 +2067,7 @@ field ThreadReadingObservation.Execution *github.com/floegence/floret/v7/runtime
 type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
+field ThreadReadingOpening.TurnContent *github.com/floegence/floret/v7/runtime.ThreadReadingTurnContent tag="json:\"turn_content,omitempty\""
 field ThreadReadingOpening.Failure *github.com/floegence/floret/v7/runtime.ThreadTurnFailure tag="json:\"failure,omitempty\""
 field ThreadReadingOpening.Cancellation *github.com/floegence/floret/v7/runtime.ThreadCancellation tag="json:\"cancellation,omitempty\""
 field ThreadReadingOpening.RunProgress *github.com/floegence/floret/v7/runtime.ThreadRunProgress tag="json:\"run_progress,omitempty\""
@@ -2186,6 +2187,9 @@ field ThreadReadingTurn.WaitingMS int64 tag="json:\"waiting_ms\""
 field ThreadReadingTurn.ElapsedMS int64 tag="json:\"elapsed_ms\""
 field ThreadReadingTurn.WorkDurationMS int64 tag="json:\"work_duration_ms\""
 field ThreadReadingTurn.FinalBoundaryComplete bool tag="json:\"final_boundary_complete,omitempty\""
+type ThreadReadingTurnContent struct
+field ThreadReadingTurnContent.LatestAssistantItemID string tag="json:\"latest_assistant_item_id,omitempty\""
+field ThreadReadingTurnContent.HasFinalText bool tag="json:\"has_final_text\""
 type ThreadReadingUsage struct
 field ThreadReadingUsage.Available bool tag="json:\"available\""
 field ThreadReadingUsage.Measured bool tag="json:\"measured\""
