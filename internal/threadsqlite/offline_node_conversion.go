@@ -25,9 +25,10 @@ const readingHeadSchemaDigest = "d86d3e153e5e8d8b29ca532cf8084c3c40af4cf2004d81e
 const readingControlsSchemaDigest = "3b3210d58a2c3217247efa7edbc7697a403919680b335ba57e568f36dee6d11a"
 const turnOutlineSchemaDigest = "d8a2aeb7977218e5bfb48a199cefd355fb39017578d29ed03d540a0edaf81b25"
 const wholeTurnSchemaDigest = "90f4e2b52f1c5f155c04849bd02f38fb315bad482cea1f93d9a56c194577f321"
+const turnContentSchemaDigest = "397372ecdbcf5f9fee68b0c71bc99557624615eb456459fc183d5547c71f117c"
 
 func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
-	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13", 9: "14"}[version]
+	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13", 9: "14", 10: "15"}[version]
 	if catalogVersion == "" {
 		return nil, ErrFileFormat
 	}
@@ -73,7 +74,7 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest, 9: wholeTurnSchemaDigest}[version] {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest, 9: wholeTurnSchemaDigest, 10: turnContentSchemaDigest}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
@@ -138,9 +139,15 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 		}
 		const releasedPage = ` FROM previous.read_items WHERE generation=(SELECT read_gen FROM previous.floret_thread_header)`
 		const convertedPage = ` FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header)`
-		if version == 9 {
-			const rows = `view_kind,node_kind,parent_key,page_parent,member_count,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,summary,reading_text,inline_bytes,page_cost`
-			if err := compareReadingSets(ctx, tx, "whole turn rows", `SELECT `+rows+releasedPage, `SELECT `+rows+convertedPage); err != nil {
+		if version >= 9 {
+			rows := `view_kind,node_kind,parent_key,member_count,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,tool_count,failure_count,summary,reading_text,inline_bytes,page_cost`
+			if version >= 10 {
+				rows += `,readable_assistant`
+			}
+			const openings = `WITH openings AS (SELECT r.turn_id,min(r.first_seq) AS seq FROM previous.read_items r JOIN previous.history_events msg ON msg.seq=r.first_seq JOIN previous.history_events start ON start.entry_no=msg.parent_no WHERE r.generation=(SELECT read_gen FROM previous.floret_thread_header) AND r.view_kind='node' AND r.role='user' AND msg.kind='user_message' AND start.kind='turn_marker' AND start.turn_marker='started' AND start.turn_id=msg.turn_id AND start.run_id=msg.run_id GROUP BY r.turn_id) `
+			const expectedParent = `CASE WHEN final_depth IS NOT NULL OR (view_kind='node' AND role='user' AND first_seq IN (SELECT seq FROM openings)) THEN '' ELSE page_parent END`
+			const visibility = `CASE WHEN node_kind!='process' THEN fold_flags END`
+			if err := compareReadingSets(ctx, tx, "turn conversation rows", openings+`SELECT `+rows+`,`+visibility+`,`+expectedParent+releasedPage, `SELECT `+rows+`,`+visibility+`,page_parent`+convertedPage); err != nil {
 				return err
 			}
 		}
@@ -224,5 +231,15 @@ func verifyTurnOutlineCounts(ctx context.Context, tx *sql.Tx) error {
 		FROM main.read_items WHERE ` + scope + ` AND fold_flags=0 AND turn_id IS NOT NULL
 		AND node_kind IN ('item','compaction','receipt') GROUP BY turn_id`
 	actual := `SELECT item_id,member_count,tool_count,failure_count FROM main.read_items WHERE ` + scope + ` AND node_kind='process' AND (member_count>0 OR tool_count>0)`
-	return compareReadingSets(ctx, tx, "turn outline totals", expected, actual)
+	if err := compareReadingSets(ctx, tx, "turn outline totals", expected, actual); err != nil {
+		return err
+	}
+	var invalid bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.read_items outline WHERE `+scope+` AND node_kind='process' AND fold_flags IS NOT (member_count=0 OR (
+		EXISTS(SELECT 1 FROM main.read_items r WHERE r.generation=outline.generation AND r.turn_id=outline.turn_id AND r.final_depth IS NOT NULL)
+		AND NOT EXISTS(SELECT 1 FROM main.read_items child WHERE child.generation=outline.generation AND child.view_kind='node' AND child.page_parent='process:'||outline.item_id AND child.fold_flags=0))))`).Scan(&invalid)
+	if invalid {
+		return spi.ErrIndexCorrupt
+	}
+	return err
 }

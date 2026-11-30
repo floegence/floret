@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.152.0
+
+- Keep the opening user message and confirmed final replies on the indexed root page. Expanding the turn reveals its intermediate work. A completed direct question and answer have no empty process disclosure.
+- Convert stopped format-15 catalogs with `prepare-conversation`. The operator verifies the journal, content blocks and the new reading membership before installation.
+
 ## v7.151.0
 
 - Read the indexed direct-child count independently of a conversation opening or child page, using the same authorized parent scope.

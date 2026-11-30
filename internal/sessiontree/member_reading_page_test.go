@@ -236,11 +236,11 @@ func TestReadingCompactionKeepsItsOriginalPosition(t *testing.T) {
 	read := func(status string) {
 		t.Helper()
 		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40}, func(PathMetadata, bool) []string { return nil })
-		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Kind != "process" || page.Nodes[0].ID != "turn" || len(page.Entries) != 0 {
+		if err != nil || len(page.Nodes) != 2 || page.Nodes[0].ID != "prompt" || page.Nodes[1].Kind != "process" || page.Nodes[1].ID != "turn" || len(page.Entries) != 0 {
 			t.Fatalf("%s: %+v, %v", status, page.Nodes, err)
 		}
 		page, err = repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 40}, func(PathMetadata, bool) []string { return nil })
-		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].ID != "operation" || page.Nodes[1].Compaction == nil || page.Nodes[1].Compaction.Status != status || page.Nodes[2].ID != "answer" {
+		if err != nil || len(page.Nodes) != 2 || page.Nodes[0].ID != "operation" || page.Nodes[0].Compaction == nil || page.Nodes[0].Compaction.Status != status || page.Nodes[1].ID != "answer" {
 			t.Fatalf("turn compaction %s: %+v, %v", status, page.Nodes, err)
 		}
 	}
@@ -301,15 +301,15 @@ func TestMemberReadingIntermediateOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(page.Nodes) != 1 || page.Nodes[0].NodeKey != (member.NodeKey{Kind: "process", ID: "turn"}) || len(page.Entries) != 0 {
+		if len(page.Nodes) != 4 || page.Nodes[0].ID != "question" || page.Nodes[1].NodeKey != (member.NodeKey{Kind: "process", ID: "turn"}) || page.Nodes[2].ID != "assistant:entry:answer" || page.Nodes[3].ID != "assistant:entry:answer-tail" || len(page.Entries) != 0 {
 			t.Fatalf("rebuilt=%t: roots %+v", rebuild, page.Nodes)
 		}
-		input.Parent = page.Nodes[0].NodeKey
+		input.Parent = page.Nodes[1].NodeKey
 		child, err := repo.ReadNodePage(ctx, input, fields)
-		if err != nil || len(child.Nodes) != 7 || child.Nodes[0].ID != "question" || child.Nodes[1].Text == nil || child.Nodes[1].Text.Text != "intermediate" || child.Nodes[2].ID != "follow-up" || child.Nodes[3].Run != "another" || child.Nodes[4].Role != "tool" || len(child.Entries) != 0 {
+		if err != nil || len(child.Nodes) != 4 || child.Nodes[0].Text == nil || child.Nodes[0].Text.Text != "intermediate" || child.Nodes[1].ID != "follow-up" || child.Nodes[2].Run != "another" || child.Nodes[3].Role != "tool" || len(child.Entries) != 0 {
 			t.Fatal("confirmed intermediate", child, err)
 		}
-		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || child.Nodes[5].FinalDepth != boundary || child.Nodes[6].FinalDepth != boundary || child.Nodes[3].FinalDepth != 0 {
+		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || page.Nodes[2].FinalDepth != boundary || page.Nodes[3].FinalDepth != boundary || child.Nodes[2].FinalDepth != 0 {
 			t.Fatalf("final boundary %d: %+v", boundary, child.Nodes)
 		}
 	}

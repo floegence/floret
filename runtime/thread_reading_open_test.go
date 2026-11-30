@@ -68,6 +68,13 @@ func TestOpeningTextBelongsToTheCurrentExecution(t *testing.T) {
 	check("run", "answer-item", false)
 	appendEntry("complete", "run", sessiontree.Entry{Type: sessiontree.EntryTurnMarker, TurnStatus: sessiontree.TurnCompleted, Metadata: map[string]string{sessiontree.FinalResponseEntriesMetadataKey: `["answer"]`}})
 	check("run", "answer-item", true)
+	page, err := service.(ThreadReadingPageReader).ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: "thread", Direction: ThreadWindowAfter, Limit: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Nodes) != 2 || page.Nodes[0].Item == nil || page.Nodes[0].Item.Kind != ThreadItemUser || page.Nodes[0].Item.Text != "continue work" || page.Nodes[1].Key.ID != "answer-item" || page.Nodes[1].Item == nil || !page.Nodes[1].Item.Final {
+		t.Fatalf("collapsed conversation must begin with the request and end with the published final answer: %+v", page.Nodes)
+	}
 	_, err = host.store.repo.Append(ctx, sessiontree.Entry{ThreadID: "thread", Type: sessiontree.EntryTurnMarker, TurnID: "turn", RunID: "run", TurnStatus: sessiontree.TurnAborted}, sessiontree.AppendOptions{ID: "late-stop"})
 	if !errors.Is(err, sessiontree.ErrStaleAuthority) {
 		t.Fatalf("late stop after final delivery: %v", err)
@@ -125,7 +132,7 @@ func TestOpenThreadPairsPublishedHeadWithRootPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	opening, err = reader.OpenThread(ctx, scope, "thread", 1)
-	if err != nil || opening.Preview != "input-39" || opening.Page.LeafID != "input-39" || opening.Page.Next != nil {
+	if err != nil || opening.Preview != "input-39" || opening.Page.LeafID != "input-39" || opening.Page.Next == nil {
 		t.Fatal("latest publication", opening.Preview, err)
 	}
 }

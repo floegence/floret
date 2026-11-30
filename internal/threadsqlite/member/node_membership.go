@@ -251,7 +251,15 @@ func (journal *Journal) MarkFinalResponse(content, reasoning, turn, run string, 
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, ErrContentIntegrity
 	}
-	return position, err
+	if err != nil {
+		return 0, err
+	}
+	table := journal.database + "read_items"
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` AS outline SET source_rev=?,fold_flags=NOT EXISTS(
+		SELECT 1 FROM `+table+` child WHERE child.generation=outline.generation AND child.view_kind='node'
+		AND child.page_parent='process:'||outline.item_id AND child.fold_flags=0)
+		WHERE `+journal.nodeScope()+` AND node_kind='process' AND item_id=?`, revision, turn)
+	return position, oneNodeChanged(result, err)
 }
 
 func (journal *Journal) ConfirmPendingResponses(turn, run string) error {

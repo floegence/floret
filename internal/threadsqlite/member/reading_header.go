@@ -25,7 +25,7 @@ func (journal *Journal) CurrentTurnContent(turn, run string) (*TurnContent, erro
 	var content TurnContent
 	err := journal.tx.QueryRowContext(journal.ctx, `SELECT coalesce((SELECT item_id FROM `+table+` INDEXED BY read_run_text WHERE `+readable+` ORDER BY position DESC LIMIT 1),''),
 		EXISTS(SELECT 1 FROM `+table+` INDEXED BY read_run_final WHERE `+readable+` AND final_depth IS NOT NULL)
-		FROM `+table+` outline WHERE `+journal.nodeScope()+` AND node_kind='process' AND item_id=? AND fold_flags=0`, run, run, turn).Scan(&content.LatestAssistantItemID, &content.HasFinalText)
+		FROM `+table+` outline WHERE `+journal.nodeScope()+` AND node_kind='process' AND item_id=? AND member_count>0`, run, run, turn).Scan(&content.LatestAssistantItemID, &content.HasFinalText)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -1295,7 +1295,7 @@ func TestMemberParentReceipts(t *testing.T) {
 	hidden := member.NodeKey{Kind: "receipt", ID: next.Events[0].ID}
 	parent := member.NodeKey{Kind: "process", ID: "turn-parent"}
 	without, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Parent: parent, Limit: 1}, func(PathMetadata, bool) []string { return nil })
-	if err != nil || without.HasMore || len(without.Nodes) != 1 || without.Nodes[0].Role != "user" {
+	if err != nil || without.HasMore || len(without.Nodes) != 0 {
 		t.Fatalf("disabled receipt visibility: %+v %v", without, err)
 	}
 	if _, _, err := repo.LocateReadingNode(ctx, "parent", hidden); !errors.Is(err, spi.ErrNotFound) {

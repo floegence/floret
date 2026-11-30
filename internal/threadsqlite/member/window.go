@@ -111,6 +111,16 @@ func (journal *Journal) PutWindow(item WindowItem, create bool) error {
 	if err != nil || n != 1 {
 		return errors.Join(ErrContentIntegrity, err)
 	}
+	if create && item.Role == "user" {
+		_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+table+` AS candidate SET opens_turn=1 WHERE `+journal.windowScope()+` AND item_id=? AND EXISTS (
+			SELECT 1 FROM `+events+` message JOIN `+events+` start ON start.entry_no=message.parent_no
+			WHERE message.seq=first_seq AND message.kind='user_message' AND start.kind='turn_marker' AND start.turn_marker='started'
+			AND start.turn_id=message.turn_id AND start.run_id=message.run_id)
+			AND NOT EXISTS(SELECT 1 FROM `+table+` opening WHERE opening.generation=candidate.generation AND opening.turn_id=candidate.turn_id AND opening.opens_turn=1)`, item.ID)
+		if err != nil {
+			return err
+		}
+	}
 	next, err := journal.nodeMember(`item_id=?`, item.ID)
 	if err != nil {
 		return err

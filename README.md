@@ -1411,14 +1411,14 @@ For a local environment with one history database per thread, use
 `storage.ThreadSQLite(absolutePath)`. The parent directory must exist. The
 fixed file and its sibling `.d` directory form one environment; do not copy
 the fixed file alone to back it up. This constructor creates and opens only
-physical format 15. The opening includes the latest readable assistant item and final-text presence for the current execution. Convert formats 6 through 14 using the [offline operator for a stopped
+physical format 16. The opening includes the latest readable assistant item and final-text presence for the current execution. Convert formats 6 through 15 using the [offline operator for a stopped
 environment](scripts/testdata/thread-member-cutover/README.md). Single-file stores remain a
 separate source. Fork selects the message prefix at its anchor and freezes the
 reachable output committed in that same fork snapshot. An already frozen output
 keeps its exact boundary, including on a second fork.
 
 `runtime.ThreadReadingPageReader` reads one level of a prepared thread in
-canonical order. Start with an empty parent, then request a specific process
+canonical order. The root page presents the opening user message, a single process for intermediate work, and each confirmed final response in order. A direct question and final answer need no process disclosure. Start with an empty parent, then request a specific process
 or sequence only when needed. A page includes complete short visible text or
 a canonical body locator. Tool rows carry public title facts, not tool bodies.
 Pages contain at most 40 siblings and 64 KiB of JSON. Oversized message
