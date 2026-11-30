@@ -558,7 +558,7 @@ func TestMemberRootPageBudgetsEscapedTextBeforeReadingBodies(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, before := range []bool{false, true} {
-		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40, Before: before}, func(PathMetadata, bool) []string { return []string{"content"} })
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 40, Before: before}, func(PathMetadata, bool) []string { return []string{"content"} })
 		if err != nil || !page.HasMore || len(page.Nodes) < 1 || len(page.Nodes) > 3 {
 			t.Fatalf("before=%t nodes=%d more=%t err=%v", before, len(page.Nodes), page.HasMore, err)
 		}
@@ -669,7 +669,7 @@ func TestMemberReadingPageSelectsOnlyRequestedInteraction(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
 	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "interaction:visible" || len(page.Entries) != 1 {
 		t.Fatalf("selected interaction: %v, %v", page.Nodes, err)
 	}
@@ -1242,7 +1242,7 @@ func TestMemberParentReceipts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		input := ReadingPageOptions{ThreadID: "parent", Limit: 1}
+		input := ReadingPageOptions{ThreadID: "parent", Parent: member.NodeKey{Kind: "process", ID: "turn-parent"}, Limit: 1}
 		matched := 0
 		for {
 			reading, err := repo.ReadNodePage(ctx, input, func(PathMetadata, bool) []string { return nil })
@@ -1293,14 +1293,15 @@ func TestMemberParentReceipts(t *testing.T) {
 	}
 	repo, backend = openMemberWithParentPolicy(t, path, false, false)
 	hidden := member.NodeKey{Kind: "receipt", ID: next.Events[0].ID}
-	without, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	parent := member.NodeKey{Kind: "process", ID: "turn-parent"}
+	without, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Parent: parent, Limit: 1}, func(PathMetadata, bool) []string { return nil })
 	if err != nil || without.HasMore || len(without.Nodes) != 1 || without.Nodes[0].Role != "user" {
 		t.Fatalf("disabled receipt visibility: %+v %v", without, err)
 	}
 	if _, _, err := repo.LocateReadingNode(ctx, "parent", hidden); !errors.Is(err, spi.ErrNotFound) {
 		t.Fatal("disabled receipt location", err)
 	}
-	if _, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Limit: 1, Generation: without.Generation, Anchor: &hidden}, func(PathMetadata, bool) []string { return nil }); !errors.Is(err, spi.ErrConflict) {
+	if _, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "parent", Parent: parent, Limit: 1, Generation: without.Generation, Anchor: &hidden}, func(PathMetadata, bool) []string { return nil }); !errors.Is(err, spi.ErrConflict) {
 		t.Fatal("disabled receipt cursor", err)
 	}
 	raw := json.RawMessage(`{"id":"offline","kind":"approval","turn_id":"turn-child","run_id":"run-child"}`)

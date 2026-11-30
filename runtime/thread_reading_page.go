@@ -66,6 +66,7 @@ type ThreadReadingPageInput struct {
 }
 
 type ThreadReadingTool struct {
+	TargetURL   string                      `json:"target_url,omitempty"`
 	Goal        *ThreadReadingGoalOperation `json:"goal,omitempty"`
 	Operation   string                      `json:"operation,omitempty"`
 	Label       string                      `json:"label,omitempty"`
@@ -431,6 +432,7 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 			if row.Role == "tool" {
 				node.Tool = &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description}
 				node.Tool.Goal = (*ThreadReadingGoalOperation)(row.Detail.Goal)
+				node.Tool.TargetURL = row.Detail.TargetURL
 			} else {
 				value, err := committedReadingItem(items, row, source.LeafID)
 				if err != nil {

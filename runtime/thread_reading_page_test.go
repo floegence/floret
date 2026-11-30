@@ -17,6 +17,17 @@ import (
 	"github.com/floegence/floret/v7/threadquery"
 )
 
+func singleTurnPage(t *testing.T, reader ThreadReadingPageReader, scope threadquery.Scope, thread identity.ThreadID, direction ThreadWindowDirection, limit int) ThreadReadingPageInput {
+	t.Helper()
+	request := ThreadReadingPageInput{ThreadID: thread, Direction: direction, Limit: limit}
+	page, err := reader.ReadPage(t.Context(), scope, request)
+	if err != nil || page.Next != nil || len(page.Nodes) != 1 || page.Nodes[0].Key != (ThreadReadingKey{ThreadReadingProcess, "turn"}) || page.Nodes[0].Item != nil {
+		t.Fatalf("expected one collapsed turn: %+v, %v", page, err)
+	}
+	request.Parent, request.Generation = page.Nodes[0].Key, page.Generation
+	return request
+}
+
 func TestReadingPageEncodedBudgetAndContinuation(t *testing.T) {
 	ctx := t.Context()
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -48,10 +59,11 @@ func TestReadingPageEncodedBudgetAndContinuation(t *testing.T) {
 		}
 	}
 	for _, direction := range []ThreadWindowDirection{ThreadWindowBefore, ThreadWindowAfter} {
-		input := ThreadReadingPageInput{ThreadID: thread, Direction: direction, Limit: 40}
+		scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
+		input := singleTurnPage(t, service.(ThreadReadingPageReader), scope, thread, direction, 40)
 		consumed := 0
 		for {
-			page, err := service.(ThreadReadingPageReader).ReadPage(ctx, threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}, input)
+			page, err := service.(ThreadReadingPageReader).ReadPage(ctx, scope, input)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -117,7 +129,8 @@ func TestReadingPageMixedSegmentExtents(t *testing.T) {
 			}
 		}
 		scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
-		page, err := service.(ThreadReadingPageReader).ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: thread, Direction: ThreadWindowBefore, Limit: 1})
+		reader := service.(ThreadReadingPageReader)
+		page, err := reader.ReadPage(ctx, scope, singleTurnPage(t, reader, scope, thread, ThreadWindowBefore, 1))
 		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Item == nil {
 			t.Fatal("page", index, err)
 		}
@@ -202,7 +215,7 @@ func TestReadingPageWithLargeAdmittedContext(t *testing.T) {
 	}
 	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
 	reader := service.(ThreadReadingPageReader)
-	page, err := reader.ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: thread, Direction: ThreadWindowBefore, Limit: 1})
+	page, err := reader.ReadPage(ctx, scope, singleTurnPage(t, reader, scope, thread, ThreadWindowBefore, 1))
 	if err != nil || len(page.Nodes) != 1 {
 		t.Fatalf("wide context prevented a page of one visible message: %v", err)
 	}
@@ -263,7 +276,7 @@ func TestReadingPageFragmentCitationOffsetsAndDigest(t *testing.T) {
 		if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{}); err != nil {
 			t.Fatal(err)
 		}
-		page, err := reader.ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: thread, Limit: 1, Direction: ThreadWindowBefore})
+		page, err := reader.ReadPage(ctx, scope, singleTurnPage(t, reader, scope, thread, ThreadWindowBefore, 1))
 		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Item == nil {
 			t.Fatal("citation page", err)
 		}
@@ -277,7 +290,7 @@ func TestReadingPageFragmentCitationOffsetsAndDigest(t *testing.T) {
 		if node.Item.Deferred == nil || node.Item.Deferred.Sources != 2 || len(node.Item.Sources) != 0 || node.Item.Text != "🌸中🌸中" {
 			t.Fatal("large citations", node.Item)
 		}
-		details, err := reader.ReadMessageDetails(ctx, scope, ThreadReadingDetailsInput{ThreadID: thread, ItemID: node.Key.ID, Generation: page.Generation, Revision: node.Revision, SHA256: node.Item.Deferred.SHA256})
+		details, err := reader.ReadMessageDetails(ctx, scope, ThreadReadingDetailsInput{ThreadID: thread, Parent: page.Parent, ItemID: node.Key.ID, Generation: page.Generation, Revision: node.Revision, SHA256: node.Item.Deferred.SHA256})
 		if err != nil || len(details.Sources) != 2 || *details.Sources[1].StartIndex != 2 || *details.Sources[1].EndIndex != 3 || details.Sources[1].Title != title {
 			t.Fatal("exact citations", err)
 		}

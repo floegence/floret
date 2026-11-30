@@ -14,6 +14,29 @@ import (
 	"github.com/floegence/floret/v7/tools"
 )
 
+func TestReadingWebFetchTitleKeepsRequestedTarget(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "weather"}); err != nil {
+		t.Fatal(err)
+	}
+	const target = "https://api.open-meteo.com/v1/forecast"
+	activity := &tools.ActivityPresentation{Label: "Web fetch · " + target, Renderer: tools.ActivityRendererWebFetch, Payload: tools.WebFetchActivityPayload{URL: target + "?latitude=28.20", FinalURL: "https://other.test/redirect"}}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "weather", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "forecast", ToolName: "web_fetch", Activity: activity}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "weather", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(page.Nodes) != 1 || len(page.Entries) != 0 {
+		t.Fatalf("weather tool title page: %+v, %v", page, err)
+	}
+	var heading struct {
+		TargetURL string `json:"target_url"`
+	}
+	if err := json.Unmarshal(page.Nodes[0].Summary, &heading); err != nil || heading.TargetURL != target {
+		t.Fatalf("requested heading target = %q, want %q (%v)", heading.TargetURL, target, err)
+	}
+}
+
 func TestLongToolHeadingDoesNotPreventPublication(t *testing.T) {
 	for _, description := range []string{strings.Repeat("🌸", 500), strings.Repeat(" ", 64000) + strings.Repeat("<&>", 166) + strings.Repeat(" ", 64000)} {
 		repo, _ := newTestMemberRepo(t)
@@ -213,11 +236,11 @@ func TestReadingCompactionKeepsItsOriginalPosition(t *testing.T) {
 	read := func(status string) {
 		t.Helper()
 		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 40}, func(PathMetadata, bool) []string { return nil })
-		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].Kind != "process" || page.Nodes[1].ID != "turn" || page.Nodes[2].ID != "answer" {
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Kind != "process" || page.Nodes[0].ID != "turn" || len(page.Entries) != 0 {
 			t.Fatalf("%s: %+v, %v", status, page.Nodes, err)
 		}
 		page, err = repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 40}, func(PathMetadata, bool) []string { return nil })
-		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "operation" || page.Nodes[0].Compaction == nil || page.Nodes[0].Compaction.Status != status {
+		if err != nil || len(page.Nodes) != 3 || page.Nodes[0].ID != "prompt" || page.Nodes[1].ID != "operation" || page.Nodes[1].Compaction == nil || page.Nodes[1].Compaction.Status != status || page.Nodes[2].ID != "answer" {
 			t.Fatalf("turn compaction %s: %+v, %v", status, page.Nodes, err)
 		}
 	}
@@ -278,16 +301,16 @@ func TestMemberReadingIntermediateOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(page.Nodes) != 6 || page.Nodes[0].ID != "question" || page.Nodes[1].Kind != "process" || page.Nodes[1].ID != "turn" || page.Nodes[2].ID != "follow-up" || page.Nodes[3].Role != "assistant" || page.Nodes[3].Run != "another" || page.Nodes[4].Role != "assistant" {
+		if len(page.Nodes) != 1 || page.Nodes[0].NodeKey != (member.NodeKey{Kind: "process", ID: "turn"}) || len(page.Entries) != 0 {
 			t.Fatalf("rebuilt=%t: roots %+v", rebuild, page.Nodes)
 		}
-		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || page.Nodes[4].FinalDepth != boundary || page.Nodes[5].FinalDepth != boundary || page.Nodes[3].FinalDepth != 0 {
-			t.Fatalf("final boundary %d: %+v", boundary, page.Nodes)
-		}
-		input.Parent = page.Nodes[1].NodeKey
+		input.Parent = page.Nodes[0].NodeKey
 		child, err := repo.ReadNodePage(ctx, input, fields)
-		if err != nil || len(child.Nodes) != 2 || child.Nodes[1].Role != "tool" || child.Nodes[0].Role != "assistant" || len(child.Entries) != 0 || child.Nodes[0].Text == nil || child.Nodes[0].Text.Text != "intermediate" {
+		if err != nil || len(child.Nodes) != 7 || child.Nodes[0].ID != "question" || child.Nodes[1].Text == nil || child.Nodes[1].Text.Text != "intermediate" || child.Nodes[2].ID != "follow-up" || child.Nodes[3].Run != "another" || child.Nodes[4].Role != "tool" || len(child.Entries) != 0 {
 			t.Fatal("confirmed intermediate", child, err)
+		}
+		if boundary := page.Turns["turn"].BoundaryDepth; boundary == 0 || child.Nodes[5].FinalDepth != boundary || child.Nodes[6].FinalDepth != boundary || child.Nodes[3].FinalDepth != 0 {
+			t.Fatalf("final boundary %d: %+v", boundary, child.Nodes)
 		}
 	}
 }

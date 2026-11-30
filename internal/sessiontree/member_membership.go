@@ -8,12 +8,14 @@ import (
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
 )
 
 type memberWindowDetail struct {
+	TargetURL   string                `json:"target_url,omitempty"`
 	Goal        *ReadingGoalOperation `json:"goal,omitempty"`
 	Label       string                `json:"label,omitempty"`
 	Description string                `json:"description,omitempty"`
@@ -33,7 +35,7 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 	journal := member.From(tx)
 	var activity ActivityFacts
 	var goal *ReadingGoalOperation
-	var label, description, operation string
+	var label, description, operation, targetURL string
 	if item.Kind == "tool" {
 		isGoal := session.IsGoalTool(session.Message{ToolName: item.ToolName, BuiltinTool: item.BuiltinTool})
 		if strings.HasPrefix(item.ID, "hosted:") || item.ActivityStatus == "" {
@@ -56,6 +58,12 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 			if err := readActivityHeading(ctx, tx, fields, &label, &description); err != nil {
 				return err
 			}
+			if activity.Renderer == "web_fetch" {
+				targetURL, err = readingFetchTarget(ctx, tx, fields)
+				if err != nil {
+					return err
+				}
+			}
 			if err := publishMemberToolLinks(ctx, tx, meta, item, fields); err != nil {
 				return err
 			}
@@ -65,7 +73,7 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 			}
 		}
 	}
-	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal, Renderer: activity.Renderer, Action: activity.Action, Operation: operation, Label: label, Description: description, Goal: goal}
+	detail := memberWindowDetail{Hash: hash, Builtin: item.BuiltinTool, Facts: item.RangeFacts, Response: item.AssistantResponse, Final: item.HostWorkFinal, Renderer: activity.Renderer, Action: activity.Action, Operation: operation, Label: label, Description: description, TargetURL: targetURL, Goal: goal}
 	if item.ActivitySource.ID != "" {
 		detail.Activity = &item.ActivitySource
 	}
@@ -91,6 +99,33 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 		return storeReadingUser(journal, item.SourceID)
 	}
 	return nil
+}
+
+func readingFetchTarget(ctx context.Context, tx spi.ReadTx, fields map[string]activitySourceLocation) (string, error) {
+	location, found := fields["/payload/url"]
+	if !found {
+		return "", nil
+	}
+	field, err := describeActivityNode(ctx, tx, location, "/payload/url")
+	if err != nil || field.Kind != "string" || field.Bytes > 8192 {
+		return "", err
+	}
+	raw, err := readActivitySummaryText(ctx, tx, location, field)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Hostname() == "" || parsed.User != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return "", nil
+	}
+	target := parsed.Scheme + "://" + parsed.Host
+	if len(target) > 512 {
+		return "", nil
+	}
+	if path := parsed.EscapedPath(); len(target)+len(path) <= 512 {
+		target += path
+	}
+	return target, nil
 }
 
 func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) error {

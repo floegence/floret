@@ -24,7 +24,7 @@ func TestReadingPageWorkIndependentOfOutputFragments(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: thread, Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: thread, Parent: member.NodeKey{Kind: "process", ID: "turn"}, Before: true, Limit: 1}, func(PathMetadata, bool) []string { return nil })
 		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "answer" || len(page.Entries) != 0 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Bytes != 8192 {
 			t.Fatalf("%d fragments, %d timeline sources decoded for one visible answer: %v", count, len(page.Entries), err)
 		}
@@ -61,7 +61,12 @@ func TestPinnedTextSeeksPastUnrelatedCorruptBlock(t *testing.T) {
 	if err != nil || len(page.Nodes) != 1 {
 		t.Fatal("root page read an off-screen block", err)
 	}
-	pin := member.NodeVersion{Generation: page.Generation, Revision: page.Nodes[0].Revision}
+	parent := page.Nodes[0].NodeKey
+	page, err = repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: parent, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "answer" {
+		t.Fatal("turn page read an off-screen block", err)
+	}
+	pin := member.NodeVersion{Parent: parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}
 	text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-8, 7, false)
 	if err != nil || text != "🌸" {
 		t.Fatal("tail read", text, err)
@@ -102,7 +107,8 @@ func TestReadingQuestionAndSummarySkipLargeAttributes(t *testing.T) {
 		t.Fatal(err)
 	}
 	fields := func(PathMetadata, bool) []string { return nil }
-	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1}, fields)
+	input := ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1}
+	page, err := repo.ReadNodePage(ctx, input, fields)
 	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Text != "short question" {
 		t.Fatalf("question: %v", err)
 	}
@@ -110,7 +116,8 @@ func TestReadingQuestionAndSummarySkipLargeAttributes(t *testing.T) {
 	if err != nil || window.Summary == nil || window.Summary.Text != "short question" {
 		t.Fatalf("summary: %v", err)
 	}
-	if _, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Limit: 1, Details: true}, fields); err == nil {
+	input.Details = true
+	if _, err := repo.ReadNodePage(ctx, input, fields); err == nil {
 		t.Fatal("damaged requested attributes were accepted")
 	}
 }

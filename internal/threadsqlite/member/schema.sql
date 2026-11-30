@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 8),
+  format INTEGER NOT NULL CHECK (format = 9),
   leaf_seq INTEGER REFERENCES history_events(seq),
   summary_seq INTEGER REFERENCES history_events(seq),
   summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
@@ -156,7 +156,7 @@ CREATE TABLE read_items (
   view_kind TEXT NOT NULL CHECK (view_kind IN ('node','turn','pending','message','tool')),
   node_kind TEXT NOT NULL DEFAULT 'item' CHECK(node_kind IN ('item','process','span','sequence','compaction','receipt','pending')),
   parent_key TEXT NOT NULL DEFAULT '',
-  page_parent TEXT GENERATED ALWAYS AS (CASE WHEN nesting=3 OR substr(parent_key,1,5)='span:' THEN 'process:'||turn_id ELSE parent_key END) VIRTUAL,
+  page_parent TEXT GENERATED ALWAYS AS (CASE WHEN view_kind='node' AND turn_id IS NOT NULL AND node_kind IN ('item','sequence','compaction','receipt') AND (parent_key='' OR substr(parent_key,1,5)='span:') THEN 'process:'||turn_id ELSE parent_key END) VIRTUAL,
   member_count INTEGER NOT NULL DEFAULT 0 CHECK(member_count>=0 AND (node_kind='process' OR member_count=0)),
   nesting INTEGER NOT NULL DEFAULT 0 CHECK(nesting BETWEEN 0 AND 2 OR (nesting=3 AND role IS 'tool' AND turn_id IS NOT NULL AND run_id IS NOT NULL)),
   pending_response INTEGER NOT NULL DEFAULT 0 CHECK(pending_response IN (0,1) AND (pending_response=0 OR (view_kind='node' AND node_kind='item' AND role='assistant'))),
@@ -180,7 +180,7 @@ CREATE TABLE read_items (
   CHECK(view_kind='node' OR (node_kind IN ('item','pending') AND parent_key='')),
   CHECK((node_kind IN ('process','span','sequence')) = (end_position IS NOT NULL)),
   CHECK(node_kind NOT IN ('span','sequence') OR (fold_flags=0 AND turn_id IS NOT NULL AND run_id IS NOT NULL)),
-  CHECK(node_kind!='process' OR (parent_key='' AND item_id=turn_id AND run_id IS NOT NULL AND fold_flags=(member_count=0))),
+  CHECK(node_kind!='process' OR (parent_key='' AND turn_id IS NOT NULL AND item_id=turn_id AND fold_flags=(member_count=0))),
   PRIMARY KEY (generation, view_kind, parent_key, first_seq, position, node_kind, item_id),
   UNIQUE (generation, view_kind, node_kind, item_id)
 ) STRICT, WITHOUT ROWID;

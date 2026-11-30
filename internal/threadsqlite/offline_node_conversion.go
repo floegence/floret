@@ -23,9 +23,10 @@ const releasedControlSchemaDigest = "85d6ba118a6c32387ba7014886ebc8e6c028dfd7598
 const workInboxSchemaDigest = "e5c2127ff0962155a9c293939cb20e1bcddadc8b748438bcb743a2fbc3de775e"
 const readingHeadSchemaDigest = "d86d3e153e5e8d8b29ca532cf8084c3c40af4cf2004d81e130670e40f0d02e1b"
 const readingControlsSchemaDigest = "3b3210d58a2c3217247efa7edbc7697a403919680b335ba57e568f36dee6d11a"
+const turnOutlineSchemaDigest = "d8a2aeb7977218e5bfb48a199cefd355fb39017578d29ed03d540a0edaf81b25"
 
 func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
-	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12"}[version]
+	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13"}[version]
 	if catalogVersion == "" {
 		return nil, ErrFileFormat
 	}
@@ -71,7 +72,7 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest}[version] {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
@@ -134,6 +135,20 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 		if err := verifyTurnOutlineCounts(ctx, tx); err != nil {
 			return err
 		}
+		if version == 8 {
+			const fields = `generation,view_kind,node_kind,CASE WHEN node_kind='receipt' THEN '' ELSE parent_key END,nesting,pending_response,final_depth,end_position,anchor_item,item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,reading_text,inline_bytes,`
+			const where = ` WHERE node_kind!='process'`
+			const summary = `CASE WHEN view_kind='node' AND role='tool' THEN json_remove(CAST(summary AS TEXT),'$.target_url') ELSE CAST(summary AS TEXT) END`
+			if err := compareReadingSets(ctx, tx, "reading members", `SELECT `+fields+summary+` FROM previous.read_items`+where, `SELECT `+fields+summary+` FROM main.read_items`+where); err != nil {
+				return err
+			}
+			for _, table := range []string{"read_text_ranges", "read_tool_calls", "read_tool_targets", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "host_work_inbox", "context_lifecycle_sources", "branch_ancestors"} {
+				if err := compareReadingSets(ctx, tx, table, `SELECT * FROM previous.`+table, `SELECT * FROM main.`+table); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 		if version >= 3 {
 			const common = `pending_response,final_depth,end_position,item_id,position,first_seq,last_seq,turn_id,run_id,CASE WHEN view_kind!='pending' THEN role END,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,tool_count,failure_count,`
 			oldRows := `SELECT view_kind,node_kind,parent_key,CASE WHEN nesting=0 AND view_kind='node' AND role='tool' AND fold_flags=0 AND turn_id IS NOT NULL AND run_id IS NOT NULL AND status IN ('canceled','declined') AND (json_extract(summary,'$.facts') & ~54)=0 THEN 3 ELSE nesting END,` + common + `
@@ -145,8 +160,8 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 				THEN json_set(CAST(summary AS TEXT),'$.facts',json_extract(summary,'$.facts') | 38) ELSE CAST(summary AS TEXT) END
 				FROM previous.read_items r WHERE generation=(SELECT read_gen FROM previous.floret_thread_header)`
 			newRows := `SELECT view_kind,CASE node_kind WHEN 'span' THEN 'process' ELSE node_kind END,
-				CASE WHEN node_kind IN ('span','compaction') THEN '' WHEN substr(parent_key,1,5)='span:' THEN 'process:'||substr(parent_key,6) ELSE parent_key END,nesting,` + common + `
-				CASE WHEN view_kind='node' AND role='tool' THEN json_remove(CASE WHEN (json_extract(summary,'$.builtin')='goal' OR tool_name='goal') AND json_extract(summary,'$.renderer')='structured' THEN json_remove(CAST(summary AS TEXT),'$.renderer') ELSE CAST(summary AS TEXT) END,'$.operation','$.label','$.description','$.goal')
+				CASE WHEN node_kind IN ('span','compaction','receipt') THEN '' WHEN substr(parent_key,1,5)='span:' THEN 'process:'||substr(parent_key,6) ELSE parent_key END,nesting,` + common + `
+				CASE WHEN view_kind='node' AND role='tool' THEN json_remove(CASE WHEN (json_extract(summary,'$.builtin')='goal' OR tool_name='goal') AND json_extract(summary,'$.renderer')='structured' THEN json_remove(CAST(summary AS TEXT),'$.renderer') ELSE CAST(summary AS TEXT) END,'$.operation','$.label','$.description','$.target_url','$.goal')
 				WHEN view_kind='turn' THEN json_remove(CAST(summary AS TEXT),'$.cancellation_source') ELSE CAST(summary AS TEXT) END
 				FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header) AND node_kind!='process'`
 			if err := compareReadingSets(ctx, tx, "released reading rows", oldRows, newRows); err != nil {
@@ -169,7 +184,7 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 			fields := `item_id,position,first_seq,last_seq,turn_id,run_id,role,tool_name,tool_kind,status,at_ns,completed_ns,elapsed_ns,fold_flags,summary`
 			newFields := fields
 			if kind == "window" {
-				newFields = strings.TrimSuffix(fields, "summary") + `CAST(json_remove(CAST(summary AS TEXT),'$.renderer','$.action','$.operation','$.label','$.description','$.goal') AS BLOB)`
+				newFields = strings.TrimSuffix(fields, "summary") + `CAST(json_remove(CAST(summary AS TEXT),'$.renderer','$.action','$.operation','$.label','$.description','$.target_url','$.goal') AS BLOB)`
 			}
 			oldRows := `SELECT ` + fields + ` FROM previous.read_items WHERE generation=(SELECT read_gen FROM previous.floret_thread_header) AND view_kind=?`
 			newRows := `SELECT ` + newFields + ` FROM main.read_items WHERE generation=(SELECT read_gen FROM main.floret_thread_header) AND view_kind=? AND node_kind='item'`
@@ -194,9 +209,9 @@ func compareReadingSets(ctx context.Context, tx *sql.Tx, name, expected, actual 
 
 func verifyTurnOutlineCounts(ctx context.Context, tx *sql.Tx) error {
 	const scope = `generation=(SELECT read_gen FROM main.floret_thread_header) AND view_kind='node'`
-	expected := `SELECT turn_id, sum(nesting>0 OR node_kind='compaction'),sum(role IS 'tool'),sum(role IS 'tool' AND status IS 'error')
-		FROM main.read_items WHERE ` + scope + ` AND fold_flags=0 AND turn_id IS NOT NULL AND run_id IS NOT NULL
-		AND (node_kind='compaction' OR node_kind='item' AND (nesting>0 OR role='tool')) GROUP BY turn_id`
+	expected := `SELECT turn_id,count(*),sum(role IS 'tool'),sum(role IS 'tool' AND status IS 'error')
+		FROM main.read_items WHERE ` + scope + ` AND fold_flags=0 AND turn_id IS NOT NULL
+		AND node_kind IN ('item','compaction','receipt') GROUP BY turn_id`
 	actual := `SELECT item_id,member_count,tool_count,failure_count FROM main.read_items WHERE ` + scope + ` AND node_kind='process' AND (member_count>0 OR tool_count>0)`
 	return compareReadingSets(ctx, tx, "turn outline totals", expected, actual)
 }

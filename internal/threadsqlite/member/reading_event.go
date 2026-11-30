@@ -154,7 +154,7 @@ func (journal *Journal) PutReadingEvent(key NodeKey, entry, turn, run, status, a
 	}
 	parent := ""
 	var existing bool
-	if key.Kind == "compaction" && turn != "" && run != "" {
+	if turn != "" {
 		parent = "process:" + turn
 		if err := journal.tx.QueryRowContext(journal.ctx, `SELECT EXISTS(SELECT 1 FROM `+journal.database+`read_items WHERE `+journal.nodeScope()+` AND node_kind=? AND item_id=?)`, key.Kind, key.ID).Scan(&existing); err != nil {
 			return err

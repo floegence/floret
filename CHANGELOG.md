@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.149.0
+
+- Page every visible turn-owned record through one stable outline, including user replies, final output, receipts, tool sequences and compactions. Tool rows can display the requested web fetch origin and path directly from the indexed heading.
+- Convert stopped catalogs through format 13 to format 14 with format-9 members. Verify visible membership totals, journal entries and content blocks before installation.
+
 ## v7.148.0
 
 - Publish one reading outline per turn, with ordered tool sequences, individual stopped calls and context compactions. The opening page carries the recorded stop source and tool headings. Goal reviews include their operation, version and disposition.

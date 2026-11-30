@@ -49,7 +49,7 @@ func TestOpenThreadPairsPublishedHeadWithRootPage(t *testing.T) {
 	close(started)
 	for index := range 60 {
 		opening, err = reader.OpenThread(ctx, scope, "thread", 1)
-		if err != nil || len(opening.Page.Nodes) != 1 || opening.Page.Nodes[0].Item == nil || opening.Page.Nodes[0].Item.Text != opening.Preview || opening.Page.Nodes[0].Revision > opening.Revision {
+		if err != nil || len(opening.Page.Nodes) != 1 || opening.Page.Nodes[0].Key != (ThreadReadingKey{ThreadReadingProcess, "turn"}) || opening.Page.Nodes[0].Item != nil || opening.Page.Nodes[0].Revision > opening.Revision || (opening.Page.LeafID != opening.Preview && opening.Preview != "continue work") {
 			t.Errorf("mixed opening at %d: %+v, %v", index, opening, err)
 			break
 		}
@@ -58,7 +58,7 @@ func TestOpenThreadPairsPublishedHeadWithRootPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	opening, err = reader.OpenThread(ctx, scope, "thread", 1)
-	if err != nil || opening.Preview != "input-39" || opening.Page.Next == nil {
+	if err != nil || opening.Preview != "input-39" || opening.Page.LeafID != "input-39" || opening.Page.Next != nil {
 		t.Fatal("latest publication", opening.Preview, err)
 	}
 }

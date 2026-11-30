@@ -179,11 +179,11 @@ func TestReadingPageHiddenWork(t *testing.T) {
 						t.Fatal(err)
 					}
 					root, more, err := journal.NodePage(NodeKey{}, nil, false, true, 40, receipts)
-					if err != nil || more || len(root) != 3 {
+					if err != nil || more || len(root) != 1 || root[0].NodeKey != (NodeKey{"process", "turn"}) {
 						t.Fatalf("root: %v, %v", root, err)
 					}
 					sources, err := journal.PageSources(root)
-					if err != nil || len(sources) != 2 || sources[1].ID != "question" || sources[3].ID != "answer" {
+					if err != nil || len(sources) != 0 {
 						t.Fatal("page sources", sources, err)
 					}
 					if _, err := journal.TurnSummaries([]string{"turn"}); err != nil {
@@ -201,7 +201,7 @@ func TestReadingPageHiddenWork(t *testing.T) {
 			}
 			if hidden == 50000 {
 				var count int
-				if err := connection.QueryRowContext(ctx, `SELECT count(*) FROM read_items WHERE generation=1 AND view_kind='node' AND page_parent='process:turn'`).Scan(&count); err != nil || count != hidden {
+				if err := connection.QueryRowContext(ctx, `SELECT count(*) FROM read_items WHERE generation=1 AND view_kind='node' AND fold_flags=0 AND page_parent='process:turn'`).Scan(&count); err != nil || count != hidden+2 {
 					t.Fatal(count, err)
 				}
 				work := pages()

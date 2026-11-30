@@ -1,14 +1,11 @@
 package member
 
 func (node nodeMember) outlineCounts() (members, tools, failed int) {
-	if node.turn == "" || node.run == "" || node.hidden {
+	if node.turn == "" || node.hidden {
 		return 0, 0, 0
 	}
-	if node.nesting > 0 {
-		members = 1
-	}
 	tools, failed = node.toolCounts()
-	return members, tools, failed
+	return 1, tools, failed
 }
 
 func (journal *Journal) updateTurnOutline(prior, node nodeMember) error {
@@ -20,7 +17,7 @@ func (journal *Journal) updateTurnOutline(prior, node nodeMember) error {
 	table := journal.database + "read_items"
 	if _, err := journal.tx.ExecContext(journal.ctx, `INSERT INTO `+table+`
 		(generation,view_kind,node_kind,item_id,position,end_position,first_seq,last_seq,source_rev,turn_id,run_id,at_ns,fold_flags,summary)
-		SELECT read_gen,'node','process',?,?,?,?,?,?,?,?,?,1,x'7b7d' FROM `+journal.database+`floret_thread_header WHERE singleton=1
+		SELECT read_gen,'node','process',?,?,?,?,?,?,?,nullif(?,''),?,1,x'7b7d' FROM `+journal.database+`floret_thread_header WHERE singleton=1
 		ON CONFLICT(generation,view_kind,node_kind,item_id) DO NOTHING`, node.turn, node.position, node.position, node.first, node.last, journal.revision, node.turn, node.run, node.at); err != nil {
 		return err
 	}
