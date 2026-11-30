@@ -46,7 +46,7 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 			return err
 		}
 		group := groups[member.NodeKey{Kind: "sequence", ID: id}]
-		if group == nil || group.SequencePreview != nil {
+		if group == nil || !hint.Running && len(group.SequencePreviews) > 0 {
 			continue
 		}
 		if !hint.Running {
@@ -61,11 +61,11 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 		if hint.Running != (heading.Status == "running") {
 			continue
 		}
-		preview := &ReadingToolPreview{Member: heading, StartedMS: hint.At, EndedMS: hint.EndedMS}
+		preview := ReadingToolPreview{Member: heading, StartedMS: hint.At, EndedMS: hint.EndedMS}
 		if err := storagecodec.DecodeJSON(heading.Summary, &preview.Detail); err != nil {
 			return errors.Join(ErrAuthorityCorrupt, err)
 		}
-		group.SequencePreview = preview
+		group.SequencePreviews = append(group.SequencePreviews, preview)
 	}
 	return nil
 }

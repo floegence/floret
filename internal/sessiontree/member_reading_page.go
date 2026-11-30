@@ -73,7 +73,7 @@ func joinReadingResident(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, re
 type ReadingPageNode struct {
 	member.ReadingNode
 	SourceToolItemID string
-	SequencePreview  *ReadingToolPreview
+	SequencePreviews []ReadingToolPreview
 	Text             *ReadingText
 	Compaction       *ReadingCompaction
 	Receipt          *ParentEventRecord

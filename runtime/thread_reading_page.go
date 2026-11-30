@@ -87,18 +87,19 @@ type ThreadReadingToolPreview struct {
 }
 
 type ThreadReadingNode struct {
-	SequencePreview *ThreadReadingToolPreview     `json:"sequence_preview,omitempty"`
-	Receipt         *ParentEvent                  `json:"receipt,omitempty"`
-	Compaction      *ThreadReadingCompactionFacts `json:"compaction,omitempty"`
-	Key             ThreadReadingKey              `json:"key"`
-	TurnID          identity.TurnID               `json:"turn_id,omitempty"`
-	RunID           identity.RunID                `json:"run_id,omitempty"`
-	Revision        int64                         `json:"revision"`
-	CreatedAt       time.Time                     `json:"created_at"`
-	ToolCount       int                           `json:"tool_count,omitempty"`
-	FailureCount    int                           `json:"failure_count,omitempty"`
-	Tool            *ThreadReadingTool            `json:"tool,omitempty"`
-	Item            *ThreadReadingMessage         `json:"item,omitempty"`
+	SequencePreviews []ThreadReadingToolPreview    `json:"sequence_previews,omitempty"`
+	SequencePreview  *ThreadReadingToolPreview     `json:"sequence_preview,omitempty"`
+	Receipt          *ParentEvent                  `json:"receipt,omitempty"`
+	Compaction       *ThreadReadingCompactionFacts `json:"compaction,omitempty"`
+	Key              ThreadReadingKey              `json:"key"`
+	TurnID           identity.TurnID               `json:"turn_id,omitempty"`
+	RunID            identity.RunID                `json:"run_id,omitempty"`
+	Revision         int64                         `json:"revision"`
+	CreatedAt        time.Time                     `json:"created_at"`
+	ToolCount        int                           `json:"tool_count,omitempty"`
+	FailureCount     int                           `json:"failure_count,omitempty"`
+	Tool             *ThreadReadingTool            `json:"tool,omitempty"`
+	Item             *ThreadReadingMessage         `json:"item,omitempty"`
 }
 
 type ThreadReadingCompactionFacts struct {
@@ -440,9 +441,12 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 			value := publicParentEvent(*row.Receipt, false)
 			node.Receipt = &value
 		}
-		if preview := row.SequencePreview; preview != nil {
+		for _, preview := range row.SequencePreviews {
 			tool := readingToolFacts(sessiontree.ReadingPageNode{ReadingNode: preview.Member, Detail: preview.Detail})
-			node.SequencePreview = &ThreadReadingToolPreview{ThreadReadingTool: *tool, ItemID: preview.Member.ID, StartedAtUnixMS: preview.StartedMS, EndedAtUnixMS: preview.EndedMS}
+			node.SequencePreviews = append(node.SequencePreviews, ThreadReadingToolPreview{ThreadReadingTool: *tool, ItemID: preview.Member.ID, StartedAtUnixMS: preview.StartedMS, EndedAtUnixMS: preview.EndedMS})
+		}
+		if len(node.SequencePreviews) > 0 {
+			node.SequencePreview = &node.SequencePreviews[0]
 		}
 		if row.Kind == "item" {
 			if row.Role == "tool" {

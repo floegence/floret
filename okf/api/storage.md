@@ -9,7 +9,7 @@ timestamp: 2026-08-18T00:00:00Z
 
 # Storage
 
-On process pages, `ThreadReadingNode.SequencePreview` joins resident tool identity with its indexed sequence membership in the authorized read transaction. Historical sequence reads need only the stored counts. Tool bodies and field pages remain demand-driven.
+On process pages, `ThreadReadingNode.SequencePreviews` joins each resident running tool identity with its indexed sequence membership in the authorized read transaction. `SequencePreview` exposes the newest heading. Historical sequence reads need only the stored counts. Tool bodies and field pages remain demand-driven.
 
 `storage.Source` is an opaque runtime storage configuration.
 Ordinary hosts cannot transact through it or use it as a lifecycle query path.

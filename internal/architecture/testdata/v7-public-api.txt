@@ -2050,6 +2050,7 @@ field ThreadReadingMessageDetails.References []github.com/floegence/floret/v7/ru
 field ThreadReadingMessageDetails.Context []github.com/floegence/floret/v7/runtime.MessageContextItem tag="json:\"context,omitempty\""
 field ThreadReadingMessageDetails.Interaction *github.com/floegence/floret/v7/runtime.ThreadInteraction tag="json:\"interaction,omitempty\""
 type ThreadReadingNode struct
+field ThreadReadingNode.SequencePreviews []github.com/floegence/floret/v7/runtime.ThreadReadingToolPreview tag="json:\"sequence_previews,omitempty\""
 field ThreadReadingNode.SequencePreview *github.com/floegence/floret/v7/runtime.ThreadReadingToolPreview tag="json:\"sequence_preview,omitempty\""
 field ThreadReadingNode.Receipt *github.com/floegence/floret/v7/runtime.ParentEvent tag="json:\"receipt,omitempty\""
 field ThreadReadingNode.Compaction *github.com/floegence/floret/v7/runtime.ThreadReadingCompactionFacts tag="json:\"compaction,omitempty\""

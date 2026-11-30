@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.155.0
+
+- Process pages expose each running tool heading in its sequence. Settled sequences retain their compact historical counts.
+
 ## v7.154.0
 
 - A published model goal setting identifies its unique source tool item within the same turn and run, including when the goal text is deferred.
