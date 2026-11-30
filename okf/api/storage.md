@@ -58,6 +58,8 @@ revision. A second index seeks the last observation of a named target in a turn.
 The catalog maintains child membership and a subtree directory of potential
 stop targets when members change. Opening reads a child count and one candidate.
 Explicit child pages and stop commands resolve the selected members separately.
+`ThreadReadingChildCountReader` reads the same stored count for an authorized
+parent independently of its timeline and child summaries.
 `ObserveReading` registers a single-thread subscription at the opening's live
 watermark. Cold registration allocates a subscription. A resident execution
 includes its runtime facts at the same watermark as its draft interval and

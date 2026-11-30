@@ -205,6 +205,16 @@ func (repo *BackendRepo) ListedMember(ctx context.Context, parent, id string) (T
 	return meta, err
 }
 
+func (repo *BackendRepo) PublishedChildCount(ctx context.Context, parent string) (uint64, error) {
+	var count uint64
+	err := repo.publishedReadingView(ctx, parent, func(tx spi.ReadTx, _ ThreadMeta, _ bool) error {
+		var err error
+		count, err = readChildCount(tx, parent)
+		return err
+	})
+	return count, err
+}
+
 func (repo *BackendRepo) PublishedChildren(ctx context.Context, parent, after string, limit int) ([]identity.ThreadID, bool, error) {
 	if limit < 1 || limit > 40 {
 		return nil, false, spi.ErrInvalidArgument

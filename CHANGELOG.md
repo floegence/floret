@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.151.0
+
+- Read the indexed direct-child count independently of a conversation opening or child page, using the same authorized parent scope.
+
 ## v7.150.0
 
 - Publish the current run's latest readable assistant item and confirmed final-text presence in the opening snapshot, including when the turn lies outside the root page. Format-10 members index both facts during publication. The offline converter accepts stopped catalogs through format 14.

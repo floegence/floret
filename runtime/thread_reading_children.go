@@ -12,6 +12,24 @@ type ThreadReadingChildrenReader interface {
 	ReadPublishedChildren(context.Context, threadquery.Scope, identity.ThreadID, *ThreadReadingChildCursor, int) (ThreadReadingChildrenPage, error)
 }
 
+type ThreadReadingChildCountReader interface {
+	ReadPublishedChildCount(context.Context, threadquery.Scope, identity.ThreadID) (uint64, error)
+}
+
+func (service *threadRuntimeService) ReadPublishedChildCount(ctx context.Context, scope threadquery.Scope, parent identity.ThreadID) (uint64, error) {
+	if err := service.authorizeBodyRead(ctx, scope, parent); err != nil {
+		return 0, err
+	}
+	reader, ok := service.host.store.repo.(interface {
+		PublishedChildCount(context.Context, string) (uint64, error)
+	})
+	if !ok {
+		return 0, ErrUnsupportedStoreCapability
+	}
+	count, err := reader.PublishedChildCount(ctx, parent.String())
+	return count, readingControlError(err)
+}
+
 type ThreadReadingChildCursor struct {
 	Parent identity.ThreadID `json:"parent"`
 	After  identity.ThreadID `json:"after"`

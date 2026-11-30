@@ -167,6 +167,17 @@ func TestDirectoryChildCompletionPublishesParentReceipt(t *testing.T) {
 		}
 	}
 	children := service.(ThreadReadingChildrenReader)
+	counter, ok := service.(ThreadReadingChildCountReader)
+	if !ok {
+		t.Fatal("missing indexed child membership count")
+	}
+	count, err := counter.ReadPublishedChildCount(ctx, readingScope, parent.ThreadID)
+	if err != nil || count != 3 {
+		t.Fatalf("direct child count=%d error=%v", count, err)
+	}
+	if _, err := counter.ReadPublishedChildCount(ctx, readingScope, child); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatalf("foreign child count error=%v", err)
+	}
 	childPage, err := children.ReadPublishedChildren(ctx, readingScope, parent.ThreadID, nil, 1)
 	if err != nil || len(childPage.Children) != 1 || childPage.Children[0].ID != child || childPage.Next == nil {
 		t.Fatal("first direct child", childPage, err)
