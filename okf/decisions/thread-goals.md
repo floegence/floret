@@ -16,6 +16,8 @@ map and present it. Goals have no dependency on todos.
 
 Model set/delete timeline facts expose `source_tool_call_id` within their thread, turn and run when the journal records the invocation. User changes and committed completion do not claim a source invocation. This presentation metadata does not enter model history.
 
+A published model set also carries `source_tool_item_id` when the indexed invocation is unique in that execution. Readers can associate the two headings across reading pages and defer goal text until inspection.
+
 The Harness installs Goal once per execution, using the same decision for tool
 composition, dispatch, paired-result handling, context admission, reflection and
 the terminal guard. Explicit Goal continuation installs this behavior even when

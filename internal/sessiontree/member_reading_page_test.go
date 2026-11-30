@@ -37,6 +37,43 @@ func TestReadingWebFetchTitleKeepsRequestedTarget(t *testing.T) {
 	}
 }
 
+func TestReadingGoalResolvesItsInvocationOutsideThePage(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "goals"}); err != nil {
+		t.Fatal(err)
+	}
+	activity := &tools.ActivityPresentation{Label: "Set goal", Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{Operation: "set", Goal: &tools.GoalActivity{Operation: "set", Version: 0, Applied: true, Text: "Finish"}}}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "goals", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "goal", Activity: activity}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	change, err := json.Marshal(GoalChange{State: session.GoalState{Version: 1, Status: "active", Actor: "model", Text: "Finish"}, Operation: "set"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "goals", TurnID: "turn", RunID: "run", Type: EntryGoal, RequestKey: "model:run:call", Payload: change}, AppendOptions{ID: "mutation"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() ReadingPage {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "goals", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1, Before: true}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "mutation" {
+			t.Fatalf("goal page: %+v, %v", page.Nodes, err)
+		}
+		return page
+	}
+	if pending := read(); pending.Nodes[0].SourceToolItemID != "" {
+		t.Fatal("pending goal has a confirmed result")
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "goals", TurnID: "turn", RunID: "run", Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolName: "goal", ToolCallID: "call", ToolResult: &session.ToolResultView{Status: "success"}, Activity: activity}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	page := read()
+	if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "mutation" || page.Nodes[0].SourceToolItemID != "tool:turn:call" {
+		t.Fatalf("goal source: %+v, %v", page.Nodes, err)
+	}
+}
+
 func TestLongToolHeadingDoesNotPreventPublication(t *testing.T) {
 	for _, description := range []string{strings.Repeat("🌸", 500), strings.Repeat(" ", 64000) + strings.Repeat("<&>", 166) + strings.Repeat(" ", 64000)} {
 		repo, _ := newTestMemberRepo(t)

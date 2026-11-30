@@ -1286,6 +1286,7 @@ without assembling complete text. It preserves normalized control presentation.
 Recent frozen manifest pages are retained in a bounded in-memory cache; no new
 durable index is created. Source replacement requires refreshing the locator.
 Process pages can include `SequencePreview` with the active tool's heading and timing. Between calls the trailing sequence can show its most recent completion. Settled turns carry counts only.
+Model goal settings can identify their source tool item on a different reading page through `ThreadReadingMessage.SourceToolItemID`.
 `ThreadWindowInput.ReadingTail` selects transient items and controls on a `ThreadSQLite` subscription. Its baseline and subsequent updates carry `ReadingLeaf`; fetch committed content with `ReadPage`. Do not combine it with item IDs, interval bounds or a limit. Details for a pinned tool occurrence expose its canonical call ID on the first structure page at the root or `/payload`.
 
 ThreadWindowInput.PreviewBytes optionally bounds each item before hydration

@@ -2030,6 +2030,7 @@ field ThreadReadingLocation.Generation int64 tag="json:\"generation\""
 field ThreadReadingLocation.Key github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"key\""
 field ThreadReadingLocation.Ancestors []github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"ancestors\""
 type ThreadReadingMessage struct
+field ThreadReadingMessage.SourceToolItemID string tag="json:\"source_tool_item_id,omitempty\""
 field ThreadReadingMessage.Final bool tag="json:\"final,omitempty\""
 field ThreadReadingMessage.<embedded> github.com/floegence/floret/v7/runtime.ThreadReadingMessageDetails
 field ThreadReadingMessage.Deferred *github.com/floegence/floret/v7/runtime.ThreadReadingDetailsRef tag="json:\"deferred,omitempty\""

@@ -110,7 +110,8 @@ type ThreadReadingCompactionFacts struct {
 }
 
 type ThreadReadingMessage struct {
-	Final bool `json:"final,omitempty"`
+	SourceToolItemID string `json:"source_tool_item_id,omitempty"`
+	Final            bool   `json:"final,omitempty"`
 	ThreadReadingMessageDetails
 	Deferred         *ThreadReadingDetailsRef `json:"deferred,omitempty"`
 	Kind             ThreadItemKind           `json:"kind"`
@@ -476,6 +477,9 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 				}
 				node.Item = &ThreadReadingMessage{Kind: value.Kind, CanonicalOrdinal: value.CanonicalOrdinal, Text: value.Text, Body: value.Body, OutputStartedAt: value.OutputStartedAt, OutputEndedAt: value.OutputEndedAt, ThreadReadingMessageDetails: attributes, Deferred: ref}
 				node.Item.Final = row.FinalDepth > 0 && row.FinalDepth == source.Turns[row.Turn].BoundaryDepth
+				if value.Goal != nil && value.Goal.SourceToolCallID != "" && value.Goal.Operation == "set" {
+					node.Item.SourceToolItemID = row.SourceToolItemID
+				}
 			}
 		}
 		result.Nodes = append(result.Nodes, node)

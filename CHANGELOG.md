@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.154.0
+
+- A published model goal setting identifies its unique source tool item within the same turn and run, including when the goal text is deferred.
+
 ## v7.153.0
 
 - Return the latest running tool heading on its published sequence. Between calls, the trailing sequence of the active run can carry its most recently completed tool heading and timing.

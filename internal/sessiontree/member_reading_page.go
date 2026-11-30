@@ -72,12 +72,13 @@ func joinReadingResident(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, re
 
 type ReadingPageNode struct {
 	member.ReadingNode
-	SequencePreview *ReadingToolPreview
-	Text            *ReadingText
-	Compaction      *ReadingCompaction
-	Receipt         *ParentEventRecord
-	Depth           int64
-	Detail          memberWindowDetail
+	SourceToolItemID string
+	SequencePreview  *ReadingToolPreview
+	Text             *ReadingText
+	Compaction       *ReadingCompaction
+	Receipt          *ParentEventRecord
+	Depth            int64
+	Detail           memberWindowDetail
 }
 
 type ReadingToolHint struct {
@@ -410,6 +411,14 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return ErrAuthorityCorrupt
 			}
 			out.Depth = first.PathDepth
+			if node.Role == "goal" && first.Type == EntryGoal && node.Turn != "" && node.Run != "" {
+				if call, ok := strings.CutPrefix(first.RequestKey, "model:"+node.Run+":"); ok && call != "" {
+					out.SourceToolItemID, err = journal.AppliedGoalItem(node.Turn, node.Run, call)
+					if err != nil {
+						return err
+					}
+				}
+			}
 			groups, err := projectionSourceGroups(first)
 			if err != nil {
 				return err

@@ -70,3 +70,9 @@ func (journal *Journal) LatestToolTarget(turn, tool, kind, resource string) (int
 	}
 	return position, err
 }
+
+func (journal *Journal) AppliedGoalItem(turn, run, call string) (string, error) {
+	var item sql.NullString
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT (SELECT item_id FROM `+journal.database+`read_items WHERE `+journal.windowScope()+` AND item_id=(SELECT CASE WHEN count(*)=1 THEN min(item_id) END FROM (SELECT item_id FROM `+journal.database+`read_tool_calls WHERE turn_id=? AND call_id=? AND run_id=? LIMIT 2)) AND role='tool' AND status='success' AND fold_flags=0 AND json_extract(summary,'$.goal.operation')='set' AND json_extract(summary,'$.goal.applied')=1 AND (coalesce(json_extract(summary,'$.facts'),0) & ~8)=0)`, turn, call, run).Scan(&item)
+	return item.String, err
+}
