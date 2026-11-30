@@ -426,10 +426,16 @@ func verifyReadingTree(ctx context.Context, reader runtime.ThreadReadingPageRead
 				if seen[node.Key] {
 					return spi.ErrConflict
 				}
+				if depth == 0 && node.TurnID != "" && node.Key != (runtime.ThreadReadingKey{Kind: runtime.ThreadReadingProcess, ID: node.TurnID.String()}) {
+					return spi.ErrConflict
+				}
+				if parent.Kind == runtime.ThreadReadingProcess && node.TurnID.String() != parent.ID {
+					return spi.ErrConflict
+				}
 				seen[node.Key] = true
 				switch node.Key.Kind {
 				case runtime.ThreadReadingReceipt:
-					if depth != 0 || node.Receipt == nil || node.Receipt.ID != node.Key.ID || node.Receipt.CanonicalOrdinal == 0 || node.Receipt.Message != "" || node.Item != nil || node.Tool != nil {
+					if depth > 1 || node.Receipt == nil || node.Receipt.ID != node.Key.ID || node.Receipt.CanonicalOrdinal == 0 || node.Receipt.Message != "" || node.Item != nil || node.Tool != nil {
 						return spi.ErrConflict
 					}
 				case runtime.ThreadReadingCompaction:
