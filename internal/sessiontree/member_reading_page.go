@@ -395,6 +395,9 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return errors.Join(ErrAuthorityCorrupt, err)
 			}
 			if node.Role == "tool" {
+				if err := attachReadingEdit(journal, &out.Detail); err != nil {
+					return err
+				}
 				continue
 			}
 			if node.TextHead != nil {

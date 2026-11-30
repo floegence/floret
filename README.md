@@ -1285,7 +1285,7 @@ Each freshly authorized call returns at most 16 KiB decoded and 64 KiB encoded,
 without assembling complete text. It preserves normalized control presentation.
 Recent frozen manifest pages are retained in a bounded in-memory cache; no new
 durable index is created. Source replacement requires refreshing the locator.
-Process pages expose concurrent tool headings and timing in `SequencePreviews`, newest first. `SequencePreview` identifies the first heading. Between calls the trailing sequence can show its most recent completion. Settled turns carry counts only.
+Process pages expose concurrent tool headings and timing in `SequencePreviews`, newest first, including calls already published to the journal. `SequencePreview` identifies the first heading. Between calls the trailing sequence can show its most recent completion. Settled turns carry counts only. A visible file edit exposes its recorded file name, line and change counts in `ThreadReadingTool.Edit` when available.
 Model goal settings can identify their source tool item on a different reading page through `ThreadReadingMessage.SourceToolItemID`.
 `ThreadWindowInput.ReadingTail` selects transient items and controls on a `ThreadSQLite` subscription. Its baseline and subsequent updates carry `ReadingLeaf`; fetch committed content with `ReadPage`. Do not combine it with item IDs, interval bounds or a limit. Details for a pinned tool occurrence expose its canonical call ID on the first structure page at the root or `/payload`.
 

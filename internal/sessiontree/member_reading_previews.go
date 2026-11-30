@@ -10,7 +10,7 @@ import (
 )
 
 func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions, page *ReadingPage, receipts bool) error {
-	if len(input.ToolPreviews) == 0 || input.Parent.Kind != "process" {
+	if input.Parent.Kind != "process" {
 		return nil
 	}
 	turn, exists := page.Turns[input.Parent.ID]
@@ -28,6 +28,19 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 		return nil
 	}
 	hints := slices.Clone(input.ToolPreviews)
+	indexed, err := journal.CurrentSequenceCalls(input.Parent.ID, turn.Run)
+	if err != nil {
+		return err
+	}
+	known := make(map[string]bool, len(hints))
+	for _, hint := range hints {
+		known[hint.ID] = true
+	}
+	for index, call := range indexed {
+		if !known[call.Item] {
+			hints = append(hints, ReadingToolHint{ID: call.Item, Run: turn.Run, Running: call.Completed == 0, At: call.Started / 1e6, EndedMS: call.Completed / 1e6, Position: len(indexed) - index})
+		}
+	}
 	slices.SortFunc(hints, func(left, right ReadingToolHint) int {
 		if left.Running != right.Running {
 			if left.Running {
@@ -64,6 +77,9 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 		preview := ReadingToolPreview{Member: heading, StartedMS: hint.At, EndedMS: hint.EndedMS}
 		if err := storagecodec.DecodeJSON(heading.Summary, &preview.Detail); err != nil {
 			return errors.Join(ErrAuthorityCorrupt, err)
+		}
+		if err := attachReadingEdit(journal, &preview.Detail); err != nil {
+			return err
 		}
 		group.SequencePreviews = append(group.SequencePreviews, preview)
 	}

@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.0
+
+- Process pages include published running calls even after their drafts retire. File edit headings carry the first file, first recorded hunk line and recorded totals.
+
 ## v7.155.0
 
 - Process pages expose each running tool heading in its sequence. Settled sequences retain their compact historical counts.

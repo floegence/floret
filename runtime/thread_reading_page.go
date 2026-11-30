@@ -66,6 +66,7 @@ type ThreadReadingPageInput struct {
 }
 
 type ThreadReadingTool struct {
+	Edit        *ThreadReadingEdit          `json:"edit,omitempty"`
 	TargetURL   string                      `json:"target_url,omitempty"`
 	Goal        *ThreadReadingGoalOperation `json:"goal,omitempty"`
 	Operation   string                      `json:"operation,omitempty"`
@@ -181,6 +182,8 @@ type ThreadReadingTurn struct {
 }
 
 type ThreadReadingGoalOperation sessiontree.ReadingGoalOperation
+
+type ThreadReadingEdit sessiontree.ReadingEdit
 
 func readingTurn(facts sessiontree.ReadingTurn) (*ThreadReadingTurn, error) {
 	turn := &ThreadReadingTurn{RunID: identity.RunID(facts.Run), Kind: TurnKind(facts.Kind), StartedAt: facts.Started, EndedAt: facts.Ended, WaitingMS: facts.WaitingMS, FinalBoundaryComplete: facts.BoundaryDepth > 0}

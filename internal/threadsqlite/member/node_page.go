@@ -183,6 +183,34 @@ func (journal *Journal) SequenceToolHeading(turn, run, id string) (group string,
 	return group, tool, err
 }
 
+type SequenceCall struct {
+	Item               string
+	Started, Completed int64
+}
+
+func (journal *Journal) CurrentSequenceCalls(turn, run string) ([]SequenceCall, error) {
+	table := journal.database + "read_items"
+	generation := `(SELECT read_gen FROM ` + journal.database + `floret_thread_header WHERE singleton=1)`
+	query := `WITH calls AS (
+		SELECT first_seq,at_ns,completed_ns,turn_id,run_id,tool_name,summary FROM ` + table + ` INDEXED BY read_completed WHERE generation=` + generation + ` AND view_kind='tool' AND completed_ns IS NULL AND turn_id=? AND run_id=?
+		UNION ALL SELECT * FROM (SELECT first_seq,at_ns,completed_ns,turn_id,run_id,tool_name,summary FROM ` + table + ` INDEXED BY read_completed WHERE generation=` + generation + ` AND view_kind='tool' AND completed_ns IS NOT NULL ORDER BY completed_ns DESC LIMIT 1)
+	) SELECT links.item_id,calls.at_ns,coalesce(calls.completed_ns,0) FROM calls JOIN ` + journal.database + `read_tool_calls links ON links.turn_id=calls.turn_id AND links.run_id=calls.run_id AND links.tool_name=calls.tool_name AND links.call_id=json_extract(CAST(calls.summary AS TEXT),'$.call') WHERE calls.turn_id=? AND calls.run_id=? ORDER BY calls.completed_ns IS NULL DESC,calls.first_seq DESC`
+	rows, err := journal.tx.QueryContext(journal.ctx, query, turn, run, turn, run)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var calls []SequenceCall
+	for rows.Next() {
+		var call SequenceCall
+		if err := rows.Scan(&call.Item, &call.Started, &call.Completed); err != nil {
+			return nil, err
+		}
+		calls = append(calls, call)
+	}
+	return calls, rows.Err()
+}
+
 func (journal *Journal) NodePage(parent NodeKey, anchor *NodeKey, inclusive, before bool, limit int, receipts bool) ([]ReadingNode, bool, error) {
 	if limit < 1 || limit > 40 || inclusive && anchor == nil {
 		return nil, false, spi.ErrInvalidArgument

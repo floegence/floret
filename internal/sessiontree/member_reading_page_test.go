@@ -37,6 +37,71 @@ func TestReadingWebFetchTitleKeepsRequestedTarget(t *testing.T) {
 	}
 }
 
+func TestPatchHeadingUsesConfirmedTotalsAndFirstHunk(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "edit"}); err != nil {
+		t.Fatal(err)
+	}
+	mutations := tools.FileMutationActivityPayloads{{DisplayName: "App.tsx", ChangeType: "update", Additions: 95, Deletions: 104, UnifiedDiff: "--- a/App.tsx\n+++ b/App.tsx\n@@ -13322,104 +13322,95 @@\n" + strings.Repeat("-detail\n", 950)}}
+	activity := &tools.ActivityPresentation{Label: "Apply patch", Renderer: tools.ActivityRendererPatch, Payload: tools.PatchActivityPayload{FilesChanged: 1, Additions: 13, Deletions: 22, Mutations: &mutations}}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "edit", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "edit", ToolName: "patch", ToolArgs: "{}", Activity: &tools.ActivityPresentation{Label: "Apply patch", Renderer: tools.ActivityRendererPatch, Payload: tools.PatchActivityPayload{}}}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "edit", TurnID: "turn", RunID: "run", Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: "edit", ToolName: "patch", Activity: activity, ToolResult: &session.ToolResultView{Status: "success"}}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "edit", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || len(page.Nodes) != 1 {
+		t.Fatalf("patch page: %+v %v", page.Nodes, err)
+	}
+	heading, _ := json.Marshal(page.Nodes[0].Detail)
+	for _, fact := range []string{`"display_name":"App.tsx"`, `"additions":13`, `"deletions":22`, `"line":13322`} {
+		if !strings.Contains(string(heading), fact) {
+			t.Fatalf("missing %s: %s", fact, heading)
+		}
+	}
+}
+
+func TestPublishedSequenceShowsConcurrentCallsWithoutResidentDraftHints(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnStarted})
+	for _, id := range []string{"first", "second"} {
+		appendEntry(Entry{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: id, ToolName: "terminal_read", Activity: &tools.ActivityPresentation{Label: id, Renderer: tools.ActivityRendererTerminal, Payload: tools.TerminalActivityPayload{Operation: "read"}}}})
+	}
+	check := func(want ...string) {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1, Before: true}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 || len(page.Nodes[0].SequencePreviews) != len(want) {
+			t.Fatalf("want %v, got %+v (%v)", want, page.Nodes, err)
+		}
+		for index, expected := range want {
+			preview := page.Nodes[0].SequencePreviews[index]
+			if got := preview.Member.ID + "/" + preview.Member.Status; got != expected {
+				t.Fatalf("got %q want %q", got, expected)
+			}
+		}
+	}
+	check("tool:turn:second/running", "tool:turn:first/running")
+	for _, id := range []string{"second", "first"} {
+		appendEntry(Entry{Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: id, ToolName: "terminal_read", ToolResult: &session.ToolResultView{Status: "success"}}})
+		if id == "second" {
+			check("tool:turn:first/running")
+		}
+	}
+	check("tool:turn:first/success")
+}
+
 func TestReadingGoalResolvesItsInvocationOutsideThePage(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()

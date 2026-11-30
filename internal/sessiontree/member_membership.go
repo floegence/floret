@@ -15,6 +15,7 @@ import (
 )
 
 type memberWindowDetail struct {
+	Edit        *ReadingEdit          `json:"edit,omitempty"`
 	TargetURL   string                `json:"target_url,omitempty"`
 	Goal        *ReadingGoalOperation `json:"goal,omitempty"`
 	Label       string                `json:"label,omitempty"`
