@@ -156,6 +156,7 @@ func TestMemberKernelCheckpointsAndScopeDeletion(t *testing.T) {
 	if _, found, err := kernel.LatestProviderRequest(ctx, "owner"); err != nil || found || countBodies() != 2 {
 		t.Fatal("scope deletion lost shared content or left facts", err)
 	}
+	verifyExplicitTurnLookup(t, kernel, "owner")
 	if err := kernel.DeletePromptScopes(ctx, "sibling-scope"); err != nil {
 		t.Fatal(err)
 	}

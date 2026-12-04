@@ -84,6 +84,90 @@ func TestMemberExecutionInventoryFollowsPublishedOwnership(t *testing.T) {
 	page("", 1, []identity.ThreadID{"bravo"}, false)
 }
 
+func TestMemberExecutionPathMatchesCanonicalHistory(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	const thread = "execution-path"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 350 {
+		entry := Entry{ThreadID: thread, TurnID: "turn", RunID: "run", Type: EntryCustom, Metadata: map[string]string{"kind": "observation"}}
+		if index%37 == 0 {
+			entry.Type = EntryUserMessage
+			entry.Metadata = nil
+			entry.Message = session.Message{Role: session.User, Content: fmt.Sprint("message ", index)}
+		}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: fmt.Sprint("source-", index)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Now()
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projection ThreadContextProjection
+	for _, entry := range complete {
+		if err := projection.Observe(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := projection.Snapshot(time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantMessages, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullTime := time.Since(start)
+	start = time.Now()
+	selected, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(wantMessages, selected.Messages) || !reflect.DeepEqual(want, selected.Context) || selected.Sources != 10 {
+		t.Fatalf("execution path differs: entries=%d context_equal=%t messages_equal=%t", selected.Sources, reflect.DeepEqual(want, selected.Context), reflect.DeepEqual(wantMessages, selected.Messages))
+	}
+	t.Logf("full_path=%d full_elapsed=%s execution_path=%d execution_elapsed=%s", len(complete), fullTime, selected.Sources, time.Since(start))
+}
+
+func TestMemberExecutionSkipsOnlyCompactedToolOutput(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	const thread = "compacted-tools"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(id string, entry Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = thread, "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	output := strings.Repeat("tool result 世", 1000)
+	appendEntry("user", Entry{Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "keep this request"}})
+	for _, call := range []string{"old", "kept"} {
+		appendEntry(call, Entry{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: call, ToolName: "terminal", ToolArgs: "{}"}})
+		appendEntry(call+"-result", Entry{Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: call, ToolName: "terminal", Content: output + call}})
+	}
+	appendEntry("checkpoint", Entry{Type: EntryCompaction, Summary: "summary", CompactedThroughEntryID: "old-result", FirstKeptEntryID: "kept", KeptUserEntryIDs: []string{"user"}})
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil || got.SkippedToolBytes != int64(len(output+"old")) || !reflect.DeepEqual(want, got.Messages) {
+		t.Fatalf("skipped=%d equal=%t err=%v", got.SkippedToolBytes, reflect.DeepEqual(want, got.Messages), err)
+	}
+}
+
 func TestMemberCompactionClearsContinuation(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	req := compactionCommitFixture(t, repo)

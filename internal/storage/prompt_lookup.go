@@ -339,6 +339,59 @@ func (kernel *BackendKernel) RecoveredAttemptEpoch(ctx context.Context, thread, 
 	return highest, err
 }
 
+func (kernel *BackendKernel) FirstTurnRequest(ctx context.Context, scope, turn string) (cache.ProviderRequestRecord, bool, error) {
+	var first cache.ProviderRequestRecord
+	var found bool
+	err := kernel.withPromptLookup(ctx, scope, []int{promptRequest}, func(tx spi.ReadTx, counters promptScopeCounters) error {
+		var ordinal uint64
+		if journal := member.From(tx); journal != nil {
+			value, err := journal.FirstTurnPrompt(scope, turn)
+			if err != nil {
+				return err
+			}
+			ordinal = value
+		} else {
+			refs, _, err := readLookup[turnSourceOrdinals](tx, promptLookupKey(scope, "turn", turn))
+			if err != nil {
+				return err
+			}
+			ordinal = refs.Model
+		}
+		if ordinal > counters.Counts[promptRequest] {
+			return sessiontree.ErrAuthorityCorrupt
+		}
+		if ordinal != 0 {
+			request, err := readPromptOrdinal[cache.ProviderRequestRecord](tx, scope, promptRequest, ordinal)
+			if err != nil {
+				return err
+			}
+			if request.PromptScopeID != scope || request.TurnID != turn {
+				return sessiontree.ErrAuthorityCorrupt
+			}
+			first, found = request, true
+			return nil
+		}
+		for _, record := range kernel.pending[scope] {
+			if record.Category != promptRequest {
+				continue
+			}
+			var request cache.ProviderRequestRecord
+			if err := decodePromptJSON(record.Value, &request); err != nil {
+				return err
+			}
+			if request.PromptScopeID != scope {
+				return sessiontree.ErrAuthorityCorrupt
+			}
+			if request.TurnID == turn {
+				first, found = request, true
+				break
+			}
+		}
+		return nil
+	})
+	return first, found, err
+}
+
 func (kernel *BackendKernel) ReadTurnRequestFacts(ctx context.Context, scope, turn string) (cache.TurnRequestFacts, error) {
 	var facts cache.TurnRequestFacts
 	err := kernel.withPromptLookup(ctx, scope, []int{promptRequest}, func(tx spi.ReadTx, counters promptScopeCounters) error {

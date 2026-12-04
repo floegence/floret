@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"reflect"
 	"slices"
@@ -2558,6 +2559,9 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 		if entry.RequestKey != requestKey || entry.RequestFingerprint != fingerprint {
 			return ThreadView{}, &RequestConflictError{Operation: "send", RequestID: requestKey, Err: ErrRequestConflict}
 		}
+		if mode == threadAckResult {
+			return service.replaySendResult(ctx, ThreadView{ThreadID: threadID}, requestKey, mode)
+		}
 		return service.completedCommandResult(ctx, threadID, mode)
 	}
 	// Admission needs current canonical facts, not every historical item. The
@@ -2580,8 +2584,10 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 			replay, found = threadResult(actor.state.view, mode), true
 		}
 		return nil
-	}); err != nil || found {
-		return replay, err
+	}); err != nil {
+		return ThreadView{}, err
+	} else if found {
+		return service.replaySendResult(ctx, replay, requestKey, mode)
 	}
 	var active bool
 	if err := actor.apply(ctx, func() error {
@@ -2628,7 +2634,10 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 			return ThreadView{}, err
 		}
 		if replayedQueue {
-			return service.currentResult(actor, mode), nil
+			return service.replaySendResult(ctx, service.currentResult(actor, mode), requestKey, mode)
+		}
+		if mode == threadAckResult {
+			replay.TurnID, replay.RunID = "", ""
 		}
 		return replay, nil
 	}
@@ -2647,7 +2656,10 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 	var accepted acceptedTurn
 	var replayed bool
 	var previousExecution <-chan struct{}
+	guardStart := time.Now()
+	var actorStart, admissionStart, committed time.Time
 	err = guard.apply(ctx, actor, func() error {
+		actorStart = time.Now()
 		if existing, ok := actor.state.requestKeys[requestKey]; ok {
 			if existing.fingerprint != fingerprint {
 				return &RequestConflictError{Operation: "send", RequestID: requestKey, Err: ErrRequestConflict}
@@ -2677,10 +2689,12 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 				return ErrRequestConflict
 			}
 		}
+		admissionStart = time.Now()
 		accepted, acceptErr = service.acceptCanonicalTurn(ctx, threadID, request)
 		if acceptErr != nil {
 			return acceptErr
 		}
+		committed = time.Now()
 		kind = accepted.TurnKind
 		request.TurnKind = kind
 		previousExecution, acceptErr = actor.beginRun(beginThreadRunInput{
@@ -2710,8 +2724,12 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 	}
 	if replayed {
 		cancel(context.Canceled)
-		return result, nil
+		return service.replaySendResult(ctx, result, requestKey, mode)
 	}
+	if mode == threadAckResult {
+		result.TurnID, result.RunID = accepted.TurnID, accepted.RunID
+	}
+	slog.DebugContext(ctx, "floret turn admitted", "thread_id", threadID, "turn_id", accepted.TurnID, "run_id", accepted.RunID, "actor_wait_ms", actorStart.Sub(guardStart).Milliseconds(), "canonical_admission_ms", committed.Sub(admissionStart).Milliseconds(), "actor_update_ms", time.Since(committed).Milliseconds())
 	prepared := service.prepareExecution(executionCtx, actor, AgentRequest{
 		ThreadID: threadID, TurnID: turnID, RequestKey: requestKey, Input: input, CanonicalTurnInput: input, TurnKind: kind,
 	})
@@ -2727,7 +2745,11 @@ func (service *threadRuntimeService) prepareExecution(ctx context.Context, actor
 	}
 	go func() {
 		prepared := preparedThreadExecution{}
-		prepared.err = service.prepareThreadView(ctx, request.ThreadID, actor)
+		started := time.Now()
+		if request.TurnKind != "" || request.RetrySource != "" || service.memberRecoveryOwner() == nil {
+			prepared.err = service.prepareThreadView(ctx, request.ThreadID, actor)
+		}
+		viewReady := time.Now()
 		if prepared.err == nil && request.TurnKind == TurnKindHostWorkContinuation {
 			request.HostWorkSourceTurnID, prepared.err = service.hostWorkSourceTurn(ctx, request.ThreadID, request.RequestKey, request.RetrySource)
 		}
@@ -2740,6 +2762,7 @@ func (service *threadRuntimeService) prepareExecution(ctx context.Context, actor
 		if prepared.err == nil {
 			prepared.runner, prepared.err = service.host.turnRunner(ctx, request.ThreadID, service.executionAgent(actor, prepared.agent))
 		}
+		slog.DebugContext(ctx, "floret execution prepared", "thread_id", request.ThreadID, "turn_id", request.TurnID, "view_ms", viewReady.Sub(started).Milliseconds(), "agent_ms", time.Since(viewReady).Milliseconds(), "success", prepared.err == nil)
 		ready <- prepared
 	}()
 	return ready
@@ -3290,7 +3313,11 @@ func (sink threadRuntimeEventSink) EmitEvent(event Event) {
 		}
 		canonicalChanged := event.contextCommitted || event.committed != nil
 		if canonicalChanged {
-			if err := sink.service.advanceCanonical(context.Background(), actor); err != nil {
+			advance := sink.service.advanceCanonical
+			if event.contextCommitted && actor.sourceWindow != nil {
+				advance = sink.service.advanceAdmission
+			}
+			if err := advance(context.Background(), actor); err != nil {
 				actor.state.contextErr = err
 				return nil
 			}

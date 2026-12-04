@@ -2,6 +2,24 @@ package cache
 
 import "context"
 
+func FirstTurnRequest(ctx context.Context, store Store, scope, turn string) (ProviderRequestRecord, bool, error) {
+	if reader, ok := store.(interface {
+		FirstTurnRequest(context.Context, string, string) (ProviderRequestRecord, bool, error)
+	}); ok {
+		return reader.FirstTurnRequest(ctx, scope, turn)
+	}
+	requests, err := store.ProviderRequests(ctx, scope)
+	if err != nil {
+		return ProviderRequestRecord{}, false, err
+	}
+	for _, request := range requests {
+		if request.TurnID == turn {
+			return request, true, nil
+		}
+	}
+	return ProviderRequestRecord{}, false, nil
+}
+
 func RecoveredAttemptEpoch(ctx context.Context, store Store, thread, turn, run, logical string) (int, error) {
 	if reader, ok := store.(interface {
 		RecoveredAttemptEpoch(context.Context, string, string, string, string) (int, error)

@@ -239,21 +239,17 @@ func (h *AgentHarness) providerState(ctx context.Context, threadID, leafEntryID,
 }
 
 func (h *AgentHarness) turnStateCompatibilityKey(ctx context.Context, threadID, turnID string) (string, error) {
-	current := strings.TrimSpace(h.options.StateCompatibilityKey)
-	requests, err := h.options.PromptStore.ProviderRequests(ctx, threadID)
+	request, found, err := cache.FirstTurnRequest(ctx, h.options.PromptStore, threadID, turnID)
 	if err != nil {
 		return "", err
 	}
-	for _, request := range requests {
-		if request.TurnID != turnID {
-			continue
-		}
-		if strings.TrimSpace(request.TurnSurface.Hash) == "" {
-			return "", errors.New("turn provider checkpoint is missing its execution surface")
-		}
-		return strings.TrimSpace(request.TurnSurface.StateCompatibilityKey), nil
+	if !found {
+		return strings.TrimSpace(h.options.StateCompatibilityKey), nil
 	}
-	return current, nil
+	if strings.TrimSpace(request.TurnSurface.Hash) == "" {
+		return "", errors.New("turn provider checkpoint is missing its execution surface")
+	}
+	return strings.TrimSpace(request.TurnSurface.StateCompatibilityKey), nil
 }
 
 type Thread struct {
@@ -768,34 +764,56 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "thread_read_error", engine.FailureOriginStorage)
 	}
 	providerStateLeafID := strings.TrimSpace(opts.AdmissionBaseLeafID)
+	lookupStarted := time.Now()
 	stateCompatibilityKey, err := t.harness.turnStateCompatibilityKey(ctx, t.id, turnID)
 	if err != nil {
 		persistCtx, cancelPersist := turnFinalizationContext(ctx)
 		defer cancelPersist()
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "turn_surface_load_error", engine.FailureOriginStorage)
 	}
+	stateStarted := time.Now()
 	previousProviderState, err := t.harness.providerState(ctx, t.id, providerStateLeafID, stateCompatibilityKey)
 	if err != nil {
 		persistCtx, cancelPersist := turnFinalizationContext(ctx)
 		defer cancelPersist()
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "provider_state_load_error", engine.FailureOriginStorage)
 	}
-	activePath, err := t.harness.options.Repo.Path(ctx, t.id, "")
+	var activePath []sessiontree.Entry
 	var history []session.Message
-	if err == nil {
-		history, err = sessiontree.BuildContextChecked(activePath, sessiontree.ContextOptions{})
+	var canonicalContext ThreadContextSnapshot
+	reader, indexed := t.harness.options.Repo.(interface {
+		SupportsReadingPages() bool
+		ReadExecutionPath(context.Context, string) (sessiontree.ExecutionPath, error)
+	})
+	preparedAt := time.Now()
+	var sources int
+	var skippedToolBytes int64
+	failureCode := "snapshot_error"
+	if indexed && reader.SupportsReadingPages() && retrySource == nil && opts.TurnKind == "" {
+		var path sessiontree.ExecutionPath
+		path, err = reader.ReadExecutionPath(ctx, t.id)
+		if errors.Is(err, sessiontree.ErrExecutionContextSnapshot) {
+			failureCode = "context_snapshot_error"
+		}
+		activePath, canonicalContext, history = path.Preparation, path.Context, path.Messages
+		sources, skippedToolBytes = path.Sources, path.SkippedToolBytes
+	} else {
+		activePath, err = t.harness.options.Repo.Path(ctx, t.id, "")
+		sources = len(activePath)
+		if err == nil {
+			history, err = sessiontree.BuildContextChecked(activePath, sessiontree.ContextOptions{})
+		}
+		if err == nil {
+			canonicalContext, err = t.harness.threadDetailContext(activePath, threadDetailRetainedFrom(activePath), threadDetailActivityContext{}, time.Time{})
+			failureCode = "context_snapshot_error"
+		}
 	}
 	if err != nil {
 		persistCtx, cancelPersist := turnFinalizationContext(ctx)
 		defer cancelPersist()
-		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "snapshot_error", engine.FailureOriginStorage)
+		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, failureCode, engine.FailureOriginStorage)
 	}
-	canonicalContext, err := t.harness.threadDetailContext(activePath, threadDetailRetainedFrom(activePath), threadDetailActivityContext{}, time.Time{})
-	if err != nil {
-		persistCtx, cancelPersist := turnFinalizationContext(ctx)
-		defer cancelPersist()
-		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "context_snapshot_error", engine.FailureOriginStorage)
-	}
+	slog.DebugContext(ctx, "floret execution history prepared", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "compatibility_ms", stateStarted.Sub(lookupStarted).Milliseconds(), "provider_state_ms", preparedAt.Sub(stateStarted).Milliseconds(), "history_ms", time.Since(preparedAt).Milliseconds(), "entry_count", sources, "message_count", len(history), "skipped_tool_bytes", skippedToolBytes)
 	historyPath := activePath
 	if retrySource != nil {
 		historyPath, err = t.harness.options.Repo.Path(ctx, t.id, retrySource.ID)

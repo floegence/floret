@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.1
+
+- Start ordinary turns in SQLite thread members from the canonical model path and a bounded admission window. First dispatch now uses the turn's indexed request checkpoint and loads external tool output only when required by the selected history or control semantics.
+
 ## v7.156.0
 
 - Process pages include published running calls even after their drafts retire. File edit headings carry the first file, first recorded hunk line and recorded totals.

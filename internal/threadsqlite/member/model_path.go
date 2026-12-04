@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/floegence/floret/v7/storage/spi"
 )
@@ -51,13 +52,36 @@ func (journal *Journal) VisitModelPath(leaf string, visit func(EntryEvent) error
 			return ErrContentIntegrity
 		}
 	}
-	for _, number := range slices.Backward(numbers) {
-		event, err := journal.EntryNumber(number)
+	slices.Reverse(numbers)
+	for batch := range slices.Chunk(numbers, 128) {
+		args := make([]any, len(batch))
+		for index, number := range batch {
+			args[index] = number
+		}
+		query := journal.entrySelect() + "item.entry_no IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ") ORDER BY item.entry_no"
+		rows, err := journal.tx.QueryContext(journal.ctx, query, args...)
 		if err != nil {
 			return err
 		}
-		if err := visit(event); err != nil {
+		count := 0
+		for rows.Next() {
+			event, err := journal.scanEntry(rows)
+			if err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			if count >= len(batch) || event.Number != batch[count] {
+				return errors.Join(ErrContentIntegrity, rows.Close())
+			}
+			if err := visit(event); err != nil {
+				return errors.Join(err, rows.Close())
+			}
+			count++
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
+		}
+		if count != len(batch) {
+			return ErrContentIntegrity
 		}
 	}
 	return nil

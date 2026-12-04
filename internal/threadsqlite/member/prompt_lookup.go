@@ -22,13 +22,17 @@ const promptProvider = `coalesce(json_extract(CAST(payload AS TEXT),'$.lookup.pr
 const promptModel = `coalesce(json_extract(CAST(payload AS TEXT),'$.lookup.model'),'')`
 const promptRequestFilter = `kind='provider_request' AND prompt_scope=?`
 
+func (journal *Journal) FirstTurnPrompt(scope, turn string) (uint64, error) {
+	return journal.aggregatePrompt("min(prompt_no)", promptRequestFilter+` AND turn_id IS nullif(?,'')`, scope, turn)
+}
+
 func (journal *Journal) TurnPrompts(scope, turn string) (surface, model, conflict uint64, err error) {
 	surface, err = journal.aggregatePrompt("min(prompt_no)", promptRequestFilter+` AND coalesce(json_extract(CAST(payload AS TEXT),'$.lookup.surface_turn'),'')=?`, scope, turn)
 	if err != nil {
 		return
 	}
 	byTurn := promptRequestFilter + ` AND turn_id IS nullif(?,'')`
-	model, err = journal.aggregatePrompt("min(prompt_no)", byTurn, scope, turn)
+	model, err = journal.FirstTurnPrompt(scope, turn)
 	if err != nil || model == 0 {
 		return
 	}

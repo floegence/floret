@@ -9,6 +9,8 @@ timestamp: 2026-07-29T00:00:00Z
 
 # Runtime Layers
 
+Ordinary sends can start from a bounded SQLite member window. The receipt uses the admitted execution identities or confirms the newly queued input. Replays resolve the original request. In one consistent read, the Harness uses the canonical model path, retries and checkpoint reducer to select provider history. It restores surviving external tool results from their exact source before the Engine receives messages. The actor still serves complete browsing views on request. A turn's frozen compatibility key comes from its first explicit turn checkpoint.
+
 ```text
 host composition root
   -> runtime.Host owns storage.Backend

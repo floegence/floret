@@ -3,14 +3,17 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/floegence/floret/v7/config"
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 	internalstorage "github.com/floegence/floret/v7/internal/storage"
+	"github.com/floegence/floret/v7/storage"
 )
 
 type blockedAdmissionHistory struct {
@@ -106,6 +109,55 @@ func TestColdSendAckPrecedesCompleteHistoryAndKeepsWindowReadable(t *testing.T) 
 			}
 
 		})
+	}
+}
+
+type blockedCompleteHistory struct{ *blockedAdmissionHistory }
+
+func (repo blockedCompleteHistory) Path(ctx context.Context, thread, leaf string) ([]sessiontree.Entry, error) {
+	repo.once.Do(func() { close(repo.entered) })
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-repo.release:
+	}
+	return repo.BackendKernel.Path(ctx, thread, leaf)
+}
+
+func TestMemberFirstDispatchDoesNotJoinCompleteView(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gate := newBlockingThreadGateway()
+	agent, err := NewAgent(config.AgentConfig{Profile: config.AgentProfile{ID: "test", Name: "Test"}, SystemPrompt: "Test.", Context: config.ContextPolicy{ContextWindowTokens: config.DefaultContextWindowTokens}}, gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(t.TempDir(), "member.sqlite"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "member-first-dispatch"
+	if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	repo := &blockedAdmissionHistory{BackendKernel: host.store.repo.(*internalstorage.BackendKernel), entered: make(chan struct{}), release: make(chan struct{})}
+	host.store.repo = blockedCompleteHistory{repo}
+	defer close(repo.release)
+	ack, err := public.(ThreadCommandService).SendAck(ctx, SendInput{ThreadID: id, RequestKey: "first", Input: UserInput{Text: "first dispatch"}})
+	if err != nil || ack.RunID == "" || ack.TurnID == "" {
+		t.Fatalf("admission: %+v %v", ack, err)
+	}
+	select {
+	case <-gate.started:
+	case <-repo.entered:
+		t.Fatal("first dispatch waited on a complete presentation read")
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
 	}
 }
 

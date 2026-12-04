@@ -34,6 +34,16 @@ func TestTurnPreparationDoesNotReadUnrelatedRequests(t *testing.T) {
 	}
 	for range 2 {
 		backend.gets, backend.scans = 0, 0
+		if _, found, err := cache.FirstTurnRequest(t.Context(), kernel, "scope", "unused"); err != nil || found {
+			t.Fatalf("new turn had an initial request: %v %v", found, err)
+		}
+		if request, found, err := cache.FirstTurnRequest(t.Context(), kernel, "scope", "999"); err != nil || !found || request.ID != "999" {
+			t.Fatalf("first explicit turn request: %q %v %v", request.ID, found, err)
+		}
+		if backend.scans != 0 || backend.gets > 12 {
+			t.Fatalf("first turn request read unrelated history: gets=%d scans=%d", backend.gets, backend.scans)
+		}
+		backend.gets, backend.scans = 0, 0
 		if _, found, err := cache.InitialTurnSurface(t.Context(), kernel, "scope", "new-turn"); err != nil || found {
 			t.Fatalf("missing turn: %v %v", found, err)
 		}
@@ -46,6 +56,33 @@ func TestTurnPreparationDoesNotReadUnrelatedRequests(t *testing.T) {
 		kernel, err = NewBackendKernel(t.Context(), backend, time.Now)
 		if err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+func TestFirstTurnRequestUsesExplicitTurnOnly(t *testing.T) {
+	inner, err := storagebridge.Open(t.Context(), storagebridge.Source(publicstorage.Memory()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = inner.Close() })
+	kernel, err := NewBackendKernel(t.Context(), inner, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifyExplicitTurnLookup(t, kernel, "scope")
+}
+
+func verifyExplicitTurnLookup(t *testing.T, kernel *BackendKernel, owner string) {
+	t.Helper()
+	for index, turn := range []string{"", "other", "match", "match"} {
+		record := cache.ProviderRequestRecord{ID: fmt.Sprint(index), PromptScopeID: owner, ThreadID: owner, TurnID: turn, RunID: "match"}
+		if err := kernel.AppendProviderRequest(t.Context(), record); err != nil {
+			t.Fatal(err)
+		}
+		request, found, err := cache.FirstTurnRequest(t.Context(), kernel, owner, "match")
+		if err != nil || found != (index >= 2) || found && request.ID != "2" {
+			t.Fatalf("after %d: first=%q found=%v err=%v", index, request.ID, found, err)
 		}
 	}
 }
