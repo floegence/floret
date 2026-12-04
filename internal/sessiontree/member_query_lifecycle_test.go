@@ -3,8 +3,66 @@ package sessiontree
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"testing"
+	"time"
+
+	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/observation"
+	"github.com/floegence/floret/v7/storage/spi"
 )
+
+func TestMemberColdQueryContinuationMatchesPublishedState(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	const thread = "cold-query-inputs"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	hosted, err := NewHostedToolEntry(observation.Event{Type: observation.EventTypeHostedToolCall, ThreadID: thread, TurnID: "turn", RunID: "run", ToolID: "hosted", ToolName: "search", ObservedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosted.ID = "hosted-start"
+	entries := []Entry{{ID: "start", Type: EntryTurnMarker, TurnStatus: TurnStarted, TurnID: "turn", RunID: "run"}, hosted}
+	for index := range 260 {
+		entries = append(entries, Entry{ID: fmt.Sprintf("observation-%d", index), Type: EntryCustom})
+		entries = append(entries, Entry{ID: fmt.Sprintf("message-%d", index), Type: EntryAssistantMessage, TurnID: "turn", RunID: "run", Message: session.Message{Role: session.Assistant, Content: "text"}})
+	}
+	if _, err := repo.AppendRuntimeFacts(ctx, thread, entries); err != nil {
+		t.Fatal(err)
+	}
+	published := repo.queryThreads[thread]
+	repo.queryThreads = nil
+	loaded, err := repo.loadQueryContinuation(ctx, thread)
+	if err != nil || published == nil || !reflect.DeepEqual(loaded.state, published) {
+		t.Fatalf("cold reconstruction differs from committed state: %v", err)
+	}
+	err = repo.viewThreadRecords(ctx, thread, func(tx spi.ReadTx) error {
+		count := 0
+		for next := int64(0); next < int64(len(entries)); {
+			var err error
+			next, err = member.From(tx).VisitQueryInputs(next, int64(len(entries)-1), func(event member.EntryEvent) error {
+				if event.Kind == string(EntryCustom) && event.ID != hosted.ID {
+					return fmt.Errorf("decoded unrelated source %s", event.ID)
+				}
+				count++
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if count != 262 {
+			return fmt.Errorf("decoded %d query sources, want 262", count)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestMemberClosedTurnsRetainBoundedWriteContinuation(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)

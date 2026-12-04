@@ -26,6 +26,35 @@ type SourceSelection struct {
 	Reverse                 bool
 }
 
+func (journal *Journal) VisitQueryInputs(first, last int64, visit func(EntryEvent) error) (int64, error) {
+	if first < 0 || last < first || visit == nil {
+		return 0, spi.ErrInvalidArgument
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, journal.entrySelect()+`item.entry_no BETWEEN ? AND ? AND (item.kind IN ('user_message','assistant_message','tool_call','tool_result','turn_marker','steering_applied') OR (item.kind='custom' AND item.call_source IS NOT NULL)) ORDER BY item.entry_no LIMIT 128`, first, last)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var count int
+	for rows.Next() {
+		event, err := journal.scanEntry(rows)
+		if err != nil {
+			return 0, err
+		}
+		if event.Depth != event.Number+1 {
+			return 0, ErrContentIntegrity
+		}
+		if err := visit(event); err != nil {
+			return 0, err
+		}
+		count++
+		if count == 128 {
+			return event.Number + 1, rows.Err()
+		}
+	}
+	return last + 1, rows.Err()
+}
+
 func (journal *Journal) Sources(input SourceSelection, through int, visit func(EntryEvent) (bool, error)) error {
 	if through < 0 || visit == nil {
 		return spi.ErrInvalidArgument

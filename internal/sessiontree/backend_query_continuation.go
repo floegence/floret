@@ -85,6 +85,7 @@ func (repo *BackendRepo) loadQueryContinuation(ctx context.Context, threadID str
 		state := newQueryThread()
 		projector := &queryProjector{metadataOnly: true}
 		var leaf entryLocator
+		var linearMember bool
 		err = repo.viewThreadRecords(ctx, threadID, func(tx spi.ReadTx) error {
 			if err := continuation.verify(tx); err != nil {
 				return err
@@ -94,22 +95,40 @@ func (repo *BackendRepo) loadQueryContinuation(ctx context.Context, threadID str
 			}
 			var err error
 			leaf, err = readEntryLocator(tx, threadID, meta.LeafID)
+			if journal := member.From(tx); err == nil && journal != nil && leaf.Depth == int64(leaf.Ordinal)+1 {
+				linearMember, err = journal.QueryReady(meta.LeafID)
+			}
 			return err
 		})
-		for first := int64(1); err == nil && first <= leaf.Depth; first += 128 {
+		for first := int64(1); err == nil && first <= leaf.Depth; {
 			last := min(first+127, leaf.Depth)
+			next := last + 1
 			err = repo.viewThreadRecords(ctx, threadID, func(tx spi.ReadTx) error {
 				if err := continuation.verify(tx); err != nil {
 					return err
 				}
-				return visitCanonicalMetadataInterval(ctx, tx, threadID, leaf, first, last, func(entry Entry) error {
+				observe := func(entry Entry) error {
 					entry, err := canonicalQueryProjectionEntry(ctx, tx, entry, false)
 					if err != nil {
 						return err
 					}
 					return projector.observe(state, threadID, entry)
-				})
+				}
+				if linearMember {
+					journal := member.From(tx)
+					through, err := journal.VisitQueryInputs(first-1, min(first+4094, leaf.Depth-1), func(event member.EntryEvent) error {
+						entry, err := materializeMemberEntry(journal, event)
+						if err != nil {
+							return err
+						}
+						return observe(entry)
+					})
+					next = through + 1
+					return err
+				}
+				return visitCanonicalMetadataInterval(ctx, tx, threadID, leaf, first, last, observe)
 			})
+			first = next
 		}
 		projector.finish(state, threadID, meta)
 		continuation.state = state

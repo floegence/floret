@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.2
+
+- Resume a prepared linear thread's query projection from its message, tool, steering and lifecycle sources on the first write after restart. Validate a new Goal context against the selected branch's published Goal sources before provider dispatch.
+
 ## v7.156.1
 
 - Start ordinary turns in SQLite thread members from the canonical model path and a bounded admission window. First dispatch now uses the turn's indexed request checkpoint and loads external tool output only when required by the selected history or control semantics.

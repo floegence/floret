@@ -176,9 +176,15 @@ func validateCanonicalAppendedEntry(ctx context.Context, tx spi.ReadTx, meta Thr
 	}
 	switch entry.Type {
 	case EntryMessageRevision, EntryGoal, EntryGoalReview, EntryGoalContext:
-		goal := GoalProjection{}
-		if err := visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, goal.Observe); err != nil {
-			return err
+		if entry.Type == EntryGoalContext && member.From(tx) != nil {
+			if _, err := goalProjectionBefore(ctx, tx, meta.ID, entry); err != nil {
+				return err
+			}
+		} else {
+			goal := GoalProjection{}
+			if err := visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, goal.Observe); err != nil {
+				return err
+			}
 		}
 		if entry.Type == EntryGoalReview {
 			var review GoalReview
