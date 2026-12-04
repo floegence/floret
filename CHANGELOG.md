@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.4
+
+- Read managed model context from the published sources at a resident thread's current leaf when admitting the next turn. Frozen earlier leaves retain their original context.
+
 ## v7.156.3
 
 - Reconcile streamed output from a bounded conversation window by canonical item identity and order. A first turn after restart can promote the window to complete history and settle its response.

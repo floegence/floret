@@ -196,6 +196,27 @@ func TestMemberColdSendSettlesAfterStreamWithHistoricalItems(t *testing.T) {
 	if err != nil || view.LastOutcome == nil || *view.LastOutcome != TurnOutcomeCompleted || view.RunID != ack.RunID || len(view.Items) != 10 || view.Items[9].Text != "done" {
 		t.Fatalf("cold send settlement: items=%d outcome=%v failure=%+v err=%v", len(view.Items), view.LastOutcome, view.Failure, err)
 	}
+	repo := &blockedAdmissionHistory{BackendKernel: host.store.repo.(*internalstorage.BackendKernel), entered: make(chan struct{}), release: make(chan struct{})}
+	host.store.repo = blockedCompleteHistory{repo}
+	defer close(repo.release)
+	deadline, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	input := SendInput{ThreadID: id, RequestKey: "warm", Input: UserInput{Text: "next", ModelContextSnapshot: &ModelContextSnapshot{Sections: []ModelContextSection{{Key: "scope", Title: "Scope", Text: "current"}}}}}
+	if _, err := public.(ThreadCommandService).SendAck(deadline, input); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-repo.entered:
+		t.Fatal("resident admission reread complete history")
+	case <-gateway.secondStarted:
+	case <-deadline.Done():
+		t.Fatal(deadline.Err())
+	}
+	waitThreadExecutionDone(t, public.(*threadRuntimeService), id)
+	view, err = public.View(deadline, id)
+	if err != nil || view.Context == nil || view.Context.ModelContext == nil || len(view.Context.ModelContext.ChangedKeys) != 1 || view.Context.ModelContext.ChangedKeys[0] != "scope" {
+		t.Fatalf("resident context missing: %+v %v", view.Context, err)
+	}
 }
 
 func TestColdSendAckCancellationDoesNotWaitForHistory(t *testing.T) {

@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/floegence/floret/v7/identity"
@@ -9,6 +10,7 @@ import (
 	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
+	"github.com/floegence/floret/v7/storage/spi"
 )
 
 // ErrModelContextUnavailable classifies a required runtime snapshot collection failure.
@@ -77,6 +79,33 @@ type ThreadModelContext struct {
 	UsedByTurnID    identity.TurnID      `json:"used_by_turn_id,omitempty"`
 	UsedByRunID     identity.RunID       `json:"used_by_run_id,omitempty"`
 	UsedAt          *time.Time           `json:"used_at,omitempty"`
+}
+
+func (service *threadRuntimeService) modelContextAtLeaf(ctx context.Context, threadID identity.ThreadID, leaf string) (*ThreadModelContext, error) {
+	if reader, ok := service.host.store.repo.(sessiontree.ModelContextSourceReader); ok && service.memberRecoveryOwner() != nil {
+		sources, err := reader.ReadModelContextSources(ctx, threadID.String(), leaf)
+		if err == nil {
+			if sources.LeafID != leaf {
+				return nil, ErrAuthorityCorrupt
+			}
+			return service.modelContextFromHistory(ctx, threadID, sources.Entries, sources.Messages)
+		}
+		if !errors.Is(err, spi.ErrConflict) {
+			return nil, runtimeHostError(err)
+		}
+		current, readErr := service.ensureThread(ctx, threadID)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if current.LeafID == leaf {
+			return nil, runtimeHostError(err)
+		}
+	}
+	path, err := service.host.store.repo.Path(ctx, threadID.String(), leaf)
+	if err != nil {
+		return nil, runtimeHostError(err)
+	}
+	return service.readModelContext(ctx, threadID, path)
 }
 
 func (service *threadRuntimeService) readModelContext(ctx context.Context, threadID identity.ThreadID, path []sessiontree.Entry) (*ThreadModelContext, error) {

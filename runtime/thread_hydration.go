@@ -218,11 +218,7 @@ func (service *threadRuntimeService) advanceRetainedThreadView(ctx context.Conte
 		model = canonical.Context.ModelContext
 	}
 	if projection.modelChanged {
-		path, err := service.host.store.repo.Path(ctx, threadID.String(), projection.leafID)
-		if err != nil {
-			return canonicalThreadView{}, runtimeHostError(err)
-		}
-		model, err = service.readModelContext(ctx, threadID, path)
+		model, err = service.modelContextAtLeaf(ctx, threadID, projection.leafID)
 		if err != nil {
 			return canonicalThreadView{}, err
 		}

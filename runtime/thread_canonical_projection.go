@@ -179,11 +179,7 @@ func (service *threadRuntimeService) advanceCanonical(ctx context.Context, actor
 		model = &copy
 	}
 	if projection.modelChanged {
-		path, err := service.host.store.repo.Path(ctx, actor.threadID, projection.leafID)
-		if err != nil {
-			return runtimeHostError(err)
-		}
-		model, err = service.readModelContext(ctx, threadID, path)
+		model, err = service.modelContextAtLeaf(ctx, threadID, projection.leafID)
 		if err != nil {
 			return err
 		}
