@@ -13,6 +13,16 @@ import (
 
 const HostedToolEntryKind = "hosted_tool"
 
+func hostedActivityStatus(event observation.Event) observation.ActivityStatus {
+	if event.Type == observation.EventTypeHostedToolCall {
+		return observation.ActivityStatusRunning
+	}
+	if event.Metadata["error_present"] == true {
+		return observation.ActivityStatusError
+	}
+	return observation.ActivityStatusSuccess
+}
+
 // NewHostedToolEntry records provider-owned activity without adding a local
 // tool exchange to model context. The containing entry owns execution identity.
 func NewHostedToolEntry(ev observation.Event) (Entry, error) {

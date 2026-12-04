@@ -10,9 +10,87 @@ import (
 
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/observation"
 	"github.com/floegence/floret/v7/storage/spi"
 	"github.com/floegence/floret/v7/tools"
 )
+
+func TestHostedSearchReadingSequence(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "weather"}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = "weather", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnStarted})
+	appendEntry(Entry{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "fetch", ToolName: "web_fetch"}})
+	appendEntry(Entry{Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: "fetch", ToolName: "web_fetch", ToolResult: &session.ToolResultView{Status: "error"}}})
+	read := func(parent member.NodeKey) ReadingPage {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "weather", Parent: parent, Limit: 20}, func(PathMetadata, bool) []string { return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	for _, phase := range []observation.EventType{observation.EventTypeHostedToolCall, observation.EventTypeHostedToolResult} {
+		payload := tools.WebSearchActivityPayload{Operation: "search", Query: "weather"}
+		if phase == observation.EventTypeHostedToolResult {
+			payload.ResultsProvided = true
+			payload.Results = []tools.WebSearchActivityResult{{URL: "https://example.org/forecast"}}
+		}
+		entry, err := NewHostedToolEntry(observation.Event{Type: phase, ThreadID: "weather", TurnID: "turn", RunID: "run", ToolID: "search", ToolName: "web_search", ObservedAt: time.Now(), Activity: &tools.ActivityPresentation{Label: "Search weather", Renderer: tools.ActivityRendererWebSearch, Payload: payload}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendEntry(entry)
+		page := read(member.NodeKey{Kind: "process", ID: "turn"})
+		if len(page.Nodes) != 1 || page.Nodes[0].Kind != "sequence" || page.Nodes[0].ToolCount != 2 || page.Nodes[0].FailureCount != 1 {
+			t.Fatalf("%s: %+v", phase, page.Nodes)
+		}
+		children := read(page.Nodes[0].NodeKey)
+		status := "running"
+		if phase == observation.EventTypeHostedToolResult {
+			status = "success"
+		}
+		if len(children.Nodes) != 2 || children.Nodes[1].Tool != "web_search" || children.Nodes[1].Status != status || children.Nodes[1].Detail.Label != "Search weather" {
+			t.Fatalf("%s: %+v", phase, children.Nodes)
+		}
+		search := children.Nodes[1]
+		if strings.Contains(string(search.Summary), "example.org") {
+			t.Fatal("result leaked into the heading")
+		}
+		if phase == observation.EventTypeHostedToolResult {
+			detail, err := repo.ReadItemActivityValue(ctx, ItemActivityValueInput{ThreadID: "weather", ItemID: search.ID, Reading: &member.NodeVersion{Parent: page.Nodes[0].NodeKey, Generation: children.Generation, Revision: search.Revision}, Path: "/payload", Fields: []string{"results"}, MaximumBytes: 4096, MaximumNodes: 32})
+			if err != nil || !strings.Contains(string(detail.Value), "https://example.org/forecast") {
+				t.Fatalf("search details: %s %v", detail.Value, err)
+			}
+		}
+	}
+	call, err := NewHostedToolEntry(observation.Event{Type: observation.EventTypeHostedToolCall, ThreadID: "weather", TurnID: "turn", RunID: "run", ToolID: "unfinished", ToolName: "web_search", ObservedAt: time.Now()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendEntry(call)
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnCompleted})
+	for _, rebuild := range []bool{false, true} {
+		if rebuild {
+			if err := repo.prepareMemberQuery(ctx, "weather", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		page := read(member.NodeKey{Kind: "process", ID: "turn"})
+		if len(page.Nodes) != 2 || page.Nodes[0].ToolCount != 2 || page.Nodes[1].Status != "canceled" {
+			t.Fatalf("terminal hosted call after rebuild=%t: %+v", rebuild, page.Nodes)
+		}
+	}
+}
 
 func TestReadingWebFetchTitleKeepsRequestedTarget(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)

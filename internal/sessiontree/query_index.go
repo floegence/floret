@@ -275,10 +275,7 @@ func (projector *queryProjector) observe(state *queryThread, threadID string, en
 		if ev.Type == observation.EventTypeHostedToolResult {
 			record.row.CompletedAt = at.UTC()
 			record.row.Elapsed = at.Sub(record.row.Time)
-			record.row.Status = "success"
-			if ev.Metadata["error_present"] == true {
-				record.row.Status = "error"
-			}
+			record.row.Status = string(hostedActivityStatus(ev))
 		}
 		if entry.Message.Activity != nil {
 			record.activities = append(record.activities, entry.Message.Activity)

@@ -17,6 +17,8 @@ source fallback, provider retry classification or new durable lifecycle exists.
 
 # Search
 
+SQLite reading pages group provider-hosted searches with adjacent tools and thinking in the same execution. The call and result update one heading. Source details load through the versioned activity reader. Stores with first-generation hosted headings rebuild their derived reading index during thread preparation.
+
 `NewDeepSeekClient` and `NewBraveClient` produce one immutable client binding.
 `NewTool` wraps that client with host permission policy and optional tool name.
 DeepSeek validates Unicode query length (1–128), count (1–50, default 10), optional

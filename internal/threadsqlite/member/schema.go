@@ -46,6 +46,6 @@ func Initialize(ctx context.Context, tx *sql.Tx, store, file [16]byte, thread id
 	if _, err := tx.ExecContext(ctx, schema); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO floret_thread_header(singleton,store,file,thread,format,read_version) VALUES(1,?,?,?,?,1)`, store[:], file[:], thread.String(), Format)
+	_, err := tx.ExecContext(ctx, `INSERT INTO floret_thread_header(singleton,store,file,thread,format,read_version) VALUES(1,?,?,?,?,?)`, store[:], file[:], thread.String(), Format, readingVersion)
 	return err
 }

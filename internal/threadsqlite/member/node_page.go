@@ -69,7 +69,7 @@ type ReadingNode struct {
 func (journal *Journal) ReadingGeneration() (int64, error) {
 	var generation int64
 	var valid bool
-	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_gen,window_valid AND read_version=1 AND read_rev>0 AND read_leaf_seq IS leaf_seq FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&generation, &valid)
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_gen,window_valid AND `+journal.readingVersionReady()+` AND read_rev>0 AND read_leaf_seq IS leaf_seq FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&generation, &valid)
 	if err != nil {
 		return 0, err
 	}

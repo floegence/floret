@@ -18,6 +18,18 @@ type memberActivity struct {
 	merge     activityMergeFields
 }
 
+func memberActivityGroup(entry Entry) string {
+	switch entry.Type {
+	case EntryToolCall, EntryToolResult, EntryHostWork:
+		return "tool"
+	case EntryCustom:
+		if entry.Metadata["kind"] == HostedToolEntryKind {
+			return "hosted"
+		}
+	}
+	return ""
+}
+
 func activitySummaryNode(tx spi.ReadTx, loc activitySourceLocation) (activityFieldNode, error) {
 	if loc.member != nil {
 		return loc.member.node(loc.path)
@@ -46,7 +58,8 @@ func memberActivityField(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, it
 	if err != nil {
 		return ActivityFieldChunk{}, err
 	}
-	if source.Type != EntryToolCall && source.Type != EntryToolResult && source.Type != EntryHostWork || source.TurnID != item.TurnID || source.RunID != item.RunID || source.Message.ToolCallID != first.Message.ToolCallID || source.PathDepth < first.PathDepth || source.PathDepth > item.ActivitySource.Depth {
+	group := memberActivityGroup(first)
+	if group == "" || memberActivityGroup(source) != group || source.TurnID != item.TurnID || source.RunID != item.RunID || source.Message.ToolCallID != first.Message.ToolCallID || source.PathDepth < first.PathDepth || source.PathDepth > item.ActivitySource.Depth {
 		return ActivityFieldChunk{}, ErrEntryNotFound
 	}
 	a, err := loadMemberActivity(member.From(tx), source)
@@ -224,7 +237,8 @@ func memberActivitySelection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 	if err != nil {
 		return nil, "", err
 	}
-	if first.Type != EntryToolCall && first.Type != EntryToolResult && first.Type != EntryHostWork {
+	group := memberActivityGroup(first)
+	if group == "" {
 		return nil, "", ErrUnsupportedStoreCapability
 	}
 	leaf, err := readEntryLocator(tx, meta.ID, meta.LeafID)
@@ -235,8 +249,8 @@ func memberActivitySelection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta
 	version := ""
 	var lastEntry string
 	final := false
-	err = visitMemberGroup(ctx, tx, meta, leaf, projectionSourceGroup{"tool", item.TurnID, item.RunID, first.Message.ToolCallID}, func(entry Entry) error {
-		if entry.PathDepth < first.PathDepth || entry.PathDepth > item.ActivitySource.Depth || entry.Type != EntryToolCall && entry.Type != EntryToolResult && entry.Type != EntryHostWork || final && entry.Type == EntryToolResult {
+	err = visitMemberGroup(ctx, tx, meta, leaf, projectionSourceGroup{group, item.TurnID, item.RunID, first.Message.ToolCallID}, func(entry Entry) error {
+		if entry.PathDepth < first.PathDepth || entry.PathDepth > item.ActivitySource.Depth || memberActivityGroup(entry) != group || final && entry.Type == EntryToolResult {
 			return nil
 		}
 		if entry.Type == EntryHostWork {

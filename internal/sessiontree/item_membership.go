@@ -263,6 +263,15 @@ func (p *ItemMembership) Observe(entry Entry, ordinal uint64) (ItemMembershipSte
 			step.Main = add("hosted:"+entry.TurnID+":"+entry.RunID+":"+strings.TrimSpace(entry.Message.ToolCallID), "tool", false)
 			p.hosted[key] = step.Main.Member.Slot
 		}
+		hosted, err := HostedToolObservation(entry)
+		if err != nil {
+			return step, err
+		}
+		member := &p.Members[step.Main.Member.Slot]
+		member.ToolName = hosted.ToolName
+		member.ActivityStatus = string(hostedActivityStatus(hosted))
+		member.ActivitySource = contextSourceRef{ID: entry.ID, Hash: entry.RawHash, Depth: entry.PathDepth}
+		step.Main.Member = *member
 	case EntryInteractionAsked:
 		id := strings.TrimPrefix(entry.ID, "interaction-requested:")
 		if failed, found := p.failed[id]; found && failed.turn == entry.TurnID && failed.run == entry.RunID {

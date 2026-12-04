@@ -39,7 +39,7 @@ func storeWindowMember(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, ite
 	var label, description, operation, targetURL string
 	if item.Kind == "tool" {
 		isGoal := session.IsGoalTool(session.Message{ToolName: item.ToolName, BuiltinTool: item.BuiltinTool})
-		if strings.HasPrefix(item.ID, "hosted:") || item.ActivityStatus == "" {
+		if item.ActivityStatus == "" {
 			item.RangeFacts |= ItemRangeUnknownActivity
 		} else {
 			frozen := meta

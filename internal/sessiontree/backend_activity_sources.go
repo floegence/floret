@@ -75,6 +75,13 @@ func CanonicalToolStatus(entry Entry) string {
 
 func defaultActivitySource(entry Entry) (string, error) {
 	status := CanonicalToolStatus(entry)
+	if entry.Type == EntryCustom && entry.Metadata["kind"] == HostedToolEntryKind {
+		hosted, err := HostedToolObservation(entry)
+		if err != nil {
+			return "", err
+		}
+		status = string(hostedActivityStatus(hosted))
+	}
 	raw, err := json.Marshal(HistoricalActivityPresentation(entry.Message.ToolName, status))
 	return string(raw), err
 }

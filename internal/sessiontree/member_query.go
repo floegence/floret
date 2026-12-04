@@ -161,6 +161,28 @@ func putMemberQueryDocument(tx spi.WriteTx, journal *member.Journal, document qu
 		at, elapsed := row.CompletedAt.UnixNano(), int64(row.Elapsed)
 		item.Completed, item.Elapsed = &at, &elapsed
 	}
+	if row.ToolKind == "hosted" && row.Status == "canceled" {
+		window, err := journal.SelectedWindowItem("hosted:" + item.Turn + ":" + item.Run + ":" + row.ToolCallID)
+		if err != nil {
+			return err
+		}
+		var detail memberWindowDetail
+		if err := json.Unmarshal(window.Summary, &detail); err != nil {
+			return err
+		}
+		if window.Tool != row.ToolName || window.Status != "running" && window.Status != "canceled" {
+			return ErrAuthorityCorrupt
+		}
+		detail.Facts |= ItemRangeCanceled
+		window.Summary, err = json.Marshal(detail)
+		if err != nil {
+			return err
+		}
+		window.Status, window.Nesting = row.Status, member.StandaloneToolNesting
+		if err := journal.PutWindow(window, false); err != nil {
+			return err
+		}
+	}
 	return journal.PutReadItem(item)
 }
 

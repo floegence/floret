@@ -19,7 +19,7 @@ func (journal *Journal) ControlPage(kind string, generation, revision, after int
 	}
 	var currentGen, currentRev int64
 	var ready bool
-	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_gen,read_rev,window_valid AND queue_valid AND read_version=1 AND read_leaf_seq IS leaf_seq FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&currentGen, &currentRev, &ready)
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_gen,read_rev,window_valid AND queue_valid AND `+journal.readingVersionReady()+` AND read_leaf_seq IS leaf_seq FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&currentGen, &currentRev, &ready)
 	if err != nil || !ready {
 		return nil, false, errors.Join(ErrContentIntegrity, err)
 	}

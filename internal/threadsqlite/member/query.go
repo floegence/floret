@@ -7,9 +7,15 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+const readingVersion = 2
+
+func (journal *Journal) readingVersionReady() string {
+	return `(CASE read_version WHEN 2 THEN 1 WHEN 1 THEN NOT EXISTS(SELECT 1 FROM ` + journal.database + `read_items WHERE generation=read_gen AND view_kind='node' AND node_kind='item' AND item_id GLOB 'hosted:*') ELSE 0 END)`
+}
+
 func (journal *Journal) QueryReady(leaf string) (bool, error) {
 	var ready bool
-	err := journal.tx.QueryRowContext(journal.ctx, `SELECT read_version=1 AND read_rev>0 AND ((read_leaf_seq IS NULL AND ?='') OR EXISTS(SELECT 1 FROM `+journal.database+`history_events WHERE seq=read_leaf_seq AND event_id=? AND entry_no IS NOT NULL)) FROM `+journal.database+`floret_thread_header WHERE singleton=1`, leaf, leaf).Scan(&ready)
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT `+journal.readingVersionReady()+` AND read_rev>0 AND ((read_leaf_seq IS NULL AND ?='') OR EXISTS(SELECT 1 FROM `+journal.database+`history_events WHERE seq=read_leaf_seq AND event_id=? AND entry_no IS NOT NULL)) FROM `+journal.database+`floret_thread_header WHERE singleton=1`, leaf, leaf).Scan(&ready)
 	return ready, err
 }
 
@@ -18,8 +24,8 @@ func (journal *Journal) PublishReadLeaf(turn, status string) error {
 	if err != nil {
 		return err
 	}
-	_, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_version=1,read_leaf_seq=leaf_seq,read_rev=?,current_turn=nullif(?,''),current_status=? WHERE singleton=1`, revision, turn, status)
-	return err
+	result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET read_version=?,read_leaf_seq=leaf_seq,read_rev=?,current_turn=nullif(?,''),current_status=? WHERE singleton=1 AND read_version IN (1,2)`, readingVersion, revision, turn, status)
+	return oneNodeChanged(result, err)
 }
 
 func (journal *Journal) CurrentLifecycle() (turn, status string, facts []byte, err error) {
