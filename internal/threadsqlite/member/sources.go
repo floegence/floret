@@ -26,11 +26,14 @@ type SourceSelection struct {
 	Reverse                 bool
 }
 
+const queryInputKinds = `VALUES ('user_message'),('assistant_message'),('tool_call'),('tool_result'),('turn_marker'),('steering_applied')`
+
 func (journal *Journal) VisitQueryInputs(first, last int64, visit func(EntryEvent) error) (int64, error) {
 	if first < 0 || last < first || visit == nil {
 		return 0, spi.ErrInvalidArgument
 	}
-	rows, err := journal.tx.QueryContext(journal.ctx, journal.entrySelect()+`item.entry_no BETWEEN ? AND ? AND (item.kind IN ('user_message','assistant_message','tool_call','tool_result','turn_marker','steering_applied') OR (item.kind='custom' AND item.call_source IS NOT NULL)) ORDER BY item.entry_no LIMIT 128`, first, last)
+	end := first + min(last-first, 4095)
+	rows, err := journal.tx.QueryContext(journal.ctx, journal.entrySelect()+`item.entry_no BETWEEN ? AND ? AND (item.kind IN (`+queryInputKinds+`) OR (item.kind='custom' AND item.call_source IS NOT NULL)) ORDER BY item.entry_no LIMIT 128`, first, end)
 	if err != nil {
 		return 0, err
 	}
@@ -52,7 +55,19 @@ func (journal *Journal) VisitQueryInputs(first, last int64, visit func(EntryEven
 			return event.Number + 1, rows.Err()
 		}
 	}
-	return last + 1, rows.Err()
+	if err := rows.Err(); err != nil || end == last {
+		return end + 1, err
+	}
+	events := journal.database + "history_events"
+	var next int64
+	err = journal.tx.QueryRowContext(journal.ctx, `WITH kinds(kind) AS (`+queryInputKinds+`),
+		call_sources AS (SELECT entry_no FROM `+events+` INDEXED BY history_call_source WHERE call_source IS NOT NULL LIMIT 129),
+		candidates(entry_no) AS (
+			SELECT (SELECT item.entry_no FROM `+events+` item INDEXED BY history_kind_entry WHERE item.kind=kinds.kind AND item.entry_no BETWEEN ?1 AND ?2 ORDER BY item.entry_no LIMIT 1) FROM kinds
+			UNION ALL
+			SELECT CASE WHEN count(*)=129 THEN ?1 ELSE min(CASE WHEN entry_no BETWEEN ?1 AND ?2 THEN entry_no END) END FROM call_sources
+		) SELECT coalesce(min(entry_no),?2+1) FROM candidates`, end+1, last).Scan(&next)
+	return next, err
 }
 
 func (journal *Journal) Sources(input SourceSelection, through int, visit func(EntryEvent) (bool, error)) error {

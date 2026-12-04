@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.5
+
+- Seek across gaps between canonical query sources when resuming a prepared linear thread after restart. Bound each read on existing member indexes and preserve chronological processing of hosted calls.
+
 ## v7.156.4
 
 - Read managed model context from the published sources at a resident thread's current leaf when admitting the next turn. Frozen earlier leaves retain their original context.

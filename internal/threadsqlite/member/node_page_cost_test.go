@@ -121,6 +121,77 @@ func TestOutputSourceLookupSkipsOtherMessages(t *testing.T) {
 	}
 }
 
+func TestQueryInputPageSkipsSparseGaps(t *testing.T) {
+	file := newTestMember(t, "thread", 2)
+	ctx := t.Context()
+	err := file.transaction(ctx, func(journal *Journal) error {
+		_, err := journal.tx.ExecContext(ctx, `WITH RECURSIVE filler(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM filler WHERE n<60000) INSERT INTO history_events(event_id,entry_no,path_depth,parent_no,commit_rev,kind,schema_ver,at_ns,call_source,payload) SELECT 'event:'||n,n,n+1,nullif(n-1,-1),1,CASE n WHEN 45000 THEN 'steering_applied' ELSE 'custom' END,1,0,CASE WHEN n=16000 THEN 'hosted' END,zeroblob(64) FROM filler`)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connection, err := file.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	tx, err := connection.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	journal, err := OpenJournal(ctx, tx, "thread", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cacheAccesses(t, connection)
+	var numbers []int64
+	for next := int64(0); next <= 60000; {
+		cursor, err := journal.VisitQueryInputs(next, 60000, func(event EntryEvent) error {
+			numbers = append(numbers, event.Number)
+			return nil
+		})
+		if err != nil || cursor <= next || cursor > 60001 {
+			t.Fatalf("cursor after %d: %d, %v", next, cursor, err)
+		}
+		next = cursor
+	}
+	pages := cacheAccesses(t, connection)
+	t.Logf("selected %v using %d page accesses", numbers, pages)
+	if fmt.Sprint(numbers) != "[16000 45000]" || pages > 900 {
+		t.Fail()
+	}
+}
+
+func TestQueryInputPagesPreserveDenseCallSources(t *testing.T) {
+	file := newTestMember(t, "thread", 2)
+	err := file.transaction(t.Context(), func(journal *Journal) error {
+		_, err := journal.tx.ExecContext(journal.ctx, `WITH RECURSIVE filler(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM filler WHERE n<8500) INSERT INTO history_events(event_id,entry_no,path_depth,parent_no,commit_rev,kind,schema_ver,at_ns,call_source,payload) SELECT 'event:'||n,n,n+1,nullif(n-1,-1),1,'custom',1,0,CASE WHEN n<128 OR n=8290 THEN 'call' END,zeroblob(16) FROM filler`)
+		if err != nil {
+			return err
+		}
+		var received []int64
+		for next := int64(127); next <= 8499; {
+			cursor, err := journal.VisitQueryInputs(next, 8499, func(event EntryEvent) error {
+				received = append(received, event.Number)
+				return nil
+			})
+			if err != nil || cursor <= next || cursor > 8500 {
+				return fmt.Errorf("cursor after %d: %d, %v", next, cursor, err)
+			}
+			next = cursor
+		}
+		if fmt.Sprint(received) != "[127 8290]" {
+			return fmt.Errorf("unexpected sources %v", received)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadingPageHiddenWork(t *testing.T) {
 	for _, hidden := range []int{1, 1000, 50000} {
 		t.Run(fmt.Sprint(hidden), func(t *testing.T) {

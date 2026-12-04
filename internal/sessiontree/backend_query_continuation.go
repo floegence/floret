@@ -116,7 +116,7 @@ func (repo *BackendRepo) loadQueryContinuation(ctx context.Context, threadID str
 				}
 				if linearMember {
 					journal := member.From(tx)
-					through, err := journal.VisitQueryInputs(first-1, min(first+4094, leaf.Depth-1), func(event member.EntryEvent) error {
+					through, err := journal.VisitQueryInputs(first-1, leaf.Depth-1, func(event member.EntryEvent) error {
 						entry, err := materializeMemberEntry(journal, event)
 						if err != nil {
 							return err

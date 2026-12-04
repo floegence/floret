@@ -173,9 +173,13 @@ It then joins both execution and preparation before closing the actor.
 No alternate actor, durable receipt, schema, or index is introduced. Cold query
 continuation reconstruction still reads historical metadata, but uses at most
 128 source entries per verified read snapshot and checks the pinned authority
-again before mutation, allowing other reads between pages. This is not constant
-time admission. See [admission regressions](../../runtime/thread_admission_window_test.go)
-and [cold query tests](../../internal/sessiontree/backend_query_residency_test.go).
+again before mutation, allowing other reads between pages. Prepared linear
+members seek past empty intervals on the kind and call-source indexes. When
+the call-source index exceeds its bounded probe, the next interval starts at
+the preceding interval's end. Cold cost depends on both relevant history and
+the density of those sources. See [admission regressions](../../runtime/thread_admission_window_test.go),
+[cold query tests](../../internal/sessiontree/backend_query_residency_test.go) and
+[member read budgets](../../internal/threadsqlite/member/node_page_cost_test.go).
 
 Native observation queues enforce both 64 batches and 1MiB of encoded payload.
 Overflow, cancellation, invalidation and Close release pending payloads. A consumer
