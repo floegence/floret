@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.156.3
+
+- Reconcile streamed output from a bounded conversation window by canonical item identity and order. A first turn after restart can promote the window to complete history and settle its response.
+
 ## v7.156.2
 
 - Resume a prepared linear thread's query projection from its message, tool, steering and lifecycle sources on the first write after restart. Validate a new Goal context against the selected branch's published Goal sources before provider dispatch.

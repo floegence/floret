@@ -2373,7 +2373,7 @@ func TestReconcileCanonicalThreadItemsUsesTerminalJournalAuthority(t *testing.T)
 		{ID: "assistant:turn-a:2", TurnID: "turn-a", Ordinal: 2, Kind: ThreadItemAssistant, Text: "canonical first"},
 	}
 
-	terminal, ok := reconcileCanonicalThreadItems(current, canonical, true, nil)
+	terminal, ok := reconcileCanonicalThreadItems(current, canonical, true, nil, false)
 	if !ok {
 		t.Fatal("terminal reconciliation rejected canonical items")
 	}
@@ -2385,7 +2385,7 @@ func TestReconcileCanonicalThreadItemsUsesTerminalJournalAuthority(t *testing.T)
 		t.Fatalf("distinct canonical IDs were merged: %#v", terminal)
 	}
 
-	active, ok := reconcileCanonicalThreadItems(current[:1], canonical[:1], false, nil)
+	active, ok := reconcileCanonicalThreadItems(current[:1], canonical[:1], false, nil, false)
 	if !ok || len(active) != 1 || active[0].Text != "canonical first" || active[0].Live {
 		t.Fatalf("active reconciliation overrode canonical text: %#v, ok=%v", active, ok)
 	}

@@ -3419,23 +3419,7 @@ func (service *threadRuntimeService) refreshCanonical(threadID identity.ThreadID
 // have not yet reached the canonical journal.
 func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadView) error {
 	terminal := actor.state.view.Activity == ThreadActivityIdle && actor.state.view.LastOutcome != nil
-	current := actor.state.view.Items
-	if actor.sourceWindow != nil {
-		// A bounded interval contains no live drafts. Validate its stable
-		// members against the full canonical ordinal positions before promotion.
-		for _, item := range current {
-			index := int(item.Ordinal) - 1
-			if index < 0 || index >= len(canonical.Items) {
-				return errCanonicalRefreshDiscarded
-			}
-			source := canonical.Items[index]
-			if source.ID != item.ID || source.Kind != item.Kind || source.TurnID != item.TurnID || source.RunID != item.RunID || source.CanonicalOrdinal != item.CanonicalOrdinal {
-				return errCanonicalRefreshDiscarded
-			}
-		}
-		current = nil
-	}
-	reconciled, ok := reconcileCanonicalThreadItems(current, canonical.Items, terminal, actor.state.attemptDraftIDs)
+	reconciled, ok := reconcileCanonicalThreadItems(actor.state.view.Items, canonical.Items, terminal, actor.state.attemptDraftIDs, actor.sourceWindow != nil)
 	if !ok {
 		return fmt.Errorf("%w: item identity or canonical order conflict", errCanonicalRefreshDiscarded)
 	}
@@ -3492,11 +3476,11 @@ func (service *threadRuntimeService) loadCanonicalThreadView(ctx context.Context
 	return canonical, nil
 }
 
-func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal bool, allowedDrafts map[string]bool) ([]ThreadItem, bool) {
+func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal bool, allowedDrafts map[string]bool, sparse bool) ([]ThreadItem, bool) {
 	if len(current) == 0 {
 		return cloneThreadItems(canonical), true
 	}
-	if terminal {
+	if terminal && !sparse {
 		// Once a turn is terminal, the journal is the complete presentation
 		// authority. Do not retain stream-only items or stale text.
 		return cloneThreadItems(canonical), true
@@ -3515,7 +3499,7 @@ func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal boo
 	seen := make(map[string]bool, len(current))
 	lastCommitted := -1
 	for index, item := range current {
-		if item.ID == "" || item.Ordinal != uint64(index+1) || seen[item.ID] {
+		if item.ID == "" || (!sparse && item.Ordinal != uint64(index+1)) || seen[item.ID] {
 			return nil, false
 		}
 		seen[item.ID] = true
@@ -3526,6 +3510,9 @@ func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal boo
 				return nil, false
 			}
 			lastCommitted = position
+			if terminal {
+				continue
+			}
 			// A journal call is durable input, not a newer observation of an
 			// executing tool. Keep live output and settled results until the
 			// corresponding canonical result or terminal turn is available.
@@ -3538,8 +3525,11 @@ func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal boo
 		}
 		// A missing persisted identity means the snapshot is stale or belongs
 		// to another path. Only stream-only observations may survive its tail.
-		if item.CanonicalOrdinal != 0 {
+		if item.CanonicalOrdinal != 0 || sparse && item.Kind == ThreadItemUser {
 			return nil, false
+		}
+		if terminal {
+			continue
 		}
 		if (item.Kind == ThreadItemAssistant || item.Kind == ThreadItemThinking) && !allowedDrafts[item.ID] {
 			continue

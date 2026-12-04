@@ -161,6 +161,43 @@ func TestMemberFirstDispatchDoesNotJoinCompleteView(t *testing.T) {
 	}
 }
 
+func TestMemberColdSendSettlesAfterStreamWithHistoricalItems(t *testing.T) {
+	ctx := t.Context()
+	gateway := newBlockingThreadGateway()
+	agent, err := NewAgent(config.AgentConfig{Profile: config.AgentProfile{ID: "test", Name: "Test"}, SystemPrompt: "Test.", Context: config.ContextPolicy{ContextWindowTokens: config.DefaultContextWindowTokens}}, gateway)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(t.TempDir(), "member.sqlite"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "cold-send-settlement"
+	if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 8 {
+		if _, err := host.store.repo.Append(ctx, sessiontree.Entry{ThreadID: id, TurnID: "prior", RunID: "prior-run", Type: sessiontree.EntryUserMessage, Message: session.Message{Role: session.User, Content: fmt.Sprint(index)}}, sessiontree.AppendOptions{ID: fmt.Sprint("prior-", index)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ack, err := public.(ThreadCommandService).SendAck(ctx, SendInput{ThreadID: id, RequestKey: "new", Input: UserInput{Text: "continue"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(gateway.release)
+	waitThreadExecutionDone(t, public.(*threadRuntimeService), id)
+	view, err := public.View(ctx, id)
+	if err != nil || view.LastOutcome == nil || *view.LastOutcome != TurnOutcomeCompleted || view.RunID != ack.RunID || len(view.Items) != 10 || view.Items[9].Text != "done" {
+		t.Fatalf("cold send settlement: items=%d outcome=%v failure=%+v err=%v", len(view.Items), view.LastOutcome, view.Failure, err)
+	}
+}
+
 func TestColdSendAckCancellationDoesNotWaitForHistory(t *testing.T) {
 	gateway := newBlockingThreadGateway()
 	host, public := testThreadService(t, gateway)

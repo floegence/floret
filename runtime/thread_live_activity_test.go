@@ -208,11 +208,11 @@ func TestCanonicalRefreshPreservesObservedToolProgress(t *testing.T) {
 			canonical[0].Live = false
 			canonical[0].Activity.Status = observation.ActivityStatusRunning
 			canonical[0].Activity.Presentation.Payload = tools.TerminalActivityPayload{Command: "printf ready"}
-			got, ok := reconcileCanonicalThreadItems(current, canonical, false, nil)
+			got, ok := reconcileCanonicalThreadItems(current, canonical, false, nil, false)
 			if !ok || !reflect.DeepEqual(got, current) {
 				t.Fatalf("canonical call regressed observed tool: %#v", got)
 			}
-			got, ok = reconcileCanonicalThreadItems(current, canonical, true, nil)
+			got, ok = reconcileCanonicalThreadItems(current, canonical, true, nil, false)
 			if !ok || !reflect.DeepEqual(got, canonical) {
 				t.Fatal("terminal settlement did not restore journal authority")
 			}
