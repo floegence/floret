@@ -969,11 +969,13 @@ steps:
 				return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginStorage), metrics, started, RunDecision{})
 			}
 			if history != nil {
+				if owner.state == nil || owner.state.ReusePolicy != provider.StateReuseCanonicalHistory || !cache.ExtendsCanonicalHistory(activeHistory, history) {
+					if err := owner.clear(rootCtx); err != nil {
+						return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginStorage), metrics, started, RunDecision{})
+					}
+				}
 				activeHistory = history
 				state.activeMessages = session.CloneMessages(history)
-				if err := owner.clear(rootCtx); err != nil {
-					return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginStorage), metrics, started, RunDecision{})
-				}
 				noProgress, emptyRetries = 0, 0
 				repeats = toolRepeatGuard{}
 			}

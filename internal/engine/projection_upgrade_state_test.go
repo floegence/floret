@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/floegence/floret/v7/internal/engine"
 	"github.com/floegence/floret/v7/internal/event"
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
@@ -22,6 +23,33 @@ func (s priorProjectionStore) ProviderRequests(ctx context.Context, scope string
 		records[i].RenderLineageKey = "released-render-lineage"
 	}
 	return records, err
+}
+
+func TestSteeringRetainsCommittedCanonicalStateOnlyForAnExtension(t *testing.T) {
+	for _, policy := range []provider.StateReusePolicy{provider.StateReuseCanonicalHistory, provider.StateReuseExactSurface} {
+		for _, rewritten := range []bool{false, true} {
+			state := &provider.State{Kind: "native", ID: "committed", ReusePolicy: policy}
+			model := harness.NewScriptedProvider(harness.Step(harness.Text("reply"), harness.Done()))
+			runner := newTestEngine(model, &event.Recorder{})
+			runner.Options.PreviousProviderState = state
+			runner.Options.Steering = &engine.SteeringControl{
+				Begin: func(ctx context.Context, _ func() error) (context.Context, []session.Message, error) {
+					history, err := runner.Store.Transcript("run")
+					if rewritten {
+						history[0].Content = "changed"
+					}
+					return ctx, append(history, session.Message{Role: session.User, Content: "follow-up"}), err
+				}, Finish: func(context.Context) (bool, error) { return true, nil },
+			}
+			result := runner.Run(t.Context(), "original")
+			if result.Err != nil || len(model.Requests) != 1 {
+				t.Fatalf("requests=%d error=%v", len(model.Requests), result.Err)
+			}
+			if got := model.Requests[0].PreviousState != nil; got != (policy == provider.StateReuseCanonicalHistory && !rewritten) {
+				t.Errorf("policy=%s rewritten=%t reused=%t", policy, rewritten, got)
+			}
+		}
+	}
 }
 
 func TestProjectionUpgradePreservesOnlyMatchingNativeHistory(t *testing.T) {

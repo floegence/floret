@@ -60,11 +60,12 @@ type ContextPressureTracker struct {
 	anchorRequest        cache.ProviderRequestRecord
 	anchorReason         string
 	inputReferenceTokens int64
+	inputReferenceScope  string
 	projectedBoundary    string
 }
 
 func NewContextPressureTracker(promptScopeID string) *ContextPressureTracker {
-	return &ContextPressureTracker{promptScopeID: promptScopeID}
+	return &ContextPressureTracker{promptScopeID: promptScopeID, inputReferenceTokens: -1}
 }
 
 func (t *ContextPressureTracker) SetAnchor(anchor PressureAnchorState, request cache.ProviderRequestRecord) {
@@ -74,6 +75,7 @@ func (t *ContextPressureTracker) SetAnchor(anchor PressureAnchorState, request c
 	t.anchor = anchor
 	t.anchorRequest = request
 	t.inputReferenceTokens = -1
+	t.inputReferenceScope = ""
 }
 
 func (t *ContextPressureTracker) Project(req provider.Request, history []session.Message) contextpolicy.ContextPressure {
@@ -173,6 +175,7 @@ func (t *ContextPressureTracker) ObserveSuccess(req provider.Request, history []
 			RequestEstimate: req.RequestEstimate, HasEphemeralOverlay: req.EphemeralUser != nil,
 		})
 		t.inputReferenceTokens = normalized.WindowInputTokens
+		t.inputReferenceScope = normalized.InputTokenScope
 	}
 	return pressure, anchor
 }
@@ -243,6 +246,7 @@ func (e *Engine) restorePressureAnchor(ctx context.Context, tracker *ContextPres
 	tracker.SetAnchor(evidence.Anchor, evidence.Request)
 	if evidence.Response != nil {
 		tracker.inputReferenceTokens = evidence.Response.WindowInputTokens
+		tracker.inputReferenceScope = evidence.Response.InputTokenScope
 	}
 	return nil
 }

@@ -114,16 +114,18 @@ type ThreadReadingNode struct {
 }
 
 type ThreadReadingCompactionFacts struct {
-	Step                int                             `json:"step,omitempty"`
-	Phase               string                          `json:"phase"`
-	Status              string                          `json:"status"`
-	TokensBefore        int64                           `json:"tokens_before,omitempty"`
-	TokensAfterEstimate int64                           `json:"tokens_after_estimate,omitempty"`
-	Trigger             string                          `json:"trigger,omitempty"`
-	Reason              string                          `json:"reason,omitempty"`
-	Pressure            *config.ContextPressure         `json:"pressure,omitempty"`
-	AfterPressure       *config.ContextPressure         `json:"after_pressure,omitempty"`
-	Capacity            *observation.CompactionCapacity `json:"capacity,omitempty"`
+	ProviderInput            *observation.CompactionProviderInput `json:"provider_input,omitempty"`
+	CalibrationInvalidReason string                               `json:"calibration_invalid_reason,omitempty"`
+	Step                     int                                  `json:"step,omitempty"`
+	Phase                    string                               `json:"phase"`
+	Status                   string                               `json:"status"`
+	TokensBefore             int64                                `json:"tokens_before,omitempty"`
+	TokensAfterEstimate      int64                                `json:"tokens_after_estimate,omitempty"`
+	Trigger                  string                               `json:"trigger,omitempty"`
+	Reason                   string                               `json:"reason,omitempty"`
+	Pressure                 *config.ContextPressure              `json:"pressure,omitempty"`
+	AfterPressure            *config.ContextPressure              `json:"after_pressure,omitempty"`
+	Capacity                 *observation.CompactionCapacity      `json:"capacity,omitempty"`
 }
 
 type ThreadReadingMessage struct {

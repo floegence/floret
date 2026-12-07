@@ -290,6 +290,9 @@ func compactionRequestSnapshot(req provider.Request, tracker *ContextPressureTra
 	}
 	if tracker != nil {
 		snapshot.CalibrationInvalidReason = tracker.anchorReason
+		if tracker.inputReferenceTokens >= 0 && tracker.anchor.InputMeasurementQualified && tracker.anchor.Provider == req.Provider && tracker.anchor.Model == req.Model && tracker.anchor.PromptScopeID == req.PromptScopeID {
+			snapshot.ProviderInput = &observation.CompactionProviderInput{Tokens: tracker.inputReferenceTokens, Scope: tracker.inputReferenceScope}
+		}
 	}
 	return snapshot
 }

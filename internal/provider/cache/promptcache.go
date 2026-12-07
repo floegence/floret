@@ -1236,6 +1236,18 @@ func MatchesCanonicalHistoryPrefix(previous ProviderRequestRecord, history []ses
 	return HashStrings(hashes...) == previous.CanonicalHistoryPrefixHash
 }
 
+func ExtendsCanonicalHistory(previous, next []session.Message) bool {
+	if len(next) <= len(previous) || len(previous) == 0 {
+		return false
+	}
+	for index := range previous {
+		if canonicalMessageHash(previous[index]) != canonicalMessageHash(next[index]) {
+			return false
+		}
+	}
+	return true
+}
+
 func retryContextExtension(message session.Message, runID string) bool {
 	switch message.Kind {
 	case session.MessageKindModelContext, session.MessageKindGoalContext:

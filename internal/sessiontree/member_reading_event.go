@@ -147,16 +147,18 @@ func resolveReadingReceipts(tx spi.ReadTx, bySource map[string][]*ParentEventRec
 }
 
 type ReadingCompaction struct {
-	Step                int                             `json:"step,omitempty"`
-	Phase               string                          `json:"phase"`
-	Status              string                          `json:"status"`
-	TokensBefore        int64                           `json:"tokens_before,omitempty"`
-	TokensAfterEstimate int64                           `json:"tokens_after_estimate,omitempty"`
-	Trigger             string                          `json:"trigger,omitempty"`
-	Reason              string                          `json:"reason,omitempty"`
-	Pressure            *config.ContextPressure         `json:"pressure,omitempty"`
-	AfterPressure       *config.ContextPressure         `json:"after_pressure,omitempty"`
-	Capacity            *observation.CompactionCapacity `json:"capacity,omitempty"`
+	ProviderInput            *observation.CompactionProviderInput `json:"provider_input,omitempty"`
+	CalibrationInvalidReason string                               `json:"calibration_invalid_reason,omitempty"`
+	Step                     int                                  `json:"step,omitempty"`
+	Phase                    string                               `json:"phase"`
+	Status                   string                               `json:"status"`
+	TokensBefore             int64                                `json:"tokens_before,omitempty"`
+	TokensAfterEstimate      int64                                `json:"tokens_after_estimate,omitempty"`
+	Trigger                  string                               `json:"trigger,omitempty"`
+	Reason                   string                               `json:"reason,omitempty"`
+	Pressure                 *config.ContextPressure              `json:"pressure,omitempty"`
+	AfterPressure            *config.ContextPressure              `json:"after_pressure,omitempty"`
+	Capacity                 *observation.CompactionCapacity      `json:"capacity,omitempty"`
 }
 
 func readCompactionFacts(journal *member.Journal, node member.ReadingNode) (*ReadingCompaction, error) {
@@ -183,6 +185,9 @@ func readCompactionFacts(journal *member.Journal, node member.ReadingNode) (*Rea
 	facts := ReadingCompaction{Step: value.Step, Phase: value.Phase, Status: value.Status, Trigger: value.Trigger, Reason: value.Reason, TokensBefore: value.TokensBefore, TokensAfterEstimate: value.TokensAfterEstimate}
 	if decision := value.Decision; decision != nil {
 		facts.Pressure, facts.Capacity = &decision.Pressure, decision.Capacity
+		if decision.Before != nil {
+			facts.ProviderInput, facts.CalibrationInvalidReason = decision.Before.ProviderInput, decision.Before.CalibrationInvalidReason
+		}
 		if decision.After != nil {
 			facts.AfterPressure = &decision.After.Pressure
 		}

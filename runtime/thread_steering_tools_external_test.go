@@ -31,7 +31,7 @@ func TestSteeringYieldsObservationAndPreservesHostCancellation(t *testing.T) {
 				return tools.Result{Text: "work still running; current progress"}, nil
 			})
 			gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "yield", StateCompatibilityKey: "yield"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported},
-				florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "observe", Name: "observe", Args: "{}"}}}, {Type: provider.EventDone, Reason: "tool_calls"}}},
+				florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "observe", Name: "observe", Args: "{}"}}}, {Type: provider.EventDone, Reason: "tool_calls", ResponseState: &provider.State{Kind: "native", ID: "observe", ReusePolicy: provider.StateReuseCanonicalHistory}}}},
 				florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "guided"}, {Type: provider.EventDone, Reason: "stop"}}})
 			_, service := inputPolicyService(t, storage.Memory(), gateway, runtime.WithAgentTools(work), runtime.WithAgentEffectAuthorization(runtime.EffectAuthorizationGateFunc(func(ctx context.Context, req runtime.EffectAuthorizationRequest, effect runtime.AuthorizedEffect) (runtime.EffectDispatchResult, error) {
 				bounded, cancel := context.WithCancel(ctx)
@@ -82,6 +82,9 @@ func TestSteeringYieldsObservationAndPreservesHostCancellation(t *testing.T) {
 				t.Fatalf("requests=%d", len(requests))
 			}
 			messages := requests[1].Messages
+			if state := requests[1].PreviousState; state == nil || state.ID != "observe" {
+				t.Fatal("append-only steering lost committed native history")
+			}
 			if messages[len(messages)-1].Text != "new instruction" || messages[len(messages)-2].ToolResult == nil {
 				t.Fatalf("unpaired history: %+v", messages)
 			}

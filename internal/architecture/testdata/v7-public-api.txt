@@ -1961,6 +1961,8 @@ field ThreadReadingChildrenPage.Next *github.com/floegence/floret/v7/runtime.Thr
 type ThreadReadingChildrenReader interface interface{ReadPublishedChildren(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, *github.com/floegence/floret/v7/runtime.ThreadReadingChildCursor, int) (github.com/floegence/floret/v7/runtime.ThreadReadingChildrenPage, error)}
 const ThreadReadingCompaction github.com/floegence/floret/v7/runtime.ThreadReadingKind = "compaction"
 type ThreadReadingCompactionFacts struct
+field ThreadReadingCompactionFacts.ProviderInput *github.com/floegence/floret/v7/observation.CompactionProviderInput tag="json:\"provider_input,omitempty\""
+field ThreadReadingCompactionFacts.CalibrationInvalidReason string tag="json:\"calibration_invalid_reason,omitempty\""
 field ThreadReadingCompactionFacts.Step int tag="json:\"step,omitempty\""
 field ThreadReadingCompactionFacts.Phase string tag="json:\"phase\""
 field ThreadReadingCompactionFacts.Status string tag="json:\"status\""
@@ -3694,7 +3696,11 @@ const CompactionPhaseComplete github.com/floegence/floret/v7/observation.Compact
 const CompactionPhaseFailed github.com/floegence/floret/v7/observation.CompactionPhase = "failed"
 const CompactionPhaseNoop github.com/floegence/floret/v7/observation.CompactionPhase = "noop"
 const CompactionPhaseStart github.com/floegence/floret/v7/observation.CompactionPhase = "start"
+type CompactionProviderInput struct
+field CompactionProviderInput.Tokens int64 tag="json:\"tokens\""
+field CompactionProviderInput.Scope string tag="json:\"scope,omitempty\""
 type CompactionRequestSnapshot struct
+field CompactionRequestSnapshot.ProviderInput *github.com/floegence/floret/v7/observation.CompactionProviderInput tag="json:\"provider_input,omitempty\""
 field CompactionRequestSnapshot.CalibrationBoundary string tag="json:\"calibration_boundary,omitempty\""
 field CompactionRequestSnapshot.CalibrationInvalidReason string tag="json:\"calibration_invalid_reason,omitempty\""
 field CompactionRequestSnapshot.PayloadFingerprint string tag="json:\"payload_fingerprint\""

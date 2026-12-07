@@ -465,6 +465,7 @@ func TestReadingCompactionProjectsFrozenPressure(t *testing.T) {
 	}
 	pressure := config.ContextPressure{ProjectedInputTokens: 290948, ContextWindowTokens: 322700, ThresholdTokens: 290430, RequestSafeLimit: 319472, CompactionNeeded: true, Source: config.PressureSourceUsageAnchoredDelta}
 	before := observation.CompactionRequestSnapshot{Pressure: pressure, CalibrationRequestID: "measured", PayloadFingerprint: "before", Provider: "model-provider", Model: "model", Estimate: config.RequestEstimate{Source: "fixture", Method: "estimate"}}
+	before.ProviderInput = &observation.CompactionProviderInput{Tokens: 287800, Scope: "provider_execution"}
 	decision := &observation.CompactionDecision{Pressure: pressure, Before: &before}
 	lifecycle := ThreadContextCompaction{ThreadID: "thread", TurnID: "turn", RunID: "run", OperationID: "operation", RequestID: "compact", Phase: "start", Status: "running", Trigger: "pre_request", Reason: "threshold", TokensBefore: 149959, Decision: decision}
 	appendLifecycle := func() {
@@ -503,7 +504,7 @@ func TestReadingCompactionProjectsFrozenPressure(t *testing.T) {
 		t.Fatal(err)
 	}
 	repo, _ = openDiskMemberRepo(t, path, false)
-	if got := read(); got.Pressure == nil || *got.Pressure != pressure || got.AfterPressure == nil || *got.AfterPressure != after.Pressure || got.TokensBefore != 149959 || got.TokensAfterEstimate != 33754 {
+	if got := read(); got.Pressure == nil || *got.Pressure != pressure || got.AfterPressure == nil || *got.AfterPressure != after.Pressure || got.ProviderInput == nil || *got.ProviderInput != *before.ProviderInput || got.TokensBefore != 149959 || got.TokensAfterEstimate != 33754 {
 		t.Fatalf("completed compaction: %+v", got)
 	}
 }

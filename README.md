@@ -119,6 +119,12 @@ the same frozen input and budget; hard-limit failures never dispatch. Successful
 installation clears old measurement and continuation. Existing decision evidence
 retains selected boundary and invalidation reason without a second ledger.
 
+Append-only steering keeps reusable canonical-history provider state. The Engine
+checks the frozen protocol prefix before applying a measured input delta.
+Compaction snapshots and reading pages optionally expose `ProviderInput` with
+the previous reported input count and scope, including on a full estimate.
+A provider execution count can include work across multiple model calls.
+
 Domain schema 27 -> 28 fences these semantics. It validates canonical authority
 without rewriting historical messages, usage, summaries or missing evidence.
 Historical input anchors remain eligible under their original transparent-input

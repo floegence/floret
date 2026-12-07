@@ -50,6 +50,22 @@ func measurementFixture(t *testing.T) (provider.Request, []session.Message, prov
 	return req, history, usage
 }
 
+func TestCompactionRecordsInputReferenceAcrossProtocolPrefixChange(t *testing.T) {
+	req, history, usage := measurementFixture(t)
+	tracker := NewContextPressureTracker(req.PromptScopeID)
+	tracker.ObserveSuccess(req, history, usage, "response")
+	req.Prepared = &measuredPrepared{payload: []byte(`{"model":"model","input":[{"role":"user","content":"replacement"}]}`), identity: "account:connection"}
+	req.ContextPressure = tracker.Project(req, history)
+	snapshot := compactionRequestSnapshot(req, tracker)
+	if snapshot.CalibrationInvalidReason != "protocol_prefix_changed" || snapshot.CalibrationRequestID != "" || snapshot.Pressure.ProjectedInputTokens != req.RequestEstimate.EstimatedInputTokens || snapshot.ProviderInput == nil || snapshot.ProviderInput.Tokens != 417686 || snapshot.ProviderInput.Scope != "provider_execution" {
+		t.Fatalf("unexpected compaction evidence: %+v", snapshot)
+	}
+	req.Model = "other"
+	if compactionRequestSnapshot(req, tracker).ProviderInput != nil {
+		t.Fatal("provider input crossed model identity")
+	}
+}
+
 func TestResponseBoundaryCountsOnlyFrozenSuffix(t *testing.T) {
 	for _, inclusive := range []bool{true, false} {
 		req, history, usage := measurementFixture(t)

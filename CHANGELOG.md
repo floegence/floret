@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.159.0
+
+- Preserve committed native history across append-only steering when the provider supports canonical history reuse. Pressure calibration still validates the frozen protocol prefix.
+- Expose the previous provider input count and its reporting scope in compaction decisions and reading pages, alongside the reason calibration was unavailable.
+
 ## v7.158.1
 
 - Refresh the original reading row when steering is applied or cancelled and include its status on the page, including for historical conversations.

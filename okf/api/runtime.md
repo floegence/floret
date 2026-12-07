@@ -924,6 +924,10 @@ validated replacement request fingerprints, estimator diagnostics and pressure.
 Only Engine produces these facts; hosts do not recompute historical requests.
 Reading pages and openings resolve the indexed operation's canonical event and expose its trigger, reason, pressure, replacement pressure and independent capacity cause. This also covers already prepared histories.
 Missing fields remain unavailable. Manual preflight has no trigger candidate.
+Append-only steering can retain committed canonical-history state. Frozen prefix
+verification gates calibration. A compaction's optional `ProviderInput` carries
+the previous reported input and its scope even when calibration fails. Reading
+pages expose this reference and the trigger candidate's calibration failure reason.
 The canonical terminal turn settles an interrupted running observation so restart
 cannot strand a completed operation in a running state.
 

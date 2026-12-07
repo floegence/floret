@@ -11,14 +11,20 @@ import (
 // been sent. Estimate and Pressure have different scopes when calibration applies.
 // It contains budget diagnostics, never request content or character distribution.
 type CompactionRequestSnapshot struct {
-	CalibrationBoundary      string                 `json:"calibration_boundary,omitempty"`
-	CalibrationInvalidReason string                 `json:"calibration_invalid_reason,omitempty"`
-	PayloadFingerprint       string                 `json:"payload_fingerprint"`
-	Provider                 string                 `json:"provider"`
-	Model                    string                 `json:"model"`
-	Estimate                 config.RequestEstimate `json:"estimate"`
-	Pressure                 config.ContextPressure `json:"pressure"`
-	CalibrationRequestID     string                 `json:"calibration_request_id,omitempty"`
+	ProviderInput            *CompactionProviderInput `json:"provider_input,omitempty"`
+	CalibrationBoundary      string                   `json:"calibration_boundary,omitempty"`
+	CalibrationInvalidReason string                   `json:"calibration_invalid_reason,omitempty"`
+	PayloadFingerprint       string                   `json:"payload_fingerprint"`
+	Provider                 string                   `json:"provider"`
+	Model                    string                   `json:"model"`
+	Estimate                 config.RequestEstimate   `json:"estimate"`
+	Pressure                 config.ContextPressure   `json:"pressure"`
+	CalibrationRequestID     string                   `json:"calibration_request_id,omitempty"`
+}
+
+type CompactionProviderInput struct {
+	Tokens int64  `json:"tokens"`
+	Scope  string `json:"scope,omitempty"`
 }
 
 // CompactionCapacity records a capacity failure independently of token pressure.
@@ -76,6 +82,10 @@ func (d *CompactionDecision) Clone() *CompactionDecision {
 			return nil
 		}
 		v := *in
+		if in.ProviderInput != nil {
+			input := *in.ProviderInput
+			v.ProviderInput = &input
+		}
 		v.Estimate.Characters = in.Estimate.Characters.Clone()
 		if in.Estimate.Breakdown.Details != nil {
 			details := *in.Estimate.Breakdown.Details
@@ -116,6 +126,9 @@ func (d *CompactionDecision) Validate() error {
 			return err
 		}
 		e, p := s.Estimate, s.Pressure
+		if s.ProviderInput != nil && s.ProviderInput.Tokens < 0 {
+			return fmt.Errorf("invalid compaction provider input")
+		}
 		if e.EstimatedInputTokens < 0 || e.PrefixTokens < 0 || e.MessageTokens < 0 || e.ToolDefinitionTokens < 0 {
 			return fmt.Errorf("invalid compaction candidate budget")
 		}
