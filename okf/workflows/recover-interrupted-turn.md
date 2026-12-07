@@ -40,6 +40,10 @@ not a user message or a replay from a retry checkpoint.
    not create a second cancel fact or redispatch the old effect.
 7. A completed-turn intent identifies the exact terminal request, not merely the model's output. Recovery confirms the same request against the current cancellation, effect and Goal guards before any redispatch. Repeated timeouts expose `awaiting_confirmation`; `ThreadFinishConfirmer.ConfirmTurnFinish` accepts only the authorized thread, turn and run. Confirming never edits a prior failure or treats an old save point as a successful turn.
 
+   File-per-thread and single-file SQLite use the same confirmation rules. A wrapped or joined deadline qualifies when all underlying causes are storage deadlines. A mixed cleanup or integrity failure retains its classification. An exact committed receipt can establish completion even when returning the transaction result failed. Member journals read response ownership for the current run and select interaction, effect, steering and Goal sources for settlement.
+
+   If both the intent write and its readback time out, the running Host exposes pending confirmation for that execution. Explicit confirmation reads the intent again. When storage confirms its absence, the Host settles the pending run with a storage failure. A conflicting identity or unreadable intent cannot establish absence.
+
 # Verify
 
 Test restart hydration, attachment identity, waiting interactions, unknown

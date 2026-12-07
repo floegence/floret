@@ -2234,8 +2234,10 @@ func (service *threadRuntimeService) recoverHydratedThreadContext(ctx context.Co
 	}); err != nil || active {
 		return
 	}
-	if candidateTurn != "" && candidateRun != "" && service.confirmPersistedCompletion(ctx, threadID, candidateTurn, candidateRun) {
-		return
+	if candidateTurn != "" && candidateRun != "" {
+		if found, err := service.confirmPersistedCompletion(ctx, threadID, candidateTurn, candidateRun); found || err != nil {
+			return
+		}
 	}
 	meta, err := service.host.store.repo.Thread(ctx, threadID.String())
 	if err != nil {
@@ -2260,8 +2262,10 @@ func (service *threadRuntimeService) recoverHydratedThreadContext(ctx context.Co
 	if service.failRecoveredUnknownEffectTurn(ctx, threadID, turnID, runID, entries) {
 		return
 	}
-	if (turnID != candidateTurn || runID != candidateRun) && service.confirmPersistedCompletion(ctx, threadID, turnID, runID) {
-		return
+	if turnID != candidateTurn || runID != candidateRun {
+		if found, err := service.confirmPersistedCompletion(ctx, threadID, turnID, runID); found || err != nil {
+			return
+		}
 	}
 	view := service.currentView(actor)
 	for _, interaction := range view.Interactions {
@@ -3850,10 +3854,26 @@ func (service *threadRuntimeService) finishUnloadedTerminal(executionCtx context
 		service.finishUnloadedCancellation(actor, threadID, turnID, runID)
 		return
 	}
+	if sessiontree.IsTerminalPersistenceDeadline(runErr) {
+		found, err := service.confirmPersistedCompletion(context.Background(), threadID, turnID, runID)
+		if !found && sessiontree.IsStorageDeadline(err) {
+			service.exposePendingConfirmation(actor, turnID, runID)
+		}
+		if found || err != nil {
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := service.persistUnloadedFailure(ctx, actor, threadID, turnID, runID, completed, runErr); err != nil && !errors.Is(err, sessiontree.ErrStaleAuthority) && !errors.Is(err, sessiontree.ErrRequestConflict) {
+		service.host.store.reportBackgroundError(err)
+	}
+}
+
+func (service *threadRuntimeService) persistUnloadedFailure(ctx context.Context, actor *threadRuntimeState, threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID, completed TurnResult, runErr error) error {
 	repo, ok := service.host.store.repo.(sessiontree.RuntimeTurnRepo)
 	if !ok {
-		service.host.store.reportBackgroundError(ErrUnsupportedStoreCapability)
-		return
+		return ErrUnsupportedStoreCapability
 	}
 	status := sessiontree.TurnFailed
 	failureCode := sessiontree.TurnFailureEngineContract
@@ -3883,25 +3903,18 @@ func (service *threadRuntimeService) finishUnloadedTerminal(executionCtx context
 		Error    string            `json:"error,omitempty"`
 	}{ThreadID: threadID, TurnID: turnID, RunID: runID, Terminal: terminalID, Status: outcome, Error: failureMessage})
 	if err != nil {
-		return
+		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 	_, err = repo.FinishTurn(ctx, sessiontree.FinishTurnRequest{
 		ThreadID: threadID.String(), TurnID: turnID.String(), RunID: runID.String(),
 		TerminalEntryID: terminalID, Status: status, Metadata: metadata, FailureMessage: failureMessage,
 		OutcomeFingerprint: sessiontree.StableHash(string(payload)), Now: time.Now().UTC(), ClearProviderState: true,
 	})
 	if err != nil {
-		// A runner may have committed its terminal before this fallback
-		// reaches the journal. Those stale/conflicting claims are an expected
-		// race, not a new background failure.
-		if !errors.Is(err, sessiontree.ErrStaleAuthority) && !errors.Is(err, sessiontree.ErrRequestConflict) {
-			service.host.store.reportBackgroundError(err)
-		}
-		return
+		return err
 	}
 	service.finishSend(actor, turnID, runID, completed, runErr)
+	return nil
 }
 
 func stableCancellationEntryID(threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID) string {

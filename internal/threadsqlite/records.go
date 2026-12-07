@@ -84,7 +84,11 @@ func (catalog *Catalog) withAttached(ctx context.Context, conn *sql.Conn, readOn
 	if _, err := conn.ExecContext(ctx, `ATTACH DATABASE ? AS floret_catalog`, address); err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, detachCatalog(ctx, conn)) }()
+	defer func() {
+		if detachErr := detachCatalog(ctx, conn); detachErr != nil {
+			err = errors.Join(err, detachErr)
+		}
+	}()
 	return use()
 }
 

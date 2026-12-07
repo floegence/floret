@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"strings"
@@ -58,7 +59,11 @@ func (repo *BackendRepo) canonicalThreadView(ctx context.Context, threadID strin
 	defer func() {
 		// Interrupted I/O is not evidence that canonical authority is corrupt.
 		if err := ctx.Err(); err != nil {
-			resultErr = err
+			if resultErr == nil || onlyErrorCauses(resultErr, err, sql.ErrTxDone) {
+				resultErr = err
+			} else if !errors.Is(resultErr, err) {
+				resultErr = errors.Join(resultErr, err)
+			}
 		}
 	}()
 	if repo.waitForReady != nil {

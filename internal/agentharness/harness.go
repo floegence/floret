@@ -1021,26 +1021,12 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 	}
 	if result.Status == engine.Completed && projection.acceptedFinal {
 		started := time.Now()
-		canonical, ok := t.harness.options.Repo.(sessiontree.CanonicalTurnReadRepo)
-		if !ok {
-			return t.finalizeFailedTurn(persistCtx, turnID, runID, engine.Failed, errors.New("session tree repo does not support canonical turn reads"), "final_boundary_read_error", engine.FailureOriginStorage, &result)
-		}
-		finalTurn, readErr := canonical.ReadCanonicalTurn(persistCtx, t.id, turnID)
+		covered, readErr := sessiontree.FinalResponseCovered(persistCtx, t.harness.options.Repo, t.id, turnID, runID, projection.projectedAssistantIDs)
 		slog.DebugContext(persistCtx, "floret final response boundary read", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "elapsed_ms", time.Since(started).Milliseconds(), "success", readErr == nil)
 		if readErr != nil {
 			return t.finalizeFailedTurn(persistCtx, turnID, runID, engine.Failed, readErr, "final_boundary_read_error", engine.FailureOriginStorage, &result)
 		}
-		segmented, complete := false, true
-		for _, item := range finalTurn.Turn.Entries {
-			entry := item.Entry
-			if entry.Type == sessiontree.EntryTurnMarker && entry.TurnStatus == sessiontree.TurnStarted {
-				segmented = entry.Metadata[sessiontree.ResponseSegmentsMetadataKey] == "1"
-			}
-			if entry.RunID == runID && entry.Type == sessiontree.EntryAssistantMessage && entry.Message.Content != "" && !projection.projectedAssistantIDs[entry.ID] {
-				complete = false
-			}
-		}
-		if segmented && complete {
+		if covered {
 			ids := append([]string{}, projection.finalCandidate...)
 			encoded, _ := json.Marshal(ids)
 			terminalMetadata[sessiontree.FinalResponseEntriesMetadataKey] = string(encoded)
@@ -1124,24 +1110,26 @@ func (t *Thread) persistTurnFinish(ctx context.Context, turnID, runID, terminalE
 	started := time.Now()
 	if status == sessiontree.TurnCompleted && savePoint != nil {
 		entry, err := sessiontree.AppendCompletedTurnIntent(ctx, t.harness.options.Repo, request, savePoint)
-		if sessiontree.IsStorageDeadline(err) {
+		if err != nil {
 			confirmCtx, cancel := turnFinalizationContext(ctx)
 			persisted, found, readErr := sessiontree.ReadCompletedTurnIntent(confirmCtx, t.harness.options.Repo, t.id, turnID, runID)
 			cancel()
+			if sessiontree.IsStorageDeadline(err) && sessiontree.IsStorageDeadline(readErr) {
+				return sessiontree.FinishTurnResult{}, errors.Join(sessiontree.ErrFinishConfirmationPending, err, readErr)
+			}
 			if readErr != nil {
-				return sessiontree.FinishTurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, readErr)
+				return sessiontree.FinishTurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, err, readErr)
 			}
-			if found {
-				if persisted.OutcomeFingerprint != request.OutcomeFingerprint {
-					return sessiontree.FinishTurnResult{}, sessiontree.ErrRequestConflict
-				}
-				return sessiontree.FinishTurnResult{}, sessiontree.ErrFinishConfirmationPending
+			if !found {
+				return sessiontree.FinishTurnResult{}, err
 			}
+			if persisted.OutcomeFingerprint != request.OutcomeFingerprint {
+				return sessiontree.FinishTurnResult{}, errors.Join(sessiontree.ErrRequestConflict, err)
+			}
+			slog.WarnContext(ctx, "floret confirmed committed completion intent after storage error", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "error", err)
+		} else {
+			t.harness.emitEntryCommitted(entry, runID)
 		}
-		if err != nil {
-			return sessiontree.FinishTurnResult{}, err
-		}
-		t.harness.emitEntryCommitted(entry, runID)
 	}
 	result, err := repo.FinishTurn(ctx, request)
 	if status == sessiontree.TurnCompleted && sessiontree.IsStorageDeadline(err) {
@@ -1155,6 +1143,18 @@ func (t *Thread) persistTurnFinish(ctx context.Context, turnID, runID, terminalE
 	}
 	slog.DebugContext(ctx, "floret turn finish", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "elapsed_ms", time.Since(started).Milliseconds(), "success", err == nil, "replayed", result.Replayed)
 	if err != nil {
+		if status == sessiontree.TurnCompleted && savePoint != nil {
+			readCtx, cancel := turnFinalizationContext(ctx)
+			terminal, committed, readErr := sessiontree.ReadCompletedTurnReceipt(readCtx, t.harness.options.Repo, request)
+			cancel()
+			if committed {
+				slog.WarnContext(ctx, "floret confirmed committed turn after storage error", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "error", err)
+				return sessiontree.FinishTurnResult{Terminal: terminal, Replayed: true}, nil
+			}
+			if readErr != nil {
+				return sessiontree.FinishTurnResult{}, errors.Join(err, readErr)
+			}
+		}
 		return sessiontree.FinishTurnResult{}, err
 	}
 	if !result.Replayed {
@@ -1200,7 +1200,7 @@ func (t *Thread) finalizeFailedTurn(ctx context.Context, turnID, runID string, s
 		return t.acceptedTurnReplayResult(ctx, sessiontree.AcceptTurnResult{Terminal: outcome}, turnID, runID)
 	}
 	if terminalErr != nil && !errors.Is(terminalErr, sessiontree.ErrEntryNotFound) {
-		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, terminalErr)
+		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, err, terminalErr)
 	}
 	if status == "" {
 		status = engine.Failed
@@ -1244,7 +1244,7 @@ func (t *Thread) finalizeFailedTurn(ctx context.Context, turnID, runID string, s
 		return turn, err
 	}
 	if closeErr := t.harness.closeInterruptedTurnToolCalls(ctx, t.id, turnID); closeErr != nil {
-		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, closeErr)
+		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, err, closeErr)
 	}
 	metadata := markerMetadata(runID, result)
 	mergeTerminalMetadata(metadata, diagnostics)
@@ -1260,7 +1260,7 @@ func (t *Thread) finalizeFailedTurn(ctx context.Context, turnID, runID string, s
 		failureMessage = err.Error()
 	}
 	if _, finishErr := t.finishTurn(ctx, turnID, runID, terminalTurnEntryID(t.id, turnID, runID), markerForStatus(status), metadata, failureMessage, t.harness.options.StateCompatibilityKey); finishErr != nil {
-		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, finishErr)
+		return TurnResult{}, errors.Join(sessiontree.ErrTerminalPersistence, err, finishErr)
 	}
 	eventType := EventTurnFailed
 	if status == engine.Cancelled {

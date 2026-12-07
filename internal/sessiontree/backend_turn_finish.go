@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/floegence/floret/v7/internal/provider"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -226,7 +227,7 @@ func (mutation *canonicalJournalMutation) finishTurn(req FinishTurnRequest, resu
 	if _, err := canonicalTurnAuthority(mutation.tx, req.ThreadID, req.TurnID, req.RunID); err != nil {
 		return err
 	}
-	entries, err := canonicalRuntimeTurnEntries(ctx, mutation.tx, req.ThreadID, req.TurnID)
+	entries, err := mutation.finishGuardEntries(req)
 	if err != nil {
 		return err
 	}
@@ -253,7 +254,7 @@ func (mutation *canonicalJournalMutation) finishTurn(req FinishTurnRequest, resu
 		if req.Metadata[GoalReviewMetadataKey] != "" {
 			reviewTurn = req.TurnID
 		}
-		if err := readExecutionGoalFacts(ctx, mutation.tx, mutation.meta, reviewTurn, req.RunID, &facts); err != nil {
+		if err := readFinishGoalFacts(ctx, mutation.tx, mutation.meta, reviewTurn, req.RunID, &facts); err != nil {
 			return err
 		}
 		req.Metadata, err = finishGoalMetadata(facts.State, facts.ReviewEntry, facts.Review, facts.ValidReview, req)
@@ -306,4 +307,26 @@ func (mutation *canonicalJournalMutation) finishTurn(req FinishTurnRequest, resu
 	}
 	result.Terminal = cloneEntry(terminal)
 	return nil
+}
+
+func (mutation *canonicalJournalMutation) finishGuardEntries(req FinishTurnRequest) (runtimeEntrySelection, error) {
+	journal := member.From(mutation.tx)
+	if journal == nil || req.Status != TurnCompleted {
+		return canonicalRuntimeTurnEntries(mutation.ctx, mutation.tx, req.ThreadID, req.TurnID)
+	}
+	var entries []Entry
+	err := journal.VisitCompletionGuards(req.TurnID, func(event member.EntryEvent) error {
+		entry, err := materializeMemberEntry(journal, event)
+		if err != nil {
+			return err
+		}
+		if entry.Type == EntryEffectAttempt {
+			if _, err := decodeEffectAttempt(entry); err != nil {
+				return err
+			}
+		}
+		entries = append(entries, entry)
+		return nil
+	})
+	return allRuntimeEntries(entries), err
 }

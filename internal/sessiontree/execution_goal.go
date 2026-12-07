@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -141,4 +142,44 @@ func readExecutionGoalFacts(ctx context.Context, tx spi.ReadTx, meta ThreadMeta,
 	facts.ValidReview = checkBoundary && review.Boundary == boundary
 	facts.ReviewEntry, facts.Review = lastReview, review
 	return nil
+}
+
+func readFinishGoalFacts(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, turn, run string, facts *ExecutionGoalFacts) error {
+	journal := member.From(tx)
+	if journal == nil || turn == "" {
+		return readExecutionGoalFacts(ctx, tx, meta, turn, run, facts)
+	}
+	if err := readExecutionGoalFacts(ctx, tx, meta, "", run, facts); err != nil {
+		return err
+	}
+	leaf, err := readEntryLocator(tx, meta.ID, meta.LeafID)
+	if err != nil {
+		return err
+	}
+	err = visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{Turn: turn, Run: run, Kinds: []string{string(EntryGoalReview)}, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+		entry, err := materializeMemberEntry(journal, event)
+		if err != nil {
+			return false, err
+		}
+		if json.Unmarshal(entry.Payload, &facts.Review) != nil {
+			return false, ErrAuthorityCorrupt
+		}
+		facts.ReviewEntry = entry
+		return true, nil
+	})
+	if err != nil || facts.ReviewEntry.ID == "" || facts.Review.Version != facts.State.Version || (facts.Review.Outcome != "blocked" && facts.Review.Outcome != "completed") {
+		return err
+	}
+	boundary := ""
+	kinds := []string{string(EntryToolCall), string(EntryToolResult), string(EntryUserMessage), string(EntrySteeringApplied), string(EntryInteractionDone)}
+	err = visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{Kinds: kinds, Reverse: true}, func(event member.EntryEvent) (bool, error) {
+		entry, err := memberPathEntry(journal, event)
+		if err != nil {
+			return false, err
+		}
+		boundary = GoalWorkBoundary([]Entry{entry})
+		return boundary != "", nil
+	})
+	facts.ValidReview = err == nil && facts.Review.Boundary == boundary
+	return err
 }

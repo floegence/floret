@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/floegence/floret/v7/identity"
@@ -29,18 +30,18 @@ func (service *threadRuntimeService) exposePendingConfirmation(actor *threadRunt
 	})
 }
 
-func (service *threadRuntimeService) confirmPersistedCompletion(ctx context.Context, threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID) bool {
+func (service *threadRuntimeService) confirmPersistedCompletion(ctx context.Context, threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID) (bool, error) {
 	found, err := service.confirmTurnIntent(ctx, threadID, turnID, runID)
 	if found && (errors.Is(err, context.Canceled) || errors.Is(err, sessiontree.ErrEffectOutcomeUnknown)) {
 		reader, ok := service.host.store.repo.(sessiontree.CanonicalTurnReadRepo)
 		if !ok {
 			service.host.store.reportBackgroundError(ErrUnsupportedStoreCapability)
-			return true
+			return true, ErrUnsupportedStoreCapability
 		}
 		selected, readErr := reader.ReadCanonicalTurn(ctx, threadID.String(), turnID.String())
 		if readErr != nil {
 			service.host.store.reportBackgroundError(readErr)
-			return true
+			return true, readErr
 		}
 		var entries []sessiontree.Entry
 		for _, item := range selected.Turn.Entries {
@@ -50,16 +51,16 @@ func (service *threadRuntimeService) confirmPersistedCompletion(ctx context.Cont
 		}
 		if turnHasCancelRequest(entries, turnID) {
 			service.finishUnloadedCancellation(service.runtime(threadID), threadID, turnID, runID)
-			return true
+			return true, nil
 		}
 		if service.failRecoveredUnknownEffectTurn(ctx, threadID, turnID, runID, entries) {
-			return true
+			return true, nil
 		}
 	}
 	if err != nil {
 		service.host.store.reportBackgroundError(err)
 	}
-	return found || err != nil
+	return found, err
 }
 
 func (service *threadRuntimeService) ConfirmTurnFinish(ctx context.Context, threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID) error {
@@ -72,12 +73,27 @@ func (service *threadRuntimeService) ConfirmTurnFinish(ctx context.Context, thre
 	if _, err := service.ensureThread(ctx, threadID); err != nil {
 		return err
 	}
+	actor := service.runtime(threadID)
+	var pending bool
+	if err := actor.apply(ctx, func() error {
+		view := &actor.state.view
+		pending = view.Activity == ThreadActivityActive && view.TurnID == turnID && view.RunID == runID && view.RunProgress != nil && view.RunProgress.Phase == ThreadRunPhaseAwaitingConfirmation
+		return nil
+	}); err != nil {
+		return err
+	}
 	found, err := service.confirmTurnIntent(ctx, threadID, turnID, runID)
 	if err != nil {
 		return runtimeHostError(err)
 	}
 	if !found {
-		return ErrStaleAuthority
+		if !pending {
+			return ErrStaleAuthority
+		}
+		confirmCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		failure := errors.Join(sessiontree.ErrTerminalPersistence, errors.New("completion intent was not persisted"))
+		return runtimeHostError(service.persistUnloadedFailure(confirmCtx, actor, threadID, turnID, runID, TurnResult{}, failure))
 	}
 	return nil
 }
@@ -92,22 +108,23 @@ func (service *threadRuntimeService) confirmTurnIntent(ctx context.Context, thre
 	if _, err := identity.ParseRunID(runID.String()); err != nil {
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	callerCtx := ctx
+	ctx, cancel := context.WithTimeout(callerCtx, 5*time.Second)
 	defer cancel()
 	store := service.host.store.repo
 	request, found, err := sessiontree.ReadCompletedTurnIntent(ctx, store, threadID.String(), turnID.String(), runID.String())
 	if err != nil || !found {
 		return false, err
 	}
-	terminal, readErr := store.Entry(ctx, threadID.String(), request.TerminalEntryID)
-	if readErr == nil {
-		if terminal.Type != sessiontree.EntryTurnMarker || terminal.TurnStatus != sessiontree.TurnCompleted || terminal.ThreadID != request.ThreadID || terminal.TurnID != request.TurnID || terminal.RunID != request.RunID || terminal.RequestFingerprint != request.OutcomeFingerprint {
-			return true, sessiontree.ErrRequestConflict
-		}
+	_, committed, readErr := sessiontree.ReadCompletedTurnReceipt(ctx, store, request)
+	if committed {
 		service.finishSend(service.runtime(threadID), turnID, runID, TurnResult{ThreadID: threadID, TurnID: turnID, RunID: runID, Status: TurnStatusCompleted}, nil)
 		return true, nil
 	}
-	if !errors.Is(readErr, sessiontree.ErrEntryNotFound) {
+	if readErr != nil {
+		if sessiontree.IsStorageDeadline(readErr) {
+			service.exposePendingConfirmation(service.runtime(threadID), turnID, runID)
+		}
 		return true, readErr
 	}
 	repo, ok := store.(sessiontree.RuntimeTurnRepo)
@@ -116,7 +133,16 @@ func (service *threadRuntimeService) confirmTurnIntent(ctx context.Context, thre
 	}
 	result, err := repo.FinishTurn(ctx, request)
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		readCtx, stop := context.WithTimeout(callerCtx, 5*time.Second)
+		_, committed, receiptErr := sessiontree.ReadCompletedTurnReceipt(readCtx, store, request)
+		stop()
+		if committed {
+			slog.WarnContext(callerCtx, "floret confirmed committed turn after storage error", "thread_id", threadID, "turn_id", turnID, "run_id", runID, "error", err)
+			service.finishSend(service.runtime(threadID), turnID, runID, TurnResult{ThreadID: threadID, TurnID: turnID, RunID: runID, Status: TurnStatusCompleted}, nil)
+			return true, nil
+		}
+		err = errors.Join(err, receiptErr)
+		if sessiontree.IsStorageDeadline(err) {
 			service.exposePendingConfirmation(service.runtime(threadID), turnID, runID)
 		}
 		return true, err

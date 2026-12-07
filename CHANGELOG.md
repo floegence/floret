@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Confirm the original completed-turn request after a storage deadline on file-per-thread SQLite. Long resumed turns verify response ownership, Goal review and outstanding completion guards from selected journal records.
+
 ## v7.157.0
 
 - Expose recorded compaction request pressure, validated replacement pressure and capacity causes in thread reading pages and openings, including previously prepared histories.

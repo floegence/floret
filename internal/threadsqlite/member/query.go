@@ -95,6 +95,31 @@ func (journal *Journal) VisitTurn(turn string, markersOnly bool, visit func(Entr
 	return rows.Err()
 }
 
+func (journal *Journal) VisitCompletionGuards(turn string, visit func(EntryEvent) error) error {
+	events := journal.database + "history_events"
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT entry_no FROM `+events+` WHERE turn_id=?1 AND (view_flags & 16)!=0
+		UNION SELECT entry_no FROM `+events+` WHERE turn_id=?1 AND kind='effect_attempt' AND (work_head=1 OR state='unknown')
+		UNION SELECT entry_no FROM `+events+` WHERE turn_id=?1 AND kind IN ('steering_requested','steering_applied','steering_cancelled') ORDER BY entry_no`, turn)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var number int64
+		if err := rows.Scan(&number); err != nil {
+			return err
+		}
+		event, err := journal.EntryNumber(number)
+		if err != nil {
+			return err
+		}
+		if err := visit(event); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
 type ReadItem struct {
 	Kind, ID, First, Last, Turn, Run, Role, ToolName, ToolKind, Status string
 	Position, At                                                       int64
