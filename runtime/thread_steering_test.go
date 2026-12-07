@@ -45,6 +45,89 @@ func (g *steeringGateway) Stream(ctx context.Context, request provider.Request) 
 	}
 	return events, nil
 }
+func TestSteerDuringRetryPreparationReachesProviderOncePerRetry(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "steering", StateCompatibilityKey: "steering"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported},
+		florettest.Step{ReturnError: errors.New("first failure")},
+		florettest.Step{ReturnError: errors.New("second failure")},
+		florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "continued"}, {Type: provider.EventDone, Reason: "stop"}}})
+	agent, err := testAgent(gateway, WithAgentProviderRetryPolicy(ProviderRetryPolicy{Disabled: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.Memory()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	preparing, release := make(chan struct{}), make(chan struct{})
+	service, err := host.ThreadService(AgentFactoryFunc(func(factoryCtx context.Context, req AgentRequest) (*Agent, error) {
+		if req.RequestKey == "retry-first" {
+			close(preparing)
+			select {
+			case <-release:
+			case <-factoryCtx.Done():
+				return nil, factoryCtx.Err()
+			}
+		}
+		return agent, nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := service.Create(ctx, CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Send(ctx, SendInput{ThreadID: created.ThreadID, RequestKey: "send", Input: UserInput{Text: "original"}}); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle := func() ThreadView {
+		return waitThreadView(t, service, created.ThreadID, func(view ThreadView) bool { return view.Activity == ThreadActivityIdle && view.LastOutcome != nil })
+	}
+	first := waitIdle()
+	if _, err := service.Retry(ctx, RetryInput{ThreadID: created.ThreadID, SourceTurnID: first.TurnID, RequestKey: "retry-first"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-preparing:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	accepted, err := service.(ThreadSteeringCommandService).SteerAck(ctx, SteerInput{ThreadID: created.ThreadID, RequestKey: "guide", Input: UserInput{Text: "continue"}})
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := waitIdle()
+	if second.TurnID != accepted.TurnID || second.Failure == nil || second.Failure.Code != ThreadTurnFailureProvider {
+		t.Fatalf("steered retry: %+v", second.Failure)
+	}
+	if _, err := service.Retry(ctx, RetryInput{ThreadID: created.ThreadID, SourceTurnID: second.TurnID, RequestKey: "retry-second"}); err != nil {
+		t.Fatal(err)
+	}
+	final := waitIdle()
+	if final.LastOutcome == nil || *final.LastOutcome != TurnOutcomeCompleted || final.TurnID == second.TurnID {
+		t.Fatalf("final retry: %+v", final.Failure)
+	}
+	requests := gateway.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("requests=%d", len(requests))
+	}
+	for _, request := range requests[1:] {
+		count := 0
+		for _, message := range request.Messages {
+			if message.Text == "continue" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("steering count=%d", count)
+		}
+	}
+}
+
 func TestSteerInterruptsProviderAndContinuesSameExecution(t *testing.T) {
 	gateway := &steeringGateway{started: make(chan struct{}), interrupted: make(chan struct{})}
 	_, service := testThreadService(t, gateway)

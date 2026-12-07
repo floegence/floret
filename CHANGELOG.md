@@ -1,5 +1,10 @@
 # Changelog
 
+## v7.158.1
+
+- Refresh the original reading row when steering is applied or cancelled and include its status on the page, including for historical conversations.
+- Accept steering applied to a retry before its first provider request while preserving the retry checkpoint check.
+
 ## v7.158.0
 
 - Expose web search query excerpts, query and source counts, and page targets and find patterns on reading pages and sequence previews, including existing conversations.

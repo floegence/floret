@@ -243,7 +243,7 @@ func projectionSourceClosureMode(ctx context.Context, seeds []string, read func(
 		if membershipOnly {
 			groups = slices.DeleteFunc(groups, func(group projectionSourceGroup) bool {
 				switch group.Kind {
-				case "output", "tool", "invocation", "interaction", "input_batch", "hosted":
+				case "output", "tool", "invocation", "interaction", "input_batch", "hosted", "steering":
 					return false
 				}
 				return true

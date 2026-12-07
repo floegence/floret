@@ -495,7 +495,7 @@ func projectReadingPage(ctx context.Context, input ThreadReadingPageInput, detai
 						return ThreadReadingPage{}, threadquery.ErrRecordUnavailable
 					}
 				} else if ref != nil {
-					attributes = ThreadReadingMessageDetails{}
+					attributes = ThreadReadingMessageDetails{Steering: value.Steering}
 				}
 				node.Item = &ThreadReadingMessage{Kind: value.Kind, CanonicalOrdinal: value.CanonicalOrdinal, Text: value.Text, Body: value.Body, OutputStartedAt: value.OutputStartedAt, OutputEndedAt: value.OutputEndedAt, ThreadReadingMessageDetails: attributes, Deferred: ref}
 				node.Item.Final = row.FinalDepth > 0 && row.FinalDepth == source.Turns[row.Turn].BoundaryDepth

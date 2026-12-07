@@ -774,6 +774,8 @@ Conditional queue removal uses `DeleteQueuedInput.ExpectedInputSHA256` to compar
 
 ### Immediate steering
 
+Reading pages expose `ThreadReadingMessage.Steering` inline. Settlement updates the revision of the original message row. A retry can accept steering before its first provider request. Only an applied instruction from that retry may extend its checkpoint as a new user input.
+
 The optional `ThreadSteeringController` accepts full `UserInput` through `Steer`, or atomically consumes exact queued content through `SteerQueued`. Active executions keep their TurnID and RunID; suspended input uses the existing continuation boundary and a new RunID. One thread actor owns admission, fragment cancellation and completion sealing. Requests are durable typed journal facts, with one reference-only applied or cancelled resolution. Pending instructions are excluded from model history. Provider attempts remain fenced. Steering withdraws authorization before dispatch; claimed effects remain bound to turn Stop, shutdown, deadlines and host restrictions. Confirmed tool results keep their existing finalizer and settle before steering is applied; unknown side effects terminate without replay. `tools.YieldSignal(ctx)` lets observations of independently managed work return current facts early, without cancelling or detaching that work. Stop always wins over deferred continuation. Standalone compaction returns `ErrThreadBusy`.
 
 ## Provider recovery progress

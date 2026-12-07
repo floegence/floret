@@ -365,7 +365,7 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 			return err
 		}
 	}
-	if !projectionCandidate(entry) && entry.Type != EntryInteractionDone && !(entry.Type == EntryTurnMarker && entry.TurnStatus == TurnWaiting) {
+	if !projectionCandidate(entry) && entry.Type != EntryInteractionDone && entry.Type != EntrySteeringApplied && entry.Type != EntrySteeringCancelled && !(entry.Type == EntryTurnMarker && entry.TurnStatus == TurnWaiting) {
 		return nil
 	}
 	if entry.Type == EntryAssistantMessage && entry.Message.Kind != "control_signal" {

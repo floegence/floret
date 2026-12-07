@@ -1423,7 +1423,7 @@ keeps its exact boundary, including on a second fork.
 `runtime.ThreadReadingPageReader` reads one level of a prepared thread in
 canonical order. The root page presents the opening user message, a single process for intermediate work, and each confirmed final response in order. A direct question and final answer need no process disclosure. Start with an empty parent, then request a specific process
 or sequence only when needed. A page includes complete short visible text or
-a canonical body locator. Tool rows carry public title facts, not tool bodies.
+a canonical body locator. Steering rows expose their current status inline. Applying or cancelling an instruction updates the original row in place. Tool rows carry public title facts, not tool bodies.
 Pages contain at most 40 siblings and 64 KiB of JSON. Oversized message
 attributes are identified by a `Deferred` descriptor; `ReadMessageDetails`
 returns their exact typed values for the same generation, node revision and

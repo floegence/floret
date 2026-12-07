@@ -116,6 +116,7 @@ type ModelContextPart struct {
 }
 
 type Message struct {
+	AppliedSteeringRunID string             `json:"-"`
 	BuiltinTool          BuiltinTool        `json:"builtin_tool,omitempty"`
 	ContentSourceID      string             `json:"content_source_id,omitempty"`
 	ReasoningSourceID    string             `json:"reasoning_source_id,omitempty"`

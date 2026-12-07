@@ -28,6 +28,79 @@ func singleTurnPage(t *testing.T, reader ThreadReadingPageReader, scope threadqu
 	return request
 }
 
+func TestReadingSteeringSettlementUpdatesOriginalRow(t *testing.T) {
+	for _, status := range []ThreadSteeringStatus{ThreadSteeringApplied, ThreadSteeringCancelled} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := t.Context()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			options := Options{Storage: storage.ThreadSQLite(filepath.Join(root, "thread.sqlite")), DeferExecution: true}
+			open := func() (*Host, ThreadReadingPageReader) {
+				t.Helper()
+				host, err := Open(ctx, options)
+				if err != nil {
+					t.Fatal(err)
+				}
+				service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return host, service.(ThreadReadingPageReader)
+			}
+			host, reader := open()
+			defer func() { host.Shutdown(context.Background()) }()
+			const thread identity.ThreadID = "thread"
+			scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{thread}}
+			if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: thread.String()}); err != nil {
+				t.Fatal(err)
+			}
+			appendEntry := func(entry sessiontree.Entry) {
+				t.Helper()
+				entry.ThreadID, entry.TurnID, entry.RunID = thread.String(), "turn", "run"
+				if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			appendEntry(sessiontree.Entry{Type: sessiontree.EntryTurnMarker, TurnStatus: sessiontree.TurnStarted})
+			appendEntry(sessiontree.Entry{ID: "guide", Type: sessiontree.EntrySteeringRequested, RequestKey: "guide", RequestFingerprint: "input", Message: session.Message{Role: session.User, Content: "continue"}})
+			read := func() ThreadReadingNode {
+				t.Helper()
+				page, err := reader.ReadPage(ctx, scope, singleTurnPage(t, reader, scope, thread, ThreadWindowAfter, 8))
+				if err != nil || len(page.Nodes) != 1 || page.Nodes[0].Key.ID != "guide" || page.Nodes[0].Item == nil {
+					t.Fatalf("reading row: %+v, %v", page.Nodes, err)
+				}
+				return page.Nodes[0]
+			}
+			pending := read()
+			kind := sessiontree.EntrySteeringApplied
+			resolution := sessiontree.SteeringResolution{SteeringID: "guide"}
+			if status == ThreadSteeringCancelled {
+				kind, resolution.Reason = sessiontree.EntrySteeringCancelled, "stopped"
+			}
+			payload, _ := json.Marshal(resolution)
+			appendEntry(sessiontree.Entry{ID: "resolved", Type: kind, Payload: payload})
+			settled := read()
+			if settled.Revision <= pending.Revision || settled.Item.CanonicalOrdinal != pending.Item.CanonicalOrdinal {
+				t.Fatalf("revision %d -> %d, ordinal %d -> %d", pending.Revision, settled.Revision, pending.Item.CanonicalOrdinal, settled.Item.CanonicalOrdinal)
+			}
+			if pending.Item.Steering == nil || pending.Item.Steering.Status != ThreadSteeringPending {
+				t.Fatalf("pending: %+v", pending.Item.Steering)
+			}
+			if err := host.Shutdown(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			host, reader = open()
+			for _, node := range []ThreadReadingNode{settled, read()} {
+				if node.Item.Text != "continue" || node.Item.Steering == nil || node.Item.Steering.Status != status || node.Item.Steering.Reason != resolution.Reason || node.Revision != settled.Revision {
+					t.Fatalf("settlement: %+v", node)
+				}
+			}
+		})
+	}
+}
+
 func TestReadingPageEncodedBudgetAndContinuation(t *testing.T) {
 	ctx := t.Context()
 	root, err := filepath.EvalSymlinks(t.TempDir())

@@ -62,6 +62,7 @@ type ItemMembership struct {
 	controls           ControlResultProjection
 	inputs             ToolInputProjection
 	reasoning, content map[string]int
+	steering           map[string]int
 	tools, hosted      map[itemMemberKey]int
 	toolIDs            map[string]bool
 	interactions       map[string]itemMemberKey
@@ -153,6 +154,21 @@ func (p *ItemMembership) Observe(entry Entry, ordinal uint64) (ItemMembershipSte
 			kind = "steering"
 		}
 		step.Main = add(entry.ID, kind, false)
+		if entry.Type == EntrySteeringRequested {
+			if p.steering == nil {
+				p.steering = make(map[string]int)
+			}
+			p.steering[entry.ID] = step.Main.Member.Slot
+		}
+	case EntrySteeringApplied, EntrySteeringCancelled:
+		resolution, err := DecodeSteeringResolution(entry)
+		if err != nil {
+			return step, err
+		}
+		if slot, found := p.steering[resolution.SteeringID]; found {
+			step.Main = previous(slot)
+			delete(p.steering, resolution.SteeringID)
+		}
 	case EntryAssistantMessage:
 		if entry.Message.Kind == "control_signal" {
 			break

@@ -101,6 +101,21 @@ func TestCanonicalRetryAllowsOnlyAdmittedFactsAfterSource(t *testing.T) {
 		if kind == session.MessageKindNormal && !errors.Is(err, ErrContextPrefixDrift) {
 			t.Fatalf("ordinary suffix accepted: %v", err)
 		}
+		if kind == session.MessageKindNormal {
+			suffix := &next[len(next)-1]
+			suffix.AppliedSteeringRunID = "first"
+			if err := ValidateCanonicalLineage(t.Context(), store, "thread", &retry, "system", nil, nil, nil, next, nil); !errors.Is(err, ErrContextPrefixDrift) {
+				t.Fatalf("steering from another run accepted: %v", err)
+			}
+			suffix.AppliedSteeringRunID = retry.RetryRunID
+			if err := ValidateCanonicalLineage(t.Context(), store, "thread", &retry, "system", nil, nil, nil, next, nil); err != nil || !retry.CanonicalLineageReset {
+				t.Fatalf("applied retry steering rejected: %v", err)
+			}
+			suffix.EntryID = ""
+			if err := ValidateCanonicalLineage(t.Context(), store, "thread", &retry, "system", nil, nil, nil, next, nil); !errors.Is(err, ErrContextPrefixDrift) {
+				t.Fatalf("steering without canonical identity accepted: %v", err)
+			}
+		}
 		if kind == session.MessageKindHostWork {
 			next[len(next)-1].EntryID = ""
 			if err := ValidateCanonicalLineage(t.Context(), store, "thread", &retry, "system", nil, nil, nil, next, nil); !errors.Is(err, ErrContextPrefixDrift) {

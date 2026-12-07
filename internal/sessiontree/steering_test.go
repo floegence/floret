@@ -21,6 +21,10 @@ func TestSteeringProjectionForkAndRetry(t *testing.T) {
 	}
 	request := Entry{ID: "guide", Type: EntrySteeringRequested, ThreadID: "thread", TurnID: "turn", RunID: "run", RequestKey: "guide", RequestFingerprint: "guide", Message: session.Message{Role: session.User, Content: "new direction", Attachments: []session.MessageAttachment{{Name: "note.txt", MIMEType: "text/plain", ResourceRef: "host:note"}}, References: []session.MessageReference{{ReferenceID: "source", Kind: session.MessageReferenceText, Label: "Source", Text: "complete source"}}, Context: []session.MessageContextItem{{Kind: "facts", Title: "Facts", Text: "frozen context"}}}}
 	matches := func(got session.Message) bool {
+		if got.AppliedSteeringRunID != "run" {
+			return false
+		}
+		got.AppliedSteeringRunID = ""
 		got.EntryID, got.ParentEntryID = "", ""
 		return reflect.DeepEqual(got, request.Message)
 	}

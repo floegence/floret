@@ -100,6 +100,7 @@ func (projection *steeringProjection) observeValidated(entry Entry, hasContent b
 		if entry.Type == EntrySteeringApplied {
 			entry.Type = EntryUserMessage
 			entry.Message = session.CloneMessage(request.Message)
+			entry.Message.AppliedSteeringRunID = entry.RunID
 		}
 	}
 	return entry, nil

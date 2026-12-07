@@ -1022,7 +1022,7 @@ func ValidateCanonicalLineage(ctx context.Context, store Store, promptScopeID st
 		// checkpoint. These canonical context messages extend its source; they
 		// do not replace it or authorize replay of the original tool effect.
 		boundary := len(history) - 1
-		for boundary >= 0 && history[boundary].EntryID != plan.RetrySourceEntryID && (history[boundary].Kind == session.MessageKindModelContext || history[boundary].Kind == session.MessageKindGoalContext || history[boundary].Kind == session.MessageKindHostWork && history[boundary].EntryID != "") {
+		for boundary >= 0 && history[boundary].EntryID != plan.RetrySourceEntryID && retryContextExtension(history[boundary], plan.RetryRunID) {
 			boundary--
 		}
 		if boundary < 0 || history[boundary].EntryID != plan.RetrySourceEntryID {
@@ -1234,6 +1234,19 @@ func MatchesCanonicalHistoryPrefix(previous ProviderRequestRecord, history []ses
 		hashes[i] = canonicalMessageHash(history[i])
 	}
 	return HashStrings(hashes...) == previous.CanonicalHistoryPrefixHash
+}
+
+func retryContextExtension(message session.Message, runID string) bool {
+	switch message.Kind {
+	case session.MessageKindModelContext, session.MessageKindGoalContext:
+		return true
+	case session.MessageKindHostWork:
+		return message.EntryID != ""
+	case session.MessageKindNormal:
+		return message.Role == session.User && message.EntryID != "" && message.AppliedSteeringRunID == runID
+	default:
+		return false
+	}
 }
 
 func canonicalMessageHash(message session.Message) string {
