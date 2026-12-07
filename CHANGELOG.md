@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v7.157.1
 
 - Confirm the original completed-turn request after a storage deadline on file-per-thread SQLite. Long resumed turns verify response ownership, Goal review and outstanding completion guards from selected journal records.
 
