@@ -1431,6 +1431,8 @@ report bodies and tool details are not part of a reading page. Every read,
 including cursor continuation and exact location, requires a fresh
 `threadquery.Scope`. Disclosure and scroll position belong to the client.
 
+Compaction nodes expose the recorded trigger, reason, request pressure, replacement pressure and capacity evidence. Use `Pressure.ProjectedInputTokens` and `AfterPressure.ProjectedInputTokens` to show the request range when both are available. `TokensBefore` and `TokensAfterEstimate` measure message history separately.
+
 At commit time the member records the exact visible text extent and citation
 positions of each assistant response. Pinned text reads seek directly to the
 requested UTF-8 range. User messages carry their short text or body locator

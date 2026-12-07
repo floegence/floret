@@ -8,10 +8,12 @@ import (
 	"errors"
 	"time"
 
+	"github.com/floegence/floret/v7/config"
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/sessionlifecycle"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/observation"
 	publicprovider "github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage/spi"
 	"github.com/floegence/floret/v7/threadquery"
@@ -104,11 +106,16 @@ type ThreadReadingNode struct {
 }
 
 type ThreadReadingCompactionFacts struct {
-	Step                int    `json:"step,omitempty"`
-	Phase               string `json:"phase"`
-	Status              string `json:"status"`
-	TokensBefore        int64  `json:"tokens_before,omitempty"`
-	TokensAfterEstimate int64  `json:"tokens_after_estimate,omitempty"`
+	Step                int                             `json:"step,omitempty"`
+	Phase               string                          `json:"phase"`
+	Status              string                          `json:"status"`
+	TokensBefore        int64                           `json:"tokens_before,omitempty"`
+	TokensAfterEstimate int64                           `json:"tokens_after_estimate,omitempty"`
+	Trigger             string                          `json:"trigger,omitempty"`
+	Reason              string                          `json:"reason,omitempty"`
+	Pressure            *config.ContextPressure         `json:"pressure,omitempty"`
+	AfterPressure       *config.ContextPressure         `json:"after_pressure,omitempty"`
+	Capacity            *observation.CompactionCapacity `json:"capacity,omitempty"`
 }
 
 type ThreadReadingMessage struct {

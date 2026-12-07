@@ -127,6 +127,9 @@ func (journal *Journal) Entry(id string) (EntryEvent, error) {
 	}
 	return journal.entry("item.event_id=?", id)
 }
+func (journal *Journal) EntrySequence(seq int64) (EntryEvent, error) {
+	return journal.entry("item.seq=?", seq)
+}
 func (journal *Journal) EntryNumber(number int64) (EntryEvent, error) {
 	if journal.readOnly {
 		journal.entries.Lock()

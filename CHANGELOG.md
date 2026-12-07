@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.157.0
+
+- Expose recorded compaction request pressure, validated replacement pressure and capacity causes in thread reading pages and openings, including previously prepared histories.
+
 ## v7.156.5
 
 - Seek across gaps between canonical query sources when resuming a prepared linear thread after restart. Bound each read on existing member indexes and preserve chronological processing of hosted calls.

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floegence/floret/v7/config"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/observation"
@@ -389,6 +390,60 @@ func TestReadingTurnRetainsExactStopSource(t *testing.T) {
 			observe(EntryTurnMarker, TurnStarted, "b", nil)
 			check("")
 		})
+	}
+}
+
+func TestReadingCompactionProjectsFrozenPressure(t *testing.T) {
+	repo, path := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "turn", RunID: "run", LogicalRequestID: "request", RequestFingerprint: "accepted", InputRequestFingerprint: "text", Input: session.Message{Role: session.User, Content: "hello"}}); err != nil {
+		t.Fatal(err)
+	}
+	pressure := config.ContextPressure{ProjectedInputTokens: 290948, ContextWindowTokens: 322700, ThresholdTokens: 290430, RequestSafeLimit: 319472, CompactionNeeded: true, Source: config.PressureSourceUsageAnchoredDelta}
+	before := observation.CompactionRequestSnapshot{Pressure: pressure, CalibrationRequestID: "measured", PayloadFingerprint: "before", Provider: "model-provider", Model: "model", Estimate: config.RequestEstimate{Source: "fixture", Method: "estimate"}}
+	decision := &observation.CompactionDecision{Pressure: pressure, Before: &before}
+	lifecycle := ThreadContextCompaction{ThreadID: "thread", TurnID: "turn", RunID: "run", OperationID: "operation", RequestID: "compact", Phase: "start", Status: "running", Trigger: "pre_request", Reason: "threshold", TokensBefore: 149959, Decision: decision}
+	appendLifecycle := func() {
+		t.Helper()
+		entry, err := NewThreadContextCompactionEntry(lifecycle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() *ReadingCompaction {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 10}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) == 0 || page.Nodes[0].Compaction == nil {
+			t.Fatalf("read compaction: %+v, %v", page.Nodes, err)
+		}
+		return page.Nodes[0].Compaction
+	}
+	appendLifecycle()
+	opening, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Before: true, Open: true, Limit: 10}, func(PathMetadata, bool) []string { return nil })
+	if err != nil || opening.Header == nil || opening.Header.Compaction == nil || opening.Header.Compaction.Pressure == nil || *opening.Header.Compaction.Pressure != pressure {
+		t.Fatalf("opening compaction: %+v, %v", opening.Header, err)
+	}
+	if got := read(); got.Pressure == nil || *got.Pressure != pressure || got.AfterPressure != nil || got.Trigger != "pre_request" || got.Reason != "threshold" {
+		t.Fatalf("running compaction: %+v", got)
+	}
+	after := before
+	after.CalibrationRequestID, after.PayloadFingerprint = "", "after"
+	after.Pressure.ProjectedInputTokens, after.Pressure.CompactionNeeded, after.Pressure.Source = 48408, false, config.PressureSourceFullRequestEstimate
+	decision.After = &after
+	lifecycle.Phase, lifecycle.Status, lifecycle.TokensAfterEstimate = "complete", "compacted", 33754
+	appendLifecycle()
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	if got := read(); got.Pressure == nil || *got.Pressure != pressure || got.AfterPressure == nil || *got.AfterPressure != after.Pressure || got.TokensBefore != 149959 || got.TokensAfterEstimate != 33754 {
+		t.Fatalf("completed compaction: %+v", got)
 	}
 }
 

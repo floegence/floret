@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/floegence/floret/v7/config"
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/observation"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -145,11 +147,47 @@ func resolveReadingReceipts(tx spi.ReadTx, bySource map[string][]*ParentEventRec
 }
 
 type ReadingCompaction struct {
-	Step                int    `json:"step,omitempty"`
-	Phase               string `json:"phase"`
-	Status              string `json:"status"`
-	TokensBefore        int64  `json:"tokens_before,omitempty"`
-	TokensAfterEstimate int64  `json:"tokens_after_estimate,omitempty"`
+	Step                int                             `json:"step,omitempty"`
+	Phase               string                          `json:"phase"`
+	Status              string                          `json:"status"`
+	TokensBefore        int64                           `json:"tokens_before,omitempty"`
+	TokensAfterEstimate int64                           `json:"tokens_after_estimate,omitempty"`
+	Trigger             string                          `json:"trigger,omitempty"`
+	Reason              string                          `json:"reason,omitempty"`
+	Pressure            *config.ContextPressure         `json:"pressure,omitempty"`
+	AfterPressure       *config.ContextPressure         `json:"after_pressure,omitempty"`
+	Capacity            *observation.CompactionCapacity `json:"capacity,omitempty"`
+}
+
+func readCompactionFacts(journal *member.Journal, node member.ReadingNode) (*ReadingCompaction, error) {
+	event, err := journal.EntrySequence(node.LastSeq)
+	if err != nil {
+		return nil, err
+	}
+	entry, err := memberPathEntry(journal, event)
+	if err != nil || entry.TurnID != node.Turn || entry.RunID != node.Run {
+		return nil, errors.Join(ErrAuthorityCorrupt, err)
+	}
+	if status := settledCompactionStatus(entry); status != "" {
+		var facts ReadingCompaction
+		if err := storagecodec.DecodeJSON(node.Summary, &facts); err != nil || facts.Status != "running" || status != node.Status {
+			return nil, errors.Join(ErrAuthorityCorrupt, err)
+		}
+		facts.Phase, facts.Status = status, status
+		return &facts, nil
+	}
+	value, err := DecodeThreadContextCompactionEntry(entry)
+	if err != nil || value.OperationID != node.ID || value.Status != node.Status {
+		return nil, errors.Join(ErrAuthorityCorrupt, err)
+	}
+	facts := ReadingCompaction{Step: value.Step, Phase: value.Phase, Status: value.Status, Trigger: value.Trigger, Reason: value.Reason, TokensBefore: value.TokensBefore, TokensAfterEstimate: value.TokensAfterEstimate}
+	if decision := value.Decision; decision != nil {
+		facts.Pressure, facts.Capacity = &decision.Pressure, decision.Capacity
+		if decision.After != nil {
+			facts.AfterPressure = &decision.After.Pressure
+		}
+	}
+	return &facts, nil
 }
 
 func observeReadingCompaction(journal *member.Journal, entry Entry, latestVisible func() (string, error)) error {

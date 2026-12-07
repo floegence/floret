@@ -106,6 +106,7 @@ type ReadingPage struct {
 }
 
 type ReadingThreadHeader struct {
+	Compaction      *ReadingCompaction
 	TurnContent     *member.TurnContent
 	Joined          bool
 	JoinedDepth     int64
@@ -230,6 +231,12 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return err
 			}
 			header := &ReadingThreadHeader{Meta: meta, Published: published}
+			if published.Compaction != nil {
+				header.Compaction, err = readCompactionFacts(journal, *published.Compaction)
+				if err != nil {
+					return err
+				}
+			}
 			if err := joinReadingResident(ctx, tx, meta, input.Resident, header); err != nil {
 				return err
 			}
@@ -376,17 +383,10 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				}
 			}
 			if node.Kind == "compaction" {
-				var value ReadingCompaction
-				if err := storagecodec.DecodeJSON(node.Summary, &value); err != nil {
-					return errors.Join(ErrAuthorityCorrupt, err)
+				out.Compaction, err = readCompactionFacts(journal, node)
+				if err != nil {
+					return err
 				}
-				if value.Status != node.Status {
-					if value.Status != "running" || node.Status != "failed" && node.Status != "cancelled" {
-						return ErrAuthorityCorrupt
-					}
-					value.Phase, value.Status = node.Status, node.Status
-				}
-				out.Compaction = &value
 			}
 			if node.Kind != "item" {
 				continue

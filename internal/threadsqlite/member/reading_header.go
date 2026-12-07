@@ -48,7 +48,7 @@ func (journal *Journal) ReadingHeader() (ReadingHeader, error) {
 		return ReadingHeader{}, ErrContentIntegrity
 	}
 	var node ReadingNode
-	err = journal.tx.QueryRowContext(journal.ctx, `SELECT item_id,coalesce(turn_id,''),coalesce(run_id,''),status,source_rev,at_ns,summary FROM `+journal.database+`read_items WHERE generation=? AND view_kind='node' AND node_kind='compaction' AND status='running' ORDER BY last_seq DESC,item_id DESC LIMIT 1`, gen).Scan(&node.ID, &node.Turn, &node.Run, &node.Status, &node.Revision, &node.At, &node.Summary)
+	err = journal.tx.QueryRowContext(journal.ctx, `SELECT item_id,coalesce(turn_id,''),coalesce(run_id,''),status,source_rev,at_ns,last_seq FROM `+journal.database+`read_items WHERE generation=? AND view_kind='node' AND node_kind='compaction' AND status='running' ORDER BY last_seq DESC,item_id DESC LIMIT 1`, gen).Scan(&node.ID, &node.Turn, &node.Run, &node.Status, &node.Revision, &node.At, &node.LastSeq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return header, nil
 	}

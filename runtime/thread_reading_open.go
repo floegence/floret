@@ -2,7 +2,6 @@ package runtime
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -159,11 +158,7 @@ func (service *threadRuntimeService) openReading(ctx context.Context, scope thre
 		opening.LatestInput = &interaction
 	}
 	if compact := current.Compaction; compact != nil {
-		var facts ThreadReadingCompactionFacts
-		if err := json.Unmarshal(compact.Summary, &facts); err != nil || facts.Status != compact.Status {
-			return ThreadReadingOpening{}, errors.Join(ErrAuthorityCorrupt, err)
-		}
-		opening.Compaction = &ThreadReadingNode{Key: ThreadReadingKey{Kind: ThreadReadingCompaction, ID: compact.ID}, Revision: compact.Revision, TurnID: identity.TurnID(compact.Turn), RunID: identity.RunID(compact.Run), CreatedAt: time.Unix(0, compact.At).UTC(), Compaction: &facts}
+		opening.Compaction = &ThreadReadingNode{Key: ThreadReadingKey{Kind: ThreadReadingCompaction, ID: compact.ID}, Revision: compact.Revision, TurnID: identity.TurnID(compact.Turn), RunID: identity.RunID(compact.Run), CreatedAt: time.Unix(0, compact.At).UTC(), Compaction: (*ThreadReadingCompactionFacts)(header.Compaction)}
 	}
 	return opening, nil
 }

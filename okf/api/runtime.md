@@ -918,6 +918,7 @@ current authorization. Floret owns descriptors, canonical membership and summari
 Compaction records optionally carry CompactionDecision with the frozen trigger and
 validated replacement request fingerprints, estimator diagnostics and pressure.
 Only Engine produces these facts; hosts do not recompute historical requests.
+Reading pages and openings resolve the indexed operation's canonical event and expose its trigger, reason, pressure, replacement pressure and independent capacity cause. This also covers already prepared histories.
 Missing fields remain unavailable. Manual preflight has no trigger candidate.
 The canonical terminal turn settles an interrupted running observation so restart
 cannot strand a completed operation in a running state.
