@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-06: Document web search headings on reading pages and sequence previews.
+
 - 2026-12-06: Document request pressure and capacity evidence on historical compaction nodes.
 
 - 2026-11-30: Document member first dispatch, receipt identity and selection of canonical tool output.

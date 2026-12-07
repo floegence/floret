@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.158.0
+
+- Expose web search query excerpts, query and source counts, and page targets and find patterns on reading pages and sequence previews, including existing conversations.
+
 ## v7.157.1
 
 - Confirm the original completed-turn request after a storage deadline on file-per-thread SQLite. Long resumed turns verify response ownership, Goal review and outstanding completion guards from selected journal records.

@@ -67,7 +67,15 @@ type ThreadReadingPageInput struct {
 	Limit      int                   `json:"limit"`
 }
 
+type ThreadReadingWebSearch struct {
+	Query       string `json:"query,omitempty"`
+	QueryCount  int    `json:"query_count,omitempty"`
+	Pattern     string `json:"pattern,omitempty"`
+	SourceCount *int   `json:"source_count,omitempty"`
+}
+
 type ThreadReadingTool struct {
+	WebSearch   *ThreadReadingWebSearch     `json:"web_search,omitempty"`
 	Edit        *ThreadReadingEdit          `json:"edit,omitempty"`
 	TargetURL   string                      `json:"target_url,omitempty"`
 	Goal        *ThreadReadingGoalOperation `json:"goal,omitempty"`

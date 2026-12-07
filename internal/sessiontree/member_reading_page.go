@@ -395,7 +395,7 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				return errors.Join(ErrAuthorityCorrupt, err)
 			}
 			if node.Role == "tool" {
-				if err := attachReadingEdit(journal, &out.Detail); err != nil {
+				if err := attachReadingToolHeading(ctx, tx, meta, node.ID, &out.Detail); err != nil {
 					return err
 				}
 				continue
@@ -442,7 +442,7 @@ func (repo *BackendRepo) ReadNodePage(ctx context.Context, input ReadingPageOpti
 				}
 			}
 		}
-		if err := attachReadingToolPreviews(journal, input, &page, parentEvents); err != nil {
+		if err := attachReadingToolPreviews(ctx, tx, meta, input, &page, parentEvents); err != nil {
 			return err
 		}
 		if err := resolveReadingReceipts(tx, receipts); err != nil {

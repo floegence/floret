@@ -9,6 +9,8 @@ timestamp: 2026-08-18T00:00:00Z
 
 # Runtime
 
+`ThreadReadingTool.WebSearch` supplies a bounded first query or find pattern and recorded counts for both tool items and sequence previews. Page operations expose a safe display target in `TargetURL`. The reading page selects the effective call and result fields from the existing journal, including after restart. Pinned activity reads supply the full detail.
+
 `runtime.Open` owns one opaque `storage.Source` and returns a composition-root
 `*runtime.Host`. Hosts create an immutable `Agent`, bind an
 `AgentFactory` through `Host.ThreadService`, and expose that typed service to

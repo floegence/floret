@@ -15,6 +15,7 @@ import (
 )
 
 type memberWindowDetail struct {
+	WebSearch   *ReadingWebSearch     `json:"web_search,omitempty"`
 	Edit        *ReadingEdit          `json:"edit,omitempty"`
 	TargetURL   string                `json:"target_url,omitempty"`
 	Goal        *ReadingGoalOperation `json:"goal,omitempty"`

@@ -186,7 +186,7 @@ func readingObservationWindow(id identity.ThreadID) ThreadWindowInput {
 }
 
 func readingToolFacts(row sessiontree.ReadingPageNode) *ThreadReadingTool {
-	return &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description, Goal: (*ThreadReadingGoalOperation)(row.Detail.Goal), TargetURL: row.Detail.TargetURL, Edit: (*ThreadReadingEdit)(row.Detail.Edit)}
+	return &ThreadReadingTool{Name: row.Tool, Builtin: string(row.Detail.Builtin), Status: row.Status, Facts: ThreadItemRangeFact(row.Detail.Facts), Renderer: row.Detail.Renderer, Action: row.Detail.Action, Operation: row.Detail.Operation, Label: row.Detail.Label, Description: row.Detail.Description, Goal: (*ThreadReadingGoalOperation)(row.Detail.Goal), TargetURL: row.Detail.TargetURL, Edit: (*ThreadReadingEdit)(row.Detail.Edit), WebSearch: (*ThreadReadingWebSearch)(row.Detail.WebSearch)}
 }
 
 func (service *threadRuntimeService) readingToolPreviews(thread identity.ThreadID, turn string) []sessiontree.ReadingToolHint {

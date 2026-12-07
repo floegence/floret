@@ -2,14 +2,16 @@ package sessiontree
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"slices"
 
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
 )
 
-func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions, page *ReadingPage, receipts bool) error {
+func attachReadingToolPreviews(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, input ReadingPageOptions, page *ReadingPage, receipts bool) error {
 	if input.Parent.Kind != "process" {
 		return nil
 	}
@@ -27,6 +29,7 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 	if len(groups) == 0 {
 		return nil
 	}
+	journal := member.From(tx)
 	hints := slices.Clone(input.ToolPreviews)
 	indexed, err := journal.CurrentSequenceCalls(input.Parent.ID, turn.Run)
 	if err != nil {
@@ -78,7 +81,7 @@ func attachReadingToolPreviews(journal *member.Journal, input ReadingPageOptions
 		if err := storagecodec.DecodeJSON(heading.Summary, &preview.Detail); err != nil {
 			return errors.Join(ErrAuthorityCorrupt, err)
 		}
-		if err := attachReadingEdit(journal, &preview.Detail); err != nil {
+		if err := attachReadingToolHeading(ctx, tx, meta, heading.ID, &preview.Detail); err != nil {
 			return err
 		}
 		group.SequencePreviews = append(group.SequencePreviews, preview)

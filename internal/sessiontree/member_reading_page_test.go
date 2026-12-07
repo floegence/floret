@@ -17,7 +17,7 @@ import (
 )
 
 func TestHostedSearchReadingSequence(t *testing.T) {
-	repo, _ := newTestMemberRepo(t)
+	repo, path := newTestMemberRepo(t)
 	ctx := t.Context()
 	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "weather"}); err != nil {
 		t.Fatal(err)
@@ -41,8 +41,9 @@ func TestHostedSearchReadingSequence(t *testing.T) {
 		return page
 	}
 	for _, phase := range []observation.EventType{observation.EventTypeHostedToolCall, observation.EventTypeHostedToolResult} {
-		payload := tools.WebSearchActivityPayload{Operation: "search", Query: "weather"}
+		payload := tools.WebSearchActivityPayload{Operation: "search", Query: "weather\nforecast"}
 		if phase == observation.EventTypeHostedToolResult {
+			payload.Query = ""
 			payload.ResultsProvided = true
 			payload.Results = []tools.WebSearchActivityResult{{URL: "https://example.org/forecast"}}
 		}
@@ -64,6 +65,19 @@ func TestHostedSearchReadingSequence(t *testing.T) {
 			t.Fatalf("%s: %+v", phase, children.Nodes)
 		}
 		search := children.Nodes[1]
+		checkHeading := func(detail memberWindowDetail) {
+			t.Helper()
+			heading, err := json.Marshal(detail)
+			if err != nil || !strings.Contains(string(heading), `"query":"weather"`) || !strings.Contains(string(heading), `"query_count":2`) || strings.Contains(string(heading), "example.org") || strings.Contains(string(heading), `"source_count":1`) != (phase == observation.EventTypeHostedToolResult) {
+				t.Fatalf("%s search heading: %s (%v)", phase, heading, err)
+			}
+		}
+		checkHeading(search.Detail)
+		if previews := page.Nodes[0].SequencePreviews; len(previews) != 1 {
+			t.Fatalf("%s previews: %+v", phase, previews)
+		} else {
+			checkHeading(previews[0].Detail)
+		}
 		if strings.Contains(string(search.Summary), "example.org") {
 			t.Fatal("result leaked into the heading")
 		}
@@ -80,6 +94,10 @@ func TestHostedSearchReadingSequence(t *testing.T) {
 	}
 	appendEntry(call)
 	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnCompleted})
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
 	for _, rebuild := range []bool{false, true} {
 		if rebuild {
 			if err := repo.prepareMemberQuery(ctx, "weather", true); err != nil {
@@ -90,6 +108,49 @@ func TestHostedSearchReadingSequence(t *testing.T) {
 		if len(page.Nodes) != 2 || page.Nodes[0].ToolCount != 2 || page.Nodes[1].Status != "canceled" {
 			t.Fatalf("terminal hosted call after rebuild=%t: %+v", rebuild, page.Nodes)
 		}
+		children := read(page.Nodes[0].NodeKey)
+		heading := children.Nodes[1].Detail.WebSearch
+		if heading == nil || heading.Query != "weather" || heading.QueryCount != 2 || heading.SourceCount == nil || *heading.SourceCount != 1 {
+			t.Fatalf("reopened search heading after rebuild=%t: %+v", rebuild, heading)
+		}
+	}
+}
+
+func TestReadingSearchOperationHeadings(t *testing.T) {
+	for _, test := range []struct {
+		payload                tools.WebSearchActivityPayload
+		query, pattern, target string
+		emptySources           bool
+	}{
+		{payload: tools.WebSearchActivityPayload{Operation: "search", Query: strings.Repeat("雨", 170), ResultsProvided: true}, query: strings.Repeat("雨", 160) + "…", emptySources: true},
+		{payload: tools.WebSearchActivityPayload{Operation: "find_in_page", Pattern: "rain", URL: "https://example.org/forecast?q=private"}, pattern: "rain", target: "https://example.org/forecast"},
+		{payload: tools.WebSearchActivityPayload{Operation: "open_page", URL: "https://example.org/research#weather"}, target: "https://example.org/research"},
+		{payload: tools.WebSearchActivityPayload{Operation: "open_page", URL: "https://user:secret@example.org/private"}},
+	} {
+		t.Run(test.payload.Operation, func(t *testing.T) {
+			repo, _ := newTestMemberRepo(t)
+			ctx := t.Context()
+			if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+				t.Fatal(err)
+			}
+			activity := &tools.ActivityPresentation{Renderer: tools.ActivityRendererWebSearch, Payload: test.payload}
+			_, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "web_search", Activity: activity}}, AppendOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+			if err != nil || len(page.Nodes) != 1 {
+				t.Fatalf("page: %+v %v", page.Nodes, err)
+			}
+			detail := page.Nodes[0].Detail
+			heading := ReadingWebSearch{}
+			if detail.WebSearch != nil {
+				heading = *detail.WebSearch
+			}
+			if detail.TargetURL != test.target || heading.Pattern != test.pattern || heading.Query != test.query || (heading.SourceCount != nil) != test.emptySources || heading.SourceCount != nil && *heading.SourceCount != 0 {
+				t.Fatalf("heading=%+v target=%q", heading, detail.TargetURL)
+			}
+		})
 	}
 }
 

@@ -2150,6 +2150,7 @@ const ThreadReadingReceipt github.com/floegence/floret/v7/runtime.ThreadReadingK
 const ThreadReadingRestored github.com/floegence/floret/v7/runtime.ThreadReadingControlSet = "restored"
 const ThreadReadingSequence github.com/floegence/floret/v7/runtime.ThreadReadingKind = "sequence"
 type ThreadReadingTool struct
+field ThreadReadingTool.WebSearch *github.com/floegence/floret/v7/runtime.ThreadReadingWebSearch tag="json:\"web_search,omitempty\""
 field ThreadReadingTool.Edit *github.com/floegence/floret/v7/runtime.ThreadReadingEdit tag="json:\"edit,omitempty\""
 field ThreadReadingTool.TargetURL string tag="json:\"target_url,omitempty\""
 field ThreadReadingTool.Goal *github.com/floegence/floret/v7/runtime.ThreadReadingGoalOperation tag="json:\"goal,omitempty\""
@@ -2224,6 +2225,11 @@ type ThreadReadingVersion struct
 field ThreadReadingVersion.Parent github.com/floegence/floret/v7/runtime.ThreadReadingKey tag="json:\"parent\""
 field ThreadReadingVersion.Generation int64 tag="json:\"generation\""
 field ThreadReadingVersion.Revision int64 tag="json:\"revision\""
+type ThreadReadingWebSearch struct
+field ThreadReadingWebSearch.Query string tag="json:\"query,omitempty\""
+field ThreadReadingWebSearch.QueryCount int tag="json:\"query_count,omitempty\""
+field ThreadReadingWebSearch.Pattern string tag="json:\"pattern,omitempty\""
+field ThreadReadingWebSearch.SourceCount *int tag="json:\"source_count,omitempty\""
 type ThreadReferenceAttachmentReader interface interface{ReadReferenceAttachments(context.Context, github.com/floegence/floret/v7/identity.ThreadID) ([]github.com/floegence/floret/v7/runtime.MessageAttachment, error)}
 type ThreadResumer interface interface{Resume(context.Context, github.com/floegence/floret/v7/runtime.ResumeThreadInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error)}
 type ThreadRunPhase string
