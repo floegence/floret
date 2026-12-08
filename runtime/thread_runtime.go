@@ -2526,6 +2526,14 @@ func (service *threadRuntimeService) admitThreadExecutionResult(ctx context.Cont
 	return service.admitThreadExecutionGuarded(ctx, threadID, input, supplemental, requestKey, kind, mode, nil)
 }
 
+func (service *threadRuntimeService) prepareAdmission(ctx context.Context, threadID identity.ThreadID, actor *threadRuntimeState, mode threadResultMode) error {
+	if mode == threadAckResult {
+		return service.prepareThreadRead(ctx, threadID, actor, true, ThreadWindowInput{ThreadID: threadID, Limit: 1, ActivityFields: true})
+	}
+	_, err := service.viewResult(ctx, threadID, mode)
+	return err
+}
+
 func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Context, threadID identity.ThreadID, input UserInput, supplemental []TurnSupplementalContextItem, requestKey string, kind TurnKind, mode threadResultMode, guard *childAdmission) (ThreadView, error) {
 	requestKey = strings.TrimSpace(requestKey)
 	if requestKey == "" {
@@ -2570,12 +2578,7 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 	}
 	// Admission needs current canonical facts, not every historical item. The
 	// same actor retains its bounded source window until execution preparation.
-	if mode == threadAckResult {
-		err = service.prepareThreadRead(ctx, threadID, actor, true, ThreadWindowInput{ThreadID: threadID, Limit: 1, ActivityFields: true})
-	} else {
-		_, err = service.viewResult(ctx, threadID, mode)
-	}
-	if err != nil {
+	if err := service.prepareAdmission(ctx, threadID, actor, mode); err != nil {
 		return ThreadView{}, err
 	}
 	var replay ThreadView
@@ -4651,7 +4654,7 @@ func (service *threadRuntimeService) startAcceptedResult(ctx context.Context, ac
 		if promotionRequestKey != "" {
 			actor.state.requestKeys[promotionRequestKey] = threadRuntimeRequest{fingerprint: promotionFingerprint}
 		}
-		if err := service.advanceCanonical(context.Background(), actor); err != nil {
+		if err := service.advanceAdmission(context.Background(), actor); err != nil {
 			actor.state.contextErr = err
 		}
 		result = threadResult(actor.state.view, mode)

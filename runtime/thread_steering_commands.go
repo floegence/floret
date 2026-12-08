@@ -66,7 +66,7 @@ func (service *threadRuntimeService) LookupSteer(ctx context.Context, in LookupS
 	if errors.Is(err, sessiontree.ErrEntryNotFound) {
 		// Idle steering uses ordinary admission, which is also accepted as a
 		// replay by Steer. Preserve that existing shared-key contract.
-		return service.LookupSend(ctx, LookupSendInput{ThreadID: in.ThreadID, RequestKey: in.RequestKey})
+		return service.lookupSendInput(ctx, in.ThreadID, key)
 	}
 	if err != nil {
 		return UserInput{}, false, runtimeHostError(err)

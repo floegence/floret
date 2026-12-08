@@ -33,7 +33,11 @@ func (service *threadRuntimeService) LookupSend(ctx context.Context, in LookupSe
 	if _, err := service.ensureThread(ctx, in.ThreadID); err != nil {
 		return UserInput{}, false, err
 	}
-	entry, found, err := service.lookupSendEntry(ctx, in.ThreadID, key)
+	return service.lookupSendInput(ctx, in.ThreadID, key)
+}
+
+func (service *threadRuntimeService) lookupSendInput(ctx context.Context, threadID identity.ThreadID, key string) (UserInput, bool, error) {
+	entry, found, err := service.lookupSendEntry(ctx, threadID, key)
 	if err != nil || !found {
 		return UserInput{}, found, err
 	}

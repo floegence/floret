@@ -125,6 +125,14 @@ func (repo blockedCompleteHistory) Path(ctx context.Context, thread, leaf string
 }
 
 func TestMemberFirstDispatchDoesNotJoinCompleteView(t *testing.T) {
+	for _, steering := range []bool{false, true} {
+		t.Run(fmt.Sprintf("steering=%t", steering), func(t *testing.T) {
+			testMemberFirstDispatch(t, steering)
+		})
+	}
+}
+
+func testMemberFirstDispatch(t *testing.T, steering bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	gate := newBlockingThreadGateway()
@@ -145,10 +153,20 @@ func TestMemberFirstDispatchDoesNotJoinCompleteView(t *testing.T) {
 	if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: id}); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := host.store.repo.Append(ctx, sessiontree.Entry{ThreadID: id, TurnID: "prior", RunID: "prior-run", Type: sessiontree.EntryUserMessage, Message: session.Message{Role: session.User, Content: "retained history"}}, sessiontree.AppendOptions{ID: "prior-message"}); err != nil {
+		t.Fatal(err)
+	}
 	repo := &blockedAdmissionHistory{BackendKernel: host.store.repo.(*internalstorage.BackendKernel), entered: make(chan struct{}), release: make(chan struct{})}
 	host.store.repo = blockedCompleteHistory{repo}
 	defer close(repo.release)
-	ack, err := public.(ThreadCommandService).SendAck(ctx, SendInput{ThreadID: id, RequestKey: "first", Input: UserInput{Text: "first dispatch"}})
+	submit := func() (ThreadCommandAck, error) {
+		input := UserInput{Text: "first dispatch"}
+		if steering {
+			return public.(ThreadSteeringCommandService).SteerAck(ctx, SteerInput{ThreadID: id, RequestKey: "first", Input: input})
+		}
+		return public.(ThreadCommandService).SendAck(ctx, SendInput{ThreadID: id, RequestKey: "first", Input: input})
+	}
+	ack, err := submit()
 	if err != nil || ack.RunID == "" || ack.TurnID == "" {
 		t.Fatalf("admission: %+v %v", ack, err)
 	}
@@ -158,6 +176,9 @@ func TestMemberFirstDispatchDoesNotJoinCompleteView(t *testing.T) {
 		t.Fatal("first dispatch waited on a complete presentation read")
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
+	}
+	if replay, err := submit(); err != nil || replay.TurnID != ack.TurnID || replay.RunID != ack.RunID {
+		t.Fatalf("replay: %+v %v", replay, err)
 	}
 }
 

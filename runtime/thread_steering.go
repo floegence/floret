@@ -86,7 +86,11 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 	if err != nil {
 		return ThreadView{}, err
 	}
-	if _, err := service.viewResult(ctx, in.ThreadID, threadAckResult); err != nil {
+	if _, err := service.ensureThread(ctx, in.ThreadID); err != nil {
+		return ThreadView{}, err
+	}
+	actor := service.runtime(in.ThreadID)
+	if err := service.prepareAdmission(ctx, in.ThreadID, actor, mode); err != nil {
 		return ThreadView{}, err
 	}
 	fingerprint, err := stableFingerprint(input)
@@ -96,9 +100,8 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 	if err != nil {
 		return ThreadView{}, err
 	}
-	actor := service.runtime(in.ThreadID)
 	for {
-		var idle, replay, suspended bool
+		var idle, replay, suspended, prepareActive bool
 		var wait <-chan struct{}
 		var current ThreadView
 		err = guard.apply(ctx, actor, func() error {
@@ -155,6 +158,10 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			if idle {
 				return nil
 			}
+			if actor.sourceWindow != nil {
+				prepareActive = true
+				return nil
+			}
 			entries := []sessiontree.Entry{}
 			queueIndex := -1
 			if queued != nil {
@@ -202,6 +209,12 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 		}
 		if replay {
 			return current, nil
+		}
+		if prepareActive {
+			if err := service.prepareThreadView(ctx, in.ThreadID, actor); err != nil {
+				return ThreadView{}, err
+			}
+			continue
 		}
 		if wait != nil {
 			select {

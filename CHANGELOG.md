@@ -1,5 +1,9 @@
 # Changelog
 
+## v7.159.1
+
+- Admit idle steering from the current thread window and dispatch to the provider independently of complete presentation history. Repeated requests retain the original execution identity.
+
 ## v7.159.0
 
 - Preserve committed native history across append-only steering when the provider supports canonical history reuse. Pressure calibration still validates the frozen protocol prefix.

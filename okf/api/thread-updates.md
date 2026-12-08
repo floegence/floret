@@ -161,7 +161,7 @@ An omitted `ViewVersion` means no actor baseline was observed. A later read fail
 must not turn success into a repeated command. Existing complete-view APIs remain
 available for consumers explicitly requesting the complete result.
 
-Cold SendAck admits through current canonical facts and a one-item tail. The
+Cold SendAck and idle SteerAck admit through current canonical facts and a one-item tail. Replayed commands retain their original execution identity while presentation reads are pending. The
 existing actor retains browsing interests and appends the request-key user row
 without replacing accepted history. Complete execution preparation runs before
 AgentFactory/provider dispatch; replay and queued acknowledgment do not join it.
