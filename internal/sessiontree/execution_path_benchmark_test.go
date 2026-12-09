@@ -47,21 +47,37 @@ func BenchmarkMemberExecutionByJournalDepth(b *testing.B) {
 		}
 		ordinal++
 	}
-	appendSource(Entry{ID: "seed", PathDepth: 1, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "earlier user"}})
+	var pathDepth int64 = 1
+	appendSource(Entry{ID: "seed", PathDepth: pathDepth, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "earlier user"}})
 	parent := "seed"
 	body := strings.Repeat("x", 1_751_430)
 	var leaves []string
 	for depth := int64(1); depth <= 500_000; depth++ {
 		id := "fact-" + strconv.FormatInt(depth, 10)
-		appendSource(Entry{ID: id, ParentID: parent, PathDepth: depth + 1, Type: EntryCustom})
+		pathDepth++
+		appendSource(Entry{ID: id, ParentID: parent, PathDepth: pathDepth, Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "x"}})
 		parent = id
 		if depth != 50_000 && depth != 500_000 {
 			continue
 		}
-		checkpoint, tail := "cut-"+id, "tail-"+id
-		appendSource(Entry{ID: checkpoint, ParentID: id, PathDepth: depth + 2, Type: EntryCompaction, Summary: "summary", CompactedThroughEntryID: "seed"})
-		appendSource(Entry{ID: tail, ParentID: checkpoint, PathDepth: depth + 3, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: body}})
-		leaves = append(leaves, tail)
+		if depth == 50_000 {
+			checkpoint, tail := "cut-"+id, "tail-"+id
+			pathDepth++
+			appendSource(Entry{ID: tail, ParentID: id, PathDepth: pathDepth, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: body}})
+			parent = tail
+			pathDepth++
+			appendSource(Entry{ID: checkpoint, ParentID: tail, PathDepth: pathDepth, Type: EntryCompaction, Summary: "summary", CompactedThroughEntryID: id, FirstKeptEntryID: tail})
+			parent, leaves = checkpoint, append(leaves, checkpoint)
+			continue
+		}
+		tail := "tail-after-500000"
+		pathDepth++
+		appendSource(Entry{ID: tail, ParentID: id, PathDepth: pathDepth, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: body}})
+		parent = tail
+		pathDepth++
+		checkpoint := "cut-" + id
+		appendSource(Entry{ID: checkpoint, ParentID: tail, PathDepth: pathDepth, Type: EntryCompaction, Summary: "summary", CompactedThroughEntryID: id, FirstKeptEntryID: tail})
+		leaves = append(leaves, checkpoint)
 	}
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
@@ -171,6 +187,5 @@ func BenchmarkExecutionHistoryCopy(b *testing.B) {
 	reportHistoryPercentiles(b, samples, "project")
 	b.ReportMetric(float64(fullCount), "full_entries")
 	b.ReportMetric(float64(projected.Sources), "model_entries")
-	b.ReportMetric(float64(projected.SkippedToolBytes), "skipped_tool_B")
 	b.ReportMetric(float64(len(want)), "messages")
 }

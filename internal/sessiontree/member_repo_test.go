@@ -163,8 +163,192 @@ func TestMemberExecutionSkipsOnlyCompactedToolOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := repo.ReadExecutionPath(ctx, thread)
-	if err != nil || got.SkippedToolBytes != int64(len(output+"old")) || !reflect.DeepEqual(want, got.Messages) {
-		t.Fatalf("skipped=%d equal=%t err=%v", got.SkippedToolBytes, reflect.DeepEqual(want, got.Messages), err)
+	if err != nil || got.Sources != 5 || !reflect.DeepEqual(want, got.Messages) {
+		t.Fatalf("sources=%d equal=%t err=%v", got.Sources, reflect.DeepEqual(want, got.Messages), err)
+	}
+}
+
+func TestMemberExecutionStartsAtLatestCheckpointAndReadsOnlyRetainedUsers(t *testing.T) {
+	ctx := t.Context()
+	repo, backend := openDiskMemberRepo(t, filepath.Join(t.TempDir(), "catalog.sqlite"), true)
+	const thread = "bounded-checkpoint"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 128 {
+		entry := Entry{ID: fmt.Sprintf("old-%03d", index), ThreadID: thread, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: strings.Repeat(fmt.Sprintf("old-%03d ", index), 700)}}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lastOld := "old-127"
+	if _, err := repo.Append(ctx, Entry{ID: "tail", ThreadID: thread, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "recent request"}}, AppendOptions{ID: "tail"}); err != nil {
+		t.Fatal(err)
+	}
+	firstCheckpoint := Entry{ID: "checkpoint-1", ThreadID: thread, Type: EntryCompaction, Summary: "first validated history summary", CompactedThroughEntryID: lastOld, FirstKeptEntryID: "tail", KeptUserEntryIDs: []string{"old-000"}}
+	if _, err := repo.Append(ctx, firstCheckpoint, AppendOptions{ID: firstCheckpoint.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ID: "tail-2", ThreadID: thread, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "newest request"}}, AppendOptions{ID: "tail-2"}); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := Entry{ID: "checkpoint-2", ThreadID: thread, Type: EntryCompaction, Summary: "latest validated history summary", CompactedThroughEntryID: "tail", FirstKeptEntryID: "tail-2", KeptUserEntryIDs: []string{"old-000"}}
+	if _, err := repo.Append(ctx, checkpoint, AppendOptions{ID: checkpoint.ID}); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := backend.Catalog.Resolve(ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(sqlTx *sql.Tx) error {
+		journal, err := member.OpenJournal(ctx, sqlTx, identity.ThreadID(thread), false)
+		if err != nil {
+			return err
+		}
+		event, err := journal.Entry("old-001")
+		if err != nil {
+			return err
+		}
+		data, err := readMemberEntryData(journal, event)
+		if err != nil {
+			return err
+		}
+		ref, found := data.Bodies["content"]
+		if !found || ref.Object == 0 {
+			return errors.New("expected a separate old message body")
+		}
+		result, err := sqlTx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq=? AND part=0`, ref.Object)
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); err != nil || count == 0 {
+			return errors.Join(errors.New("corrupt old message body"), err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatalf("checkpointed read touched compacted body: %v", err)
+	}
+	if selected.Sources != 4 || !reflect.DeepEqual(want, selected.Messages) {
+		t.Fatalf("sources=%d messages_equal=%t", selected.Sources, reflect.DeepEqual(want, selected.Messages))
+	}
+}
+
+func TestMemberExecutionLoadsRetainedSteeringDependency(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	const thread = "retained-steering"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = thread, "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{ID: "cut-user", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "old request"}})
+	appendEntry(Entry{ID: "steering-request", Type: EntrySteeringRequested, RequestKey: "steering-request", RequestFingerprint: "fingerprint", Message: session.Message{Role: session.User, Content: "retain this correction"}})
+	appendEntry(Entry{ID: "steering-applied", Type: EntrySteeringApplied, Payload: json.RawMessage(`{"steering_id":"steering-request"}`)})
+	appendEntry(Entry{ID: "checkpoint", Type: EntryCompaction, Summary: "earlier request summarized", CompactedThroughEntryID: "cut-user", FirstKeptEntryID: "steering-applied"})
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selected.Sources != 4 || !reflect.DeepEqual(want, selected.Messages) {
+		t.Fatalf("sources=%d messages_equal=%t", selected.Sources, reflect.DeepEqual(want, selected.Messages))
+	}
+}
+
+func TestMemberExecutionLoadsCancelledSteeringDependencyAfterCheckpoint(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	const thread = "cancelled-steering"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = thread, "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{ID: "cut-user", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "old request"}})
+	appendEntry(Entry{ID: "steering-request", Type: EntrySteeringRequested, RequestKey: "steering-request", RequestFingerprint: "fingerprint", Message: session.Message{Role: session.User, Content: "pending direction"}})
+	appendEntry(Entry{ID: "tail-user", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "continue"}})
+	appendEntry(Entry{ID: "checkpoint", Type: EntryCompaction, Summary: "prior context", CompactedThroughEntryID: "cut-user", FirstKeptEntryID: "tail-user"})
+	appendEntry(Entry{ID: "steering-cancelled", Type: EntrySteeringCancelled, Payload: json.RawMessage(`{"steering_id":"steering-request","reason":"stopped"}`)})
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, selected.Messages) {
+		t.Fatalf("messages_equal=%t", reflect.DeepEqual(want, selected.Messages))
+	}
+}
+
+func TestMemberExecutionRetainsCheckpointTurnGoalPreparation(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	const thread = "goal-preparation-checkpoint"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		t.Helper()
+		entry.ThreadID = thread
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: entry.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{ID: "goal-start", TurnID: "goal-turn", RunID: "goal-run", Type: EntryTurnMarker, TurnStatus: TurnStarted})
+	appendEntry(Entry{ID: "goal-fact", TurnID: "goal-turn", RunID: "goal-run", Type: EntryGoalContext, Message: session.Message{Role: session.User, Kind: session.MessageKindGoalContext, Content: "finish the current goal"}})
+	appendEntry(Entry{ID: "goal-cut", TurnID: "goal-turn", RunID: "goal-run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "progress"}})
+	appendEntry(Entry{ID: "goal-tail", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "continue"}})
+	appendEntry(Entry{ID: "goal-checkpoint", TurnID: "goal-turn", RunID: "goal-run", Type: EntryCompaction, Summary: "goal progress", CompactedThroughEntryID: "goal-cut", FirstKeptEntryID: "goal-tail", GoalContextBaseline: "finish the current goal"})
+	complete, err := repo.Path(ctx, thread, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(want, selected.Messages) || len(selected.Preparation) != 1 || selected.Preparation[0].ID != "goal-fact" {
+		t.Fatalf("messages_equal=%t preparation=%+v", reflect.DeepEqual(want, selected.Messages), selected.Preparation)
 	}
 }
 

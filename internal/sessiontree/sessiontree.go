@@ -2404,9 +2404,6 @@ func projectCheckpointWithSource(history []session.Message, entry Entry, userSou
 		return nil, fmt.Errorf("%w: compaction %q has inconsistent context baseline", ErrAuthorityCorrupt, entry.ID)
 	}
 	tail := session.CloneMessages(eligible[first:])
-	if err := session.ValidateToolHistory(tail); err != nil {
-		return nil, fmt.Errorf("%w: compaction %q retained history: %v", ErrAuthorityCorrupt, entry.ID, err)
-	}
 	var kept []session.Message
 	seen := map[string]bool{}
 	for _, id := range entry.KeptUserEntryIDs {
@@ -2441,8 +2438,15 @@ func projectCheckpointWithSource(history []session.Message, entry Entry, userSou
 			return nil, fmt.Errorf("%w: compaction %q retained user %q is missing", ErrAuthorityCorrupt, entry.ID, id)
 		}
 	}
+	return checkpointContextMessages(entry, kept, tail)
+}
+
+func checkpointContextMessages(entry Entry, kept, tail []session.Message) ([]session.Message, error) {
+	if err := session.ValidateToolHistory(tail); err != nil {
+		return nil, fmt.Errorf("%w: compaction %q retained history: %v", ErrAuthorityCorrupt, entry.ID, err)
+	}
 	if entry.Summary == "" {
-		return nil, fmt.Errorf("%w: empty summary", ErrAuthorityCorrupt)
+		return nil, fmt.Errorf("%w: compaction %q has an empty summary", ErrAuthorityCorrupt, entry.ID)
 	}
 	summary := compaction.BuildCheckpointMessage(entry.Summary, kept, tail)
 	summary.EntryID, summary.ParentEntryID = entry.ID, entry.ParentID

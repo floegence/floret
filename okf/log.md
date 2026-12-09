@@ -1,5 +1,9 @@
 # Floret OKF Update Log
 
+- 2026-12-08: Bound ordinary checkpointed continuation to the validated
+  checkpoint, retained tail and exact context references; preserve full-path
+  Retry selection without new SQLite schema or transcript state.
+
 - 2026-12-07: Document steering status on reading pages and steering during retry preparation.
 
 - 2026-12-06: Document web search headings on reading pages and sequence previews.

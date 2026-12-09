@@ -9,7 +9,14 @@ timestamp: 2026-07-29T00:00:00Z
 
 # Runtime Layers
 
-Ordinary sends can start from a bounded SQLite member window. The receipt uses the admitted execution identities or confirms the newly queued input. Replays resolve the original request. In one consistent read, the Harness uses the canonical model path, retries and checkpoint reducer to select provider history. It restores surviving external tool results from their exact source before the Engine receives messages. The actor still serves complete browsing views on request. A turn's frozen compatibility key comes from its first explicit turn checkpoint.
+Ordinary sends can start from a bounded SQLite member window. The receipt uses the admitted execution identities or confirms the newly queued input. Replays resolve the original request. In one consistent read, the Harness starts checkpointed continuation at the latest active-path compaction and reads only its retained tail, exact retained-user sources, and narrow preparation dependencies. It restores surviving external tool results from their exact source before the Engine receives messages. Retry still selects and validates its requested earlier path; complete browsing views remain explicit full-history reads. A turn's frozen compatibility key comes from its first explicit turn checkpoint.
+
+Checkpointed continuation reuses the journal's existing model-predecessor links,
+compaction boundary references, and kind index. It adds no transcript copy,
+checkpoint cache, SQLite column, or migration. Compacted-prefix messages are
+represented by the validated checkpoint summary and retained-user references;
+token estimation therefore sees the same provider-visible projection without
+loading or estimating discarded message bodies.
 
 ```text
 host composition root

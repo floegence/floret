@@ -9,6 +9,35 @@ timestamp: 2026-10-20T00:00:00Z
 
 # Fixed-history SQLite mutation
 
+## Checkpoint-bounded provider continuation
+
+An ordinary continuation with a checkpoint reads the newest compaction on the
+active model path, its retained model tail, exact retained-user references, and
+the small preparation facts needed by the Harness. It does not read or estimate
+discarded message bodies before the checkpoint. Retry and explicit historical
+reads retain their selected full-path contract. The existing `model_prev_seq`,
+checkpoint references and `history_kind_entry` index are sufficient; this change
+adds no SQLite schema, migration, transcript projection, or second cache.
+
+The SQLite iterator regression covers checkpoint lookup across a branch, retained
+range traversal, and turn-scoped preparation lookup. The sessiontree differential
+fixtures compare provider messages with the full projection while corrupting an
+unretained pre-checkpoint message body; checkpointed execution still succeeds,
+proving the discarded body is not read. Retained steering and same-turn Goal
+preparation remain available.
+
+Run the focused regressions and long-journal diagnostic with the pinned toolchain:
+
+    floegence-test go test ./internal/sessiontree ./internal/threadsqlite/member -run 'TestMemberExecution|TestMemberCompactionClearsContinuation|TestBranchedAncestryUsesOnlyCanonicalParents|TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail' -count=1
+    floegence-test go test ./internal/sessiontree -run '^$' -bench '^BenchmarkMemberExecutionByJournalDepth/paired$' -benchtime=1x -count=1 -benchmem
+
+One single-sample Apple M5 Pro diagnostic created 500,000 pre-checkpoint
+assistant messages and observed 50k and 500k checkpointed paths at 7.515 ms and
+7.435 ms respectively (p50/p95 were identical because each had one sample).
+This is a bounded-growth smoke check, not a stable speedup claim; there is no
+before measurement and one sample per size. The full repository gate and
+focused correctness assertions remain authoritative.
+
 Goal admission reads the active leaf's canonical Goal sources at each logical
 request. Natural stop additionally reads the selected turn's review metadata;
 when a review or model deletion matters it walks backward to its work boundary

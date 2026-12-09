@@ -787,7 +787,6 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 	})
 	preparedAt := time.Now()
 	var sources int
-	var skippedToolBytes int64
 	failureCode := "snapshot_error"
 	if indexed && reader.SupportsReadingPages() && retrySource == nil && opts.TurnKind == "" {
 		var path sessiontree.ExecutionPath
@@ -796,7 +795,7 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 			failureCode = "context_snapshot_error"
 		}
 		activePath, canonicalContext, history = path.Preparation, path.Context, path.Messages
-		sources, skippedToolBytes = path.Sources, path.SkippedToolBytes
+		sources = path.Sources
 	} else {
 		activePath, err = t.harness.options.Repo.Path(ctx, t.id, "")
 		sources = len(activePath)
@@ -813,7 +812,7 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 		defer cancelPersist()
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, failureCode, engine.FailureOriginStorage)
 	}
-	slog.DebugContext(ctx, "floret execution history prepared", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "compatibility_ms", stateStarted.Sub(lookupStarted).Milliseconds(), "provider_state_ms", preparedAt.Sub(stateStarted).Milliseconds(), "history_ms", time.Since(preparedAt).Milliseconds(), "entry_count", sources, "message_count", len(history), "skipped_tool_bytes", skippedToolBytes)
+	slog.DebugContext(ctx, "floret execution history prepared", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "compatibility_ms", stateStarted.Sub(lookupStarted).Milliseconds(), "provider_state_ms", preparedAt.Sub(stateStarted).Milliseconds(), "history_ms", time.Since(preparedAt).Milliseconds(), "entry_count", sources, "message_count", len(history))
 	historyPath := activePath
 	if retrySource != nil {
 		historyPath, err = t.harness.options.Repo.Path(ctx, t.id, retrySource.ID)

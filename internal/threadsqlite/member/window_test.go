@@ -3,6 +3,7 @@ package member
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -79,6 +80,73 @@ func TestBranchedAncestryUsesOnlyCanonicalParents(t *testing.T) {
 		}
 		if err := journal.VisitPathAfter("right4", 0, func(EntryEvent) error { return nil }); !errors.Is(err, ErrContentIntegrity) {
 			t.Fatalf("invalid depth: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail(t *testing.T) {
+	file := newTestMember(t, "thread", 1)
+	err := file.transaction(t.Context(), func(journal *Journal) error {
+		entries := []EntryEvent{
+			{ID: "root", Depth: 1, Kind: "user_message", ModelInput: true, Turn: "turn-a", Payload: []byte(`{}`)},
+			{ID: "old", ParentID: "root", Depth: 2, Kind: "assistant_message", ModelInput: true, Turn: "turn-a", Payload: []byte(`{}`)},
+			{ID: "compact-left", ParentID: "old", Depth: 3, Kind: "compaction", ModelInput: true, Turn: "turn-a", Payload: []byte(`{}`)},
+			{ID: "tail-left", ParentID: "compact-left", Depth: 4, Kind: "user_message", ModelInput: true, Turn: "turn-b", Payload: []byte(`{}`)},
+		}
+		for number, entry := range entries {
+			entry.Number = int64(number)
+			if _, err := journal.AppendEntry(entry); err != nil {
+				return err
+			}
+		}
+		parent := "tail-left"
+		for index := range 260 {
+			id := fmt.Sprintf("tail-%03d", index)
+			if _, err := journal.AppendEntry(EntryEvent{ID: id, ParentID: parent, Number: int64(len(entries) + index), Depth: int64(5 + index), Kind: "assistant_message", ModelInput: true, Turn: "turn-b", Payload: []byte(`{}`)}); err != nil {
+				return err
+			}
+			parent = id
+		}
+		for index, entry := range []EntryEvent{
+			{ID: "right", ParentID: "root", Depth: 2, Kind: "user_message", ModelInput: true, Turn: "turn-c", Payload: []byte(`{}`)},
+			{ID: "leaf-right", ParentID: "right", Depth: 3, Kind: "assistant_message", ModelInput: true, Turn: "turn-c", Payload: []byte(`{}`)},
+		} {
+			entry.Number = int64(len(entries) + 260 + index)
+			if _, err := journal.AppendEntry(entry); err != nil {
+				return err
+			}
+		}
+		var got []string
+		found, err := journal.VisitModelPathFromLatestCompaction(parent, func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		})
+		if err != nil || !found || len(got) != 262 || got[0] != "compact-left" || got[1] != "tail-left" || got[len(got)-1] != parent {
+			t.Fatalf("checkpointed path=%v, found=%t, err=%v", got, found, err)
+		}
+		got = nil
+		if err := journal.VisitModelPathRange(parent, "old", func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+			return nil
+		}); err != nil || len(got) != 263 || got[0] != "old" || got[len(got)-1] != parent {
+			t.Fatalf("retained range length=%d, err=%v", len(got), err)
+		}
+		got = nil
+		found, err = journal.VisitModelPathFromLatestCompaction("leaf-right", func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		})
+		if err != nil || found || !slices.Equal(got, []string{"root", "right", "leaf-right"}) {
+			t.Fatalf("other branch path=%v, found=%t, err=%v", got, found, err)
+		}
+		latest, found, err := journal.LatestPathEntryOfKindInTurn(parent, "user_message", "turn-b")
+		if err != nil || !found || latest.ID != "tail-left" {
+			t.Fatalf("turn-scoped source=%+v, found=%t, err=%v", latest, found, err)
 		}
 		return nil
 	})
