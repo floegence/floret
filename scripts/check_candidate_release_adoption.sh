@@ -58,6 +58,7 @@ mkdir -p "${GOPATH}" "${GOMODCACHE}" "${GOCACHE}"
 cd "${adoption_root}/consumer"
 go mod init example.com/floret-v7-candidate-adoption
 cp "${repository_root}/scripts/testdata/v7_adoption_test.go" adoption_test.go
+cp "${repository_root}/scripts/testdata/v7_google_interactions_adoption_test.go" google_interactions_adoption_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/compact_ask_user_external_test.go" > compact_ask_user_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/user_input_policy_external_test.go" > user_input_policy_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_message_edit_external_test.go" > thread_message_edit_test.go
