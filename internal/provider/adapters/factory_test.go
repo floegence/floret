@@ -217,27 +217,6 @@ func TestOpenAICompatibleProviderBuiltInReasoningPayloads(t *testing.T) {
 			selection: provider.ReasoningSelection{Level: provider.ReasoningLevelOff},
 			want:      map[string]any{"enable_thinking": false},
 		},
-		{
-			name:      "gemini 3 high",
-			provider:  catalog.ProviderGoogle,
-			model:     "gemini-3.1-pro-preview",
-			selection: provider.ReasoningSelection{Level: provider.ReasoningLevelHigh},
-			want:      map[string]any{"reasoning_effort": "high"},
-		},
-		{
-			name:      "gemini 2.5 flash-lite budget",
-			provider:  catalog.ProviderGoogle,
-			model:     "gemini-2.5-flash-lite",
-			selection: provider.ReasoningSelection{Level: provider.ReasoningLevelDefault, BudgetTokens: 1024},
-			want:      map[string]any{"extra_body": map[string]any{"google": map[string]any{"thinking_config": map[string]any{"thinking_budget": float64(1024)}}}},
-		},
-		{
-			name:      "gemini 2.5 flash-lite off",
-			provider:  catalog.ProviderGoogle,
-			model:     "gemini-2.5-flash-lite",
-			selection: provider.ReasoningSelection{Level: provider.ReasoningLevelOff},
-			want:      map[string]any{"reasoning_effort": "none"},
-		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

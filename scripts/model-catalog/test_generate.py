@@ -45,6 +45,21 @@ class ScopedRefreshTest(unittest.TestCase):
                 expected = override.get('source_checked_at', rules.get('provider_checked_at', {}).get(pid, rules['checked_at']))
                 self.assertEqual(cap['source_checked_at'], expected, pid + '/' + model['id'])
 
+    def test_google_reasoning_uses_native_interactions_levels(self):
+        rules = json.loads((ROOT / 'overrides.json').read_text())
+        data = json.loads((ROOT / 'upstream.json').read_text())
+        result = generator.generate(data, rules)
+        models = {model['id']: model for model in result['providers']['google']}
+        for model_id in ('gemini-3.8-flash', 'gemini-4-neon', 'gemini-2.5-flash-lite'):
+            capability = models[model_id]['reasoning']
+            self.assertEqual(capability['wire_shape'], 'google_interactions_thinking_level', model_id)
+            self.assertNotIn('budget', capability, model_id)
+        flash_lite = models['gemini-2.5-flash-lite']['reasoning']
+        self.assertEqual(flash_lite['kind'], 'effort')
+        self.assertEqual(flash_lite['default_level'], 'off')
+        self.assertTrue(flash_lite['disable_supported'])
+        self.assertEqual(flash_lite['supported_levels'], ['low', 'medium', 'high'])
+
 
 if __name__ == '__main__':
     unittest.main()

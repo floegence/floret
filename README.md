@@ -1778,6 +1778,24 @@ gateway for tools; it is not advertised by the built-in OpenAI Chat transport.
 Hosts own model selection and account access. Catalog refreshes never change
 historical conversation identity or canonical storage.
 
+## Google Gemini Interactions
+
+`provider.NewGoogleInteractions` uses Google's native `POST /v1beta/interactions`
+protocol, not the OpenAI-compatible Chat Completions shim. It sends the Google API
+key header, keeps Google interaction storage disabled, disables request cache
+writes, and preserves signed thought steps in Floret's opaque provider state. The
+native function-call ID is paired with the local tool result before the next
+stateless request; provider-hosted functions are rejected rather than dispatched
+through Floret's local tool runtime. Native Interactions model capabilities drive
+reasoning levels, and unsupported budgets or levels fail before dispatch.
+
+Hosts resolve attachment descriptors under their own authorization and return
+only supported native image/document payloads. Prompt-cache policy is disabled
+for this adapter. Google does not document temperature or top-p on the
+Interactions generation configuration, so this constructor does not expose those
+controls. See the [Interactions API](https://ai.google.dev/api/interactions) and
+[Gemini thinking controls](https://ai.google.dev/gemini-api/docs/thinking).
+
 ## Development
 
 Public API compatibility starts at the published **v7.16.2** release. That

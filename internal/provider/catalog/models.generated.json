@@ -1393,12 +1393,13 @@
         "name": "Gemini 4 Neon",
         "reasoning": {
           "default_level": "high",
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1410,7 +1411,7 @@
             "high",
             "xhigh"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-11-18",
         "status": ""
@@ -1431,12 +1432,13 @@
         "name": "Gemini 4 Hydrogen",
         "reasoning": {
           "default_level": "high",
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1448,7 +1450,7 @@
             "high",
             "xhigh"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-11-12",
         "status": ""
@@ -1468,12 +1470,13 @@
         "max_tokens": 32768,
         "name": "Gemini 4 Carbon",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1484,7 +1487,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-11-10",
         "status": ""
@@ -1504,12 +1507,13 @@
         "max_tokens": 32768,
         "name": "Gemini 4 Argon",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1520,7 +1524,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-10-13",
         "status": ""
@@ -1540,12 +1544,13 @@
         "max_tokens": 65536,
         "name": "Gemini Flash Latest",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1556,7 +1561,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-09-02",
         "status": ""
@@ -1576,12 +1581,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3.8 Flash",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1592,7 +1598,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-09-02",
         "status": ""
@@ -1612,12 +1618,13 @@
         "max_tokens": 65536,
         "name": "Gemini Flash-Lite Latest",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1629,7 +1636,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-07-21",
         "status": ""
@@ -1649,12 +1656,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3.6 Flash",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1666,7 +1674,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-07-21",
         "status": ""
@@ -1686,12 +1694,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3.5 Flash Lite",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1703,7 +1712,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-07-21",
         "status": ""
@@ -1723,12 +1732,13 @@
         "max_tokens": 65536,
         "name": "Gemini Pro Latest",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1739,7 +1749,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-02-19",
         "status": "beta"
@@ -1759,12 +1769,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3.1 Pro Preview Custom Tools",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1775,7 +1786,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-02-19",
         "status": "beta"
@@ -1795,12 +1806,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3.1 Pro Preview",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1811,7 +1823,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-02-19",
         "status": "beta"
@@ -1831,12 +1843,13 @@
         "max_tokens": 65536,
         "name": "Gemini 3 Flash Preview",
         "reasoning": {
-          "fixture": "openai_chat_reasoning_effort",
+          "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -1848,7 +1861,7 @@
             "medium",
             "high"
           ],
-          "wire_shape": "openai_chat_reasoning_effort"
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2025-12-17",
         "status": "beta"
@@ -1868,24 +1881,27 @@
         "max_tokens": 65536,
         "name": "Gemini 2.5 Flash-Lite",
         "reasoning": {
-          "budget": {
-            "max_tokens": 24576,
-            "min_tokens": 512
-          },
-          "budget_shape": "gemini_thinking_budget",
+          "default_enabled": false,
+          "default_level": "off",
           "disable_supported": true,
-          "fixture": "gemini_openai_thinking_budget",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-25",
+          "fixture": "google_interactions_thinking_level",
+          "kind": "effort",
+          "source_checked_at": "2026-12-09",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
+            "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
-          "wire_shape": "gemini_openai_thinking_budget"
+          "supported_levels": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2025-07-22",
         "status": ""

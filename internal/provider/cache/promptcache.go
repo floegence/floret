@@ -64,6 +64,8 @@ const (
 	FragmentAnthropicSystem  = "anthropic.system"
 	FragmentAnthropicMessage = "anthropic.message"
 	FragmentAnthropicTool    = "anthropic.tool"
+	FragmentGoogleMessage    = "google_interactions.message"
+	FragmentGoogleTool       = "google_interactions.tool"
 	FragmentGenericMessage   = "generic.message"
 	FragmentGenericToolset   = "generic.toolset"
 )

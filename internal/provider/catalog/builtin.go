@@ -53,8 +53,8 @@ var providers = []Provider{
 	{
 		ID:             ProviderGoogle,
 		Name:           "Google Gemini",
-		API:            APIOpenAIChat,
-		DefaultBaseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
+		API:            APIGoogleInteractions,
+		DefaultBaseURL: "https://generativelanguage.googleapis.com/v1beta",
 		DefaultModel:   "gemini-3.1-pro-preview",
 		EnvKeys:        []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 	},

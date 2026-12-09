@@ -15,7 +15,7 @@ const Revision = "tool-schema.v1"
 // OrderSchemas changes only local input schema root property member order.
 func OrderSchemas(format string, payload []byte) ([]byte, error) {
 	switch format {
-	case "openai_chat", "openai_responses", "anthropic_messages", "input_json":
+	case "openai_chat", "openai_responses", "anthropic_messages", "google_interactions", "input_json":
 	default:
 		return nil, fmt.Errorf("unsupported tool schema request format %q", format)
 	}
@@ -86,6 +86,11 @@ func OrderTool(format string, raw []byte) ([]byte, error) {
 			return nil, err
 		}
 		return json.Marshal(tool)
+	case "google_interactions":
+		if kind != "function" {
+			return bytes.Clone(raw), nil
+		}
+		key = "parameters"
 	case "anthropic_messages", "input_json":
 		// Provider-native hosted tools have a non-custom type.
 		if kind != "" && kind != "custom" {

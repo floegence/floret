@@ -11,8 +11,10 @@ timestamp: 2026-07-29T00:00:00Z
 
 Implement `provider.Gateway` with explicit Identity, Capabilities, and Stream.
 Keep credentials, base URL, HTTP client, and provider routing in the host. Use
-`provider.NewOpenAICompatible`, `provider.NewDeepSeek`, or `provider.NewAnthropic` when their wire format
-fits.
+`provider.NewOpenAICompatible`, `provider.NewDeepSeek`, `provider.NewAnthropic`,
+or `provider.NewGoogleInteractions` when their native wire format fits. Google
+Gemini uses Interactions rather than the OpenAI-compatible shim; do not silently
+fall back between protocols.
 
 If attachments are expanded, also implement `provider.RequestPreparer` and
 return the exact provider-native prepared fragment. Do not reconstruct missing

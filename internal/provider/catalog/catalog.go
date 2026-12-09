@@ -24,9 +24,10 @@ const (
 )
 
 const (
-	APIOpenAIResponses   = "openai-responses"
-	APIOpenAIChat        = "openai-chat-completions"
-	APIAnthropicMessages = "anthropic-messages"
+	APIOpenAIResponses    = "openai-responses"
+	APIOpenAIChat         = "openai-chat-completions"
+	APIAnthropicMessages  = "anthropic-messages"
+	APIGoogleInteractions = "google-interactions"
 )
 
 type Cost struct {

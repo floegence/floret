@@ -1,6 +1,6 @@
 {
   "checked_at": "2026-11-10",
-  "provider_checked_at": {"google": "2026-11-25", "openai": "2026-11-25"},
+  "provider_checked_at": {"google": "2026-12-09", "openai": "2026-11-25"},
   "exclude_pattern": "realtime|(?:^|-)live(?:-|$)|deep-research|computer-use|safeguard|character",
   "exclude": {
     "openai": [
@@ -45,6 +45,7 @@
     "google": [
       "https://ai.google.dev/gemini-api/docs/openai",
       "https://ai.google.dev/gemini-api/docs/thinking",
+      "https://ai.google.dev/api/interactions",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
@@ -86,6 +87,15 @@
     ]
   },
   "models": {
+    "google/gemini-2.5-flash-lite": {
+      "reasoning": {
+        "kind": "effort",
+        "supported_levels": ["low", "medium", "high"],
+        "default_level": "off",
+        "default_enabled": false,
+        "disable_supported": true
+      }
+    },
     "google/gemini-4-neon": {"reasoning": {"default_level": "high"}},
     "google/gemini-4-hydrogen": {"reasoning": {"default_level": "high"}},
     "anthropic/claude-haiku-5-5": {

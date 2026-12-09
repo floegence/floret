@@ -48,10 +48,16 @@ def reasoning(pid, model, rules):
         cap['budget'] = {k + '_tokens': budget[k] for k in ['min', 'max'] if k in budget}
     elif 'toggle' in types and not effort:
         cap['kind'] = 'toggle'
-    if pid in ['openai', 'google', 'groq', 'xai']:
+    if pid == 'google':
+        cap['wire_shape'] = 'google_interactions_thinking_level'
+        cap.pop('disable_supported', None)
+        cap.pop('budget', None)
+        if effort:
+            cap.update(kind='effort', supported_levels=[level for level in levels if level != 'off'])
+        else:
+            cap.update(kind='always_on', supported_levels=[])
+    elif pid in ['openai', 'groq', 'xai']:
         cap['wire_shape'] = 'openai_chat_reasoning_effort'
-        if pid == 'google' and budget is not None:
-            cap.update(wire_shape='gemini_openai_thinking_budget', budget_shape='gemini_thinking_budget')
     elif pid == 'anthropic':
         cap['wire_shape'] = 'anthropic_output_config_effort' if effort else 'anthropic_thinking_budget_tokens'
         if budget is not None:

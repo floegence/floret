@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Route built-in Google Gemini gateways through the native Interactions API.
+  Disable Google-side interaction and prompt-cache writes, preserve signed thought
+  history in opaque Floret state, and bind native function-call IDs through the
+  existing local tool runtime.
+
 ## v7.159.1
 
 - Admit idle steering from the current thread window and dispatch to the provider independently of complete presentation history. Repeated requests retain the original execution identity.

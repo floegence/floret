@@ -1,5 +1,9 @@
 # Floret OKF Update Log
 
+- 2026-12-09: Route Google Gemini through native Interactions with stateless
+  signed-history replay, local function-call binding, and model-native reasoning
+  controls; see [provider](api/provider.md).
+
 - 2026-12-08: Bound ordinary checkpointed continuation to the validated
   checkpoint, retained tail and exact context references; preserve full-path
   Retry selection without new SQLite schema or transcript state.

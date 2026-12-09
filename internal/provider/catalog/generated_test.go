@@ -99,3 +99,25 @@ func TestGemini4ForegroundCapabilities(t *testing.T) {
 		}
 	}
 }
+
+func TestGoogleCatalogReasoningMatchesInteractionsControls(t *testing.T) {
+	for _, test := range []struct {
+		model, kind  string
+		defaultLevel provider.ReasoningLevel
+		levels       []provider.ReasoningLevel
+		disable      bool
+	}{
+		{"gemini-3.8-flash", provider.ReasoningKindEffort, "", []provider.ReasoningLevel{"low", "medium", "high"}, false},
+		{"gemini-4-neon", provider.ReasoningKindEffort, "high", []provider.ReasoningLevel{"low", "medium", "high", "xhigh"}, false},
+		{"gemini-2.5-flash-lite", provider.ReasoningKindEffort, provider.ReasoningLevelOff, []provider.ReasoningLevel{"low", "medium", "high"}, true},
+	} {
+		model, ok := FindModel(ProviderGoogle, test.model)
+		if !ok {
+			t.Fatalf("Google model %q missing", test.model)
+		}
+		capability := model.Reasoning
+		if capability.WireShape != "google_interactions_thinking_level" || capability.Kind != test.kind || capability.DefaultLevel != test.defaultLevel || capability.DisableSupported != test.disable || !slices.Equal(capability.SupportedLevels, test.levels) || capability.SupportsBudget() {
+			t.Errorf("Google model %s native reasoning = %#v", test.model, capability)
+		}
+	}
+}

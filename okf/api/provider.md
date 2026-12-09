@@ -38,9 +38,27 @@ Evidence: [projection and estimation](../../runtime/model_gateway_provider.go),
 [boundary tests](../../runtime/reasoning_history_test.go), and
 [tool, fork, and restart tests](../../runtime/thread_tool_history_test.go).
 
-Official OpenAI-compatible, DeepSeek Responses, and Anthropic adapters implement the same Gateway
-interface. Credentials, base URLs, and transport clients belong to adapter
-construction in the host, never to `config.AgentConfig` or durable state.
+Official OpenAI-compatible, DeepSeek Responses, Anthropic Messages, and Google
+Interactions adapters implement the same Gateway interface. Credentials, base
+URLs, and transport clients belong to adapter construction in the host, never to
+`config.AgentConfig` or durable state.
+
+`provider.NewGoogleInteractions` is the native Google Gemini transport. It uses
+`POST /v1beta/interactions`, `x-goog-api-key`, `store: false`, and request
+`cache_control: {mode: "off"}`. Signed thought steps and native function-call
+records are kept in Floret's opaque provider state; Google-side interaction IDs
+are not used for continuation. Local function calls retain their native call ID
+through `function_result.call_id`, while provider-hosted tools fail explicitly
+instead of entering the local runtime. The adapter translates model reasoning
+levels to `generation_config.thinking_level` and rejects unsupported budgets or
+levels. Attachments are resolved through the host authorization callback only
+during preparation. Prompt-cache hints are disabled, and server-only sampling
+controls that the Interactions API does not document are not exposed.
+
+The provider identity and native state compatibility key fence endpoint, model,
+and account changes. No fallback to OpenAI-compatible Chat Completions occurs.
+See the [official Interactions API](https://ai.google.dev/api/interactions) and
+[thinking controls](https://ai.google.dev/gemini-api/docs/thinking).
 
 A gateway declaring expanded attachment payloads must also implement
 `provider.RequestPreparer`. Missing, malformed, or adapter-incompatible

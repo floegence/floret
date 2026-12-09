@@ -26,6 +26,15 @@ func TestCatalogContainsFlowerProvidersAndPiStyleMetadata(t *testing.T) {
 	}
 }
 
+func TestGoogleUsesNativeInteractionsCatalogRoute(t *testing.T) {
+	if got := APIKind(ProviderGoogle); got != APIGoogleInteractions {
+		t.Fatalf("Google API kind = %q, want %q", got, APIGoogleInteractions)
+	}
+	if got := DefaultBaseURL(ProviderGoogle); got != "https://generativelanguage.googleapis.com/v1beta" {
+		t.Fatalf("Google base URL = %q", got)
+	}
+}
+
 func TestReasoningCapabilitiesHaveOfficialProvenance(t *testing.T) {
 	for _, p := range Providers() {
 		for _, model := range p.Models {

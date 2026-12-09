@@ -49,6 +49,33 @@ type AnthropicOptions struct {
 	Capabilities          Capabilities
 }
 
+// GoogleInteractionsOptions configures the native Gemini Interactions API.
+// BaseURL is the Google Generative Language API root, normally ending in
+// /v1beta; requests are sent to BaseURL/interactions without storing
+// interactions or writing prompt-cache entries.
+type GoogleInteractionsOptions struct {
+	// ResolveAttachment resolves authorized content during preparation, never replay.
+	ResolveAttachment     func(context.Context, Attachment) (GoogleInteractionsAttachment, error)
+	MaxRequestBytes       int64
+	Model                 string
+	BaseURL               string
+	APIKey                string
+	StateCompatibilityKey string
+	HTTPClient            *http.Client
+	Capabilities          Capabilities
+}
+
+// GoogleInteractionsAttachment is authorized model content. Kind is image,
+// document, or text. Images and documents accept Data or URI; text uses Text.
+// Content sources are mutually exclusive.
+type GoogleInteractionsAttachment struct {
+	Kind     string
+	MIMEType string
+	Data     []byte
+	URI      string
+	Text     string
+}
+
 // AnthropicAttachment is authorized model content. Kind is image, document, or
 // text. Images accept Data or URL, documents accept Data, and text uses Text
 // for an explicit host manifest. Content sources are mutually exclusive.
@@ -125,6 +152,93 @@ func NewAnthropic(options AnthropicOptions) (Gateway, error) {
 		}
 	}
 	return &officialGateway{identity: identity, capabilities: capabilities, cacheRetention: cache.RetentionShort, transport: transport}, nil
+}
+
+// NewGoogleInteractions constructs a stateless native Google Gemini
+// Interactions gateway. Google-side interaction storage stays disabled;
+// canonical provider history and signed thought steps are retained in Floret's
+// opaque provider state.
+func NewGoogleInteractions(options GoogleInteractionsOptions) (Gateway, error) {
+	baseURL := strings.TrimRight(strings.TrimSpace(options.BaseURL), "/")
+	if baseURL == "" {
+		baseURL = catalog.DefaultBaseURL(catalog.ProviderGoogle)
+	}
+	if options.Capabilities.Reasoning == "" {
+		if model, ok := catalog.FindModel(catalog.ProviderGoogle, strings.TrimSpace(options.Model)); ok {
+			options.Capabilities = Capabilities{
+				Reasoning: ReasoningSupported, ReasoningCapability: configbridge.PublicReasoningCapability(model.Reasoning),
+				AttachmentPayload: AttachmentDescriptors,
+			}
+		}
+	}
+	identity, capabilities, baseURL, apiKey, err := validateOfficialOptions(
+		catalog.ProviderGoogle, options.Model, baseURL, options.APIKey,
+		options.StateCompatibilityKey, options.Capabilities,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("Google Interactions gateway: %w", err)
+	}
+	if options.MaxRequestBytes < 0 {
+		return nil, errors.New("negative Google Interactions request byte limit")
+	}
+	capabilities = googleInteractionsCapabilities(capabilities)
+	model, _ := catalog.FindModel(identity.Provider, identity.Model)
+	model.Reasoning = configbridge.ReasoningCapability(capabilities.ReasoningCapability)
+	model.Reasoning.WireShape = "google_interactions_thinking_level"
+	transport := adapters.GoogleInteractionsProvider{
+		Endpoint: baseURL + "/interactions", APIKey: apiKey, Model: identity.Model, CostModel: model,
+		HTTPClient: options.HTTPClient, StateIdentity: identity.StateCompatibilityKey,
+		MaxRequestBytes: options.MaxRequestBytes,
+	}
+	if options.ResolveAttachment != nil {
+		capabilities.AttachmentPayload = AttachmentExpanded
+		transport.ResolveAttachment = func(ctx context.Context, a session.MessageAttachment) (adapters.GoogleInteractionAttachment, error) {
+			attachment := Attachment{ResourceRef: a.ResourceRef, Name: a.Name, MIMEType: a.MIMEType, SizeBytes: a.SizeBytes}
+			if a.TextStats != nil {
+				attachment.TextStats = &AttachmentTextStats{UnicodeCodePointCount: a.TextStats.UnicodeCodePointCount, LogicalLineCount: a.TextStats.LogicalLineCount}
+			}
+			resolved, err := options.ResolveAttachment(ctx, attachment)
+			return adapters.GoogleInteractionAttachment{Kind: resolved.Kind, MIMEType: resolved.MIMEType, Data: resolved.Data, URI: resolved.URI, Text: resolved.Text}, err
+		}
+	}
+	return &officialGateway{
+		identity: identity, capabilities: capabilities, transport: transport,
+	}, nil
+}
+
+func googleInteractionsCapabilities(capabilities Capabilities) Capabilities {
+	if capabilities.Reasoning != ReasoningSupported {
+		return capabilities
+	}
+	reasoning := capabilities.ReasoningCapability
+	switch reasoning.Kind {
+	case config.ReasoningKindBudget, config.ReasoningKindToggle, config.ReasoningKindToggleBudget:
+		reasoning.Kind = config.ReasoningKindAlwaysOn
+		reasoning.Budget = config.ReasoningBudget{}
+		reasoning.SupportedLevels = nil
+		reasoning.DefaultLevel = ""
+		reasoning.DefaultEnabled = nil
+		reasoning.DisableSupported = false
+	case config.ReasoningKindEffortBudget:
+		reasoning.Kind = config.ReasoningKindEffort
+		reasoning.Budget = config.ReasoningBudget{}
+	case config.ReasoningKindAlwaysOn:
+		reasoning.DisableSupported = false
+	}
+	if reasoning.Kind != config.ReasoningKindAlwaysOn {
+		levels := make([]config.ReasoningLevel, 0, len(reasoning.SupportedLevels))
+		for _, level := range reasoning.SupportedLevels {
+			if config.NormalizeReasoningSelection(config.ReasoningSelection{Level: level}).Level != config.ReasoningLevelOff {
+				levels = append(levels, level)
+			}
+		}
+		reasoning.SupportedLevels = levels
+		if reasoning.DefaultLevel != config.ReasoningLevelOff {
+			reasoning.DisableSupported = false
+		}
+	}
+	capabilities.ReasoningCapability = reasoning
+	return capabilities
 }
 
 func validateOfficialOptions(providerName, model, baseURL, apiKey, stateKey string, capabilities Capabilities) (Identity, Capabilities, string, string, error) {

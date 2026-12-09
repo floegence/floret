@@ -17,9 +17,6 @@ func TestGeneratedModelReasoningRequests(t *testing.T) {
 	}{
 		{catalog.ProviderOpenAI, "gpt-6-astra", provider.ReasoningLevelMax, "max"},
 		{catalog.ProviderOpenAI, "gpt-5.6-sol", provider.ReasoningLevelOff, "none"},
-		{catalog.ProviderGoogle, "gemini-3.8-flash", provider.ReasoningLevelLow, "low"},
-		{catalog.ProviderGoogle, "gemini-4-argon", provider.ReasoningLevelMedium, "medium"},
-		{catalog.ProviderGoogle, "gemini-4-carbon", provider.ReasoningLevelHigh, "high"},
 		{catalog.ProviderMoonshot, "kimi-k3", provider.ReasoningLevelMax, "max"},
 		{catalog.ProviderMoonshot, "kimi-k3.1-pro", provider.ReasoningLevelHigh, "high"},
 		{catalog.ProviderMoonshot, "kimi-k3.1-pro-highspeed", provider.ReasoningLevelLow, "low"},

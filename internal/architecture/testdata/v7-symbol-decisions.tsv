@@ -1,4 +1,7 @@
 symbol	decision	v7 boundary	reason
+provider.GoogleInteractionsOptions	add	provider.NewGoogleInteractions	Google native endpoint, credentials, account identity and authorized attachment resolution are host construction inputs
+provider.GoogleInteractionsAttachment	add	GoogleInteractionsOptions.ResolveAttachment	return only host-authorized Google-native media content during request preparation
+provider.NewGoogleInteractions	add	provider.Gateway	use Google Interactions protocol with native call identity and stateless signed history; never fallback to Chat Completions
 tools.SubAgentOperationStatus	add	tools.SubAgentOperationActivityPayload.Action	Flower needs metadata-only checks distinct from full-result inspection; existing actions remain unchanged
 runtime.Command	remove	ThreadService typed methods	generic commands create a second protocol
 runtime.AcceptedReceipt	remove	ThreadView	command return values are complete current views
