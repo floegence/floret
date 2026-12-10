@@ -54,7 +54,7 @@ func maintenanceFixture(t *testing.T) (string, identity.ThreadID, identity.TurnI
 	}
 	queued := QueuedInput{ID: "queue:pending", RequestKey: "pending", Input: UserInput{Text: "queued input"}, CreatedAt: time.Now().UTC()}
 	fingerprint, _ = stableFingerprint(queued.Input)
-	if err = service.(*threadRuntimeService).appendQueueFact(t.Context(), view.ThreadID, sessiontree.EntryQueueAdded, queued.ID, queued.RequestKey, fingerprint, queued); err != nil {
+	if err = service.(*threadRuntimeService).appendQueueFact(t.Context(), view.ThreadID, sessiontree.EntryQueueAdded, queued.ID, queued.RequestKey, fingerprint, queued, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err = host.Shutdown(context.Background()); err != nil {

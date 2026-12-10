@@ -722,6 +722,8 @@ func TestSummaryWriterPromptContract(t *testing.T) {
 		"previous summary",
 		"Do not continue the conversation",
 		"answer questions in the transcript",
+		"Preserve whether instructions came from a parent agent or the direct user",
+		"never attribute parent-agent messages to the user",
 		"key files, commands, errors, risks",
 		"concrete next steps",
 	} {

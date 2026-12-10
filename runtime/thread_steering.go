@@ -86,14 +86,24 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 	if err != nil {
 		return ThreadView{}, err
 	}
+	if guard != nil {
+		guard.userMessageOrigin = sessiontree.SubAgentUserMessageOriginInput
+	}
 	if _, err := service.ensureThread(ctx, in.ThreadID); err != nil {
 		return ThreadView{}, err
+	}
+	messageOrigin := userMessageOriginFromGuard(guard)
+	if messageOrigin == "" && queued != nil {
+		messageOrigin, err = service.queuedUserMessageOrigin(ctx, in.ThreadID, queued.QueueItemID)
+		if err != nil {
+			return ThreadView{}, err
+		}
 	}
 	actor := service.runtime(in.ThreadID)
 	if err := service.prepareAdmission(ctx, in.ThreadID, actor, mode); err != nil {
 		return ThreadView{}, err
 	}
-	fingerprint, err := stableFingerprint(input)
+	fingerprint, err := stableUserInputFingerprint(input, messageOrigin)
 	if queued != nil {
 		fingerprint, err = stableFingerprint(*queued)
 	}
@@ -184,7 +194,8 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			}
 			now := time.Now().UTC()
 			request := sessiontree.Entry{ID: "steer:" + key, Type: sessiontree.EntrySteeringRequested, ThreadID: in.ThreadID.String(), TurnID: actor.state.turnID.String(), RunID: actor.state.runID.String(), RequestKey: key, RequestFingerprint: fingerprint, CreatedAt: now,
-				Message: session.Message{Role: session.User, Content: input.Text, Attachments: sessionMessageAttachments(input.Attachments), References: sessionMessageReferences(input.References), Context: sessionMessageContext(input.Context), ModelContextSnapshot: sessionModelContext(input.ModelContextSnapshot)}}
+				Metadata: subAgentUserMessageMetadata(messageOrigin),
+				Message:  session.Message{Role: session.User, Content: input.Text, Attachments: sessionMessageAttachments(input.Attachments), References: sessionMessageReferences(input.References), Context: sessionMessageContext(input.Context), ModelContextSnapshot: sessionModelContext(input.ModelContextSnapshot)}}
 			entries = append(entries, request)
 			if err := service.appendRuntimeFactsError(ctx, in.ThreadID, entries); err != nil {
 				return err

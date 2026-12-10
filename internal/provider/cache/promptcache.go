@@ -24,7 +24,8 @@ import (
 
 const (
 	Version                   = "cache.v1"
-	ContextProjectionRevision = "provider-context.v13"
+	ContextProjectionRevision = "provider-context.v14"
+	contextProjectionV13      = "provider-context.v13"
 	contextProjectionV12      = "provider-context.v12"
 	contextProjectionV11      = "provider-context.v11"
 	contextProjectionV10      = "provider-context.v10"
@@ -1044,6 +1045,10 @@ func ValidateCanonicalLineage(ctx context.Context, store Store, promptScopeID st
 		return nil
 	}
 	if previous.ContextProjectionRevision != plan.ContextProjectionRevision {
+		if previous.ContextProjectionRevision == contextProjectionV13 && plan.ContextProjectionRevision == ContextProjectionRevision {
+			plan.CanonicalLineageReset = !MatchesCanonicalHistoryPrefix(previous, history)
+			return nil
+		}
 		if previous.ContextProjectionRevision == contextProjectionV12 && plan.ContextProjectionRevision == ContextProjectionRevision {
 			// Two released writers called their projection v12. Trust only a full
 			// prefix match, never a version number or a tool name alone.

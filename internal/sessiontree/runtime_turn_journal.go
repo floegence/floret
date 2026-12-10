@@ -29,6 +29,7 @@ func (r *MemoryRepo) AcceptTurn(_ context.Context, req AcceptTurnRequest) (Accep
 	req.RequestFingerprint = strings.TrimSpace(req.RequestFingerprint)
 	req.RetrySourceTurnID = strings.TrimSpace(req.RetrySourceTurnID)
 	req.RetrySourceEntryID = strings.TrimSpace(req.RetrySourceEntryID)
+	req.UserMessageOrigin = strings.TrimSpace(req.UserMessageOrigin)
 	req.PromotedQueueID = strings.TrimSpace(req.PromotedQueueID)
 	req.PromotionRequestKey = strings.TrimSpace(req.PromotionRequestKey)
 	req.PromotionRequestFingerprint = strings.TrimSpace(req.PromotionRequestFingerprint)
@@ -169,6 +170,9 @@ func (r *MemoryRepo) acceptTurnLocked(req AcceptTurnRequest) (AcceptTurnResult, 
 			ID: userID, ThreadID: meta.ID, ParentID: started.ID, Type: EntryUserMessage, TurnID: req.TurnID, RunID: req.RunID,
 			RequestKey: req.LogicalRequestID, RequestFingerprint: req.InputRequestFingerprint, CreatedAt: now, Message: session.CloneMessage(req.Input),
 		}
+		if req.UserMessageOrigin != "" {
+			user.Metadata = map[string]string{SubAgentUserMessageOriginMetadataKey: req.UserMessageOrigin}
+		}
 		user.Raw = rawForEntry(user)
 		user.RawHash = stableHash(user.Raw)
 		r.appendIndexedEntriesLocked(meta.ID, user)
@@ -209,7 +213,7 @@ func (r *MemoryRepo) replayRuntimeTurnAcceptanceLocked(req AcceptTurnRequest, st
 				return AcceptTurnResult{}, err
 			}
 		}
-		if !found || user.ParentID != started.ID || user.RequestFingerprint != req.InputRequestFingerprint || !sameCanonicalUserInput(user.Message, req.Input) {
+		if !found || user.ParentID != started.ID || user.RequestFingerprint != req.InputRequestFingerprint || !sameCanonicalUserInput(user.Message, req.Input) || user.Metadata[SubAgentUserMessageOriginMetadataKey] != req.UserMessageOrigin {
 			return AcceptTurnResult{}, ErrAuthorityCorrupt
 		}
 		result.UserMessage = cloneEntry(user)

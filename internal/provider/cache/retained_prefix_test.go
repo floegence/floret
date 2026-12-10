@@ -61,3 +61,38 @@ func TestRetainedPrefixUpgradeRequiresExactHistory(t *testing.T) {
 		})
 	}
 }
+
+func TestParentMessageProjectionRevisionRetainsOnlyUnchangedHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		changeText bool
+		wantReset  bool
+	}{
+		{name: "unchanged history"},
+		{name: "parent attribution changed", changeText: true, wantReset: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := NewMemoryStore()
+			history := []session.Message{{Role: session.User, Content: "parent task", EntryID: "mission"}}
+			old := lineagePlan("test", "model", "ns", "old-render")
+			old.ContextProjectionRevision = contextProjectionV13
+			if err := ValidateCanonicalLineage(t.Context(), store, "scope", &old, "", nil, nil, nil, history, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := RecordRequest(t.Context(), store, PromptScopeRef{PromptScopeID: "scope", RunID: "old"}, 1, "test", "model", CachePolicy{}, old); err != nil {
+				t.Fatal(err)
+			}
+			nextHistory := append([]session.Message(nil), history...)
+			if tc.changeText {
+				nextHistory[0].Content = "This task was delegated by your parent agent.\n\nparent task"
+			}
+			next := lineagePlan("test", "model", "ns", "new-render")
+			if err := ValidateCanonicalLineage(t.Context(), store, "scope", &next, "", nil, nil, nil, nextHistory, nil); err != nil {
+				t.Fatal(err)
+			}
+			if next.CanonicalLineageReset != tc.wantReset || next.ContextProjectionRevision != ContextProjectionRevision {
+				t.Fatalf("lineage reset=%v revision=%q, want reset=%v revision=%q", next.CanonicalLineageReset, next.ContextProjectionRevision, tc.wantReset, ContextProjectionRevision)
+			}
+		})
+	}
+}

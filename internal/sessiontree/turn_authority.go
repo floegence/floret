@@ -65,6 +65,7 @@ type AcceptTurnRequest struct {
 	RunID                       string
 	LogicalRequestID            string
 	Input                       session.Message
+	UserMessageOrigin           string
 	RetrySourceTurnID           string
 	RetrySourceEntryID          string
 	PromotedQueueID             string
@@ -183,6 +184,9 @@ func validateAcceptTurnRequest(req AcceptTurnRequest, validateAttachments func([
 	if err := ValidateAcceptTurnRequestEnvelope(req); err != nil {
 		return err
 	}
+	if req.UserMessageOrigin != "" && req.UserMessageOrigin != SubAgentUserMessageOriginDelegatedMission && req.UserMessageOrigin != SubAgentUserMessageOriginInput {
+		return ErrRequestConflict
+	}
 	if req.EditSourceEntryID != "" && (req.TurnKind != "" || req.RetrySourceEntryID != "" || req.PromotedQueueID != "") {
 		return ErrRequestConflict
 	}
@@ -196,7 +200,7 @@ func validateAcceptTurnRequest(req AcceptTurnRequest, validateAttachments func([
 		if req.RetrySourceTurnID == req.TurnID || req.TurnKind == TurnKindGoalContinuation && !req.ContinueGoal && req.RetrySourceTurnID == "" {
 			return ErrAuthorityCorrupt
 		}
-		if (req.TurnKind == TurnKindContextCompaction && (req.RetrySourceTurnID != "" || req.RetrySourceEntryID != "")) || (req.RetrySourceTurnID == "") != (req.RetrySourceEntryID == "") || req.PromotedQueueID != "" || req.Input.Role != "" || req.Input.Content != "" || len(req.Input.Attachments) != 0 || len(req.Input.References) != 0 || len(req.Input.Context) != 0 {
+		if (req.TurnKind == TurnKindContextCompaction && (req.RetrySourceTurnID != "" || req.RetrySourceEntryID != "")) || (req.RetrySourceTurnID == "") != (req.RetrySourceEntryID == "") || req.PromotedQueueID != "" || req.Input.Role != "" || req.Input.Content != "" || len(req.Input.Attachments) != 0 || len(req.Input.References) != 0 || len(req.Input.Context) != 0 || req.UserMessageOrigin != "" {
 			return errors.New("typed turn has invalid user input, queue promotion, or retry source")
 		}
 		return nil
@@ -226,7 +230,7 @@ func validateAcceptTurnRequest(req AcceptTurnRequest, validateAttachments func([
 		if retryTurnID == strings.TrimSpace(req.TurnID) {
 			return errors.New("retry source turn must differ from retry turn")
 		}
-		if req.Input.Role != "" || strings.TrimSpace(req.Input.Content) != "" || len(req.Input.Attachments) != 0 || len(req.Input.References) != 0 || len(req.Input.Context) != 0 {
+		if req.Input.Role != "" || strings.TrimSpace(req.Input.Content) != "" || len(req.Input.Attachments) != 0 || len(req.Input.References) != 0 || len(req.Input.Context) != 0 || req.UserMessageOrigin != "" {
 			return errors.New("retry acceptance cannot contain a replacement user message")
 		}
 	}
@@ -259,6 +263,7 @@ func TurnAcceptanceRequestFingerprint(req AcceptTurnRequest) (string, error) {
 		RunID                       string           `json:"run_id"`
 		LogicalRequestID            string           `json:"logical_request_id,omitempty"`
 		Input                       session.Message  `json:"input"`
+		UserMessageOrigin           string           `json:"user_message_origin,omitempty"`
 		RetrySourceTurnID           string           `json:"retry_source_turn_id,omitempty"`
 		RetrySourceEntryID          string           `json:"retry_source_entry_id,omitempty"`
 		PromotedQueueID             string           `json:"promoted_queue_id,omitempty"`
@@ -268,7 +273,7 @@ func TurnAcceptanceRequestFingerprint(req AcceptTurnRequest) (string, error) {
 	}{
 		EditSourceEntryID: req.EditSourceEntryID, EditExpectedInput: editExpected,
 		TurnKind: req.TurnKind, ContinueGoal: req.ContinueGoal, ThreadID: strings.TrimSpace(req.ThreadID), TurnID: strings.TrimSpace(req.TurnID), RunID: strings.TrimSpace(req.RunID),
-		LogicalRequestID: strings.TrimSpace(req.LogicalRequestID), Input: session.CloneMessage(req.Input),
+		LogicalRequestID: strings.TrimSpace(req.LogicalRequestID), Input: session.CloneMessage(req.Input), UserMessageOrigin: strings.TrimSpace(req.UserMessageOrigin),
 		RetrySourceTurnID: strings.TrimSpace(req.RetrySourceTurnID), RetrySourceEntryID: strings.TrimSpace(req.RetrySourceEntryID),
 		PromotedQueueID: strings.TrimSpace(req.PromotedQueueID), PromotionRequestKey: strings.TrimSpace(req.PromotionRequestKey),
 		PromotionRequestFingerprint: strings.TrimSpace(req.PromotionRequestFingerprint), InputRequestFingerprint: strings.TrimSpace(req.InputRequestFingerprint),

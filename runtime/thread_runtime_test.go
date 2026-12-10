@@ -3766,7 +3766,7 @@ func TestThreadServiceRestartHydratesAcceptedTurnAndDurableQueue(t *testing.T) {
 	}
 	queued := QueuedInput{ID: "queue:queue-restart", RequestKey: "queue-restart", Input: UserInput{Text: "queued"}, CreatedAt: time.Now().UTC()}
 	queueFingerprint, _ := stableFingerprint(queued.Input)
-	if err := firstService.appendQueueFact(t.Context(), created.ThreadID, sessiontree.EntryQueueAdded, queued.ID, queued.RequestKey, queueFingerprint, queued); err != nil {
+	if err := firstService.appendQueueFact(t.Context(), created.ThreadID, sessiontree.EntryQueueAdded, queued.ID, queued.RequestKey, queueFingerprint, queued, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := firstHost.Shutdown(context.Background()); err != nil {

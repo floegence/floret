@@ -243,7 +243,7 @@ func (repo *BackendRepo) AcceptTurn(ctx context.Context, req AcceptTurnRequest) 
 			return AcceptTurnResult{}, err
 		}
 	}
-	for _, field := range []*string{&req.ThreadID, &req.TurnID, &req.RunID, &req.LogicalRequestID, &req.RequestFingerprint, &req.RetrySourceTurnID, &req.RetrySourceEntryID, &req.PromotedQueueID, &req.PromotionRequestKey, &req.PromotionRequestFingerprint, &req.InputRequestFingerprint} {
+	for _, field := range []*string{&req.ThreadID, &req.TurnID, &req.RunID, &req.LogicalRequestID, &req.RequestFingerprint, &req.RetrySourceTurnID, &req.RetrySourceEntryID, &req.PromotedQueueID, &req.PromotionRequestKey, &req.PromotionRequestFingerprint, &req.InputRequestFingerprint, &req.UserMessageOrigin} {
 		*field = strings.TrimSpace(*field)
 	}
 	var result AcceptTurnResult
@@ -260,7 +260,7 @@ func (mutation *canonicalJournalMutation) acceptTurn(req AcceptTurnRequest, resu
 	if err := ValidateAcceptTurnRequest(req); err != nil {
 		return err
 	}
-	for _, field := range []*string{&req.ThreadID, &req.TurnID, &req.RunID, &req.LogicalRequestID, &req.RequestFingerprint, &req.RetrySourceTurnID, &req.RetrySourceEntryID, &req.PromotedQueueID, &req.PromotionRequestKey, &req.PromotionRequestFingerprint, &req.InputRequestFingerprint} {
+	for _, field := range []*string{&req.ThreadID, &req.TurnID, &req.RunID, &req.LogicalRequestID, &req.RequestFingerprint, &req.RetrySourceTurnID, &req.RetrySourceEntryID, &req.PromotedQueueID, &req.PromotionRequestKey, &req.PromotionRequestFingerprint, &req.InputRequestFingerprint, &req.UserMessageOrigin} {
 		*field = strings.TrimSpace(*field)
 	}
 	ctx := mutation.ctx
@@ -279,7 +279,7 @@ func (mutation *canonicalJournalMutation) acceptTurn(req AcceptTurnRequest, resu
 		if err != nil {
 			return err
 		}
-		if req.RetrySourceEntryID == "" && req.TurnKind == "" && (result.UserMessage.RequestFingerprint != req.InputRequestFingerprint || !sameCanonicalUserInput(result.UserMessage.Message, req.Input)) {
+		if req.RetrySourceEntryID == "" && req.TurnKind == "" && (result.UserMessage.RequestFingerprint != req.InputRequestFingerprint || !sameCanonicalUserInput(result.UserMessage.Message, req.Input) || result.UserMessage.Metadata[SubAgentUserMessageOriginMetadataKey] != req.UserMessageOrigin) {
 			return ErrAuthorityCorrupt
 		}
 		if result.Terminal != nil {
@@ -386,7 +386,11 @@ func (mutation *canonicalJournalMutation) acceptTurn(req AcceptTurnRequest, resu
 	}
 	*result = AcceptTurnResult{TurnStarted: cloneEntry(started), BaseLeafID: base}
 	if req.RetrySourceEntryID == "" && req.TurnKind == "" {
-		user, err := mutation.append(Entry{ID: runtimeUserEntryID(req.LogicalRequestID), ThreadID: req.ThreadID, Type: EntryUserMessage, TurnID: req.TurnID, RunID: req.RunID, RequestKey: req.LogicalRequestID, RequestFingerprint: req.InputRequestFingerprint, CreatedAt: now, Message: session.CloneMessage(req.Input)}, AppendOptions{})
+		metadata := map[string]string(nil)
+		if req.UserMessageOrigin != "" {
+			metadata = map[string]string{SubAgentUserMessageOriginMetadataKey: req.UserMessageOrigin}
+		}
+		user, err := mutation.append(Entry{ID: runtimeUserEntryID(req.LogicalRequestID), ThreadID: req.ThreadID, Type: EntryUserMessage, TurnID: req.TurnID, RunID: req.RunID, RequestKey: req.LogicalRequestID, RequestFingerprint: req.InputRequestFingerprint, CreatedAt: now, Metadata: metadata, Message: session.CloneMessage(req.Input)}, AppendOptions{})
 		if err != nil {
 			return err
 		}

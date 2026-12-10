@@ -1487,6 +1487,9 @@ func (service *threadRuntimeService) sendCommand(ctx context.Context, in SendInp
 	if err != nil {
 		return ThreadView{}, err
 	}
+	if guard != nil {
+		guard.userMessageOrigin = sessiontree.SubAgentUserMessageOriginDelegatedMission
+	}
 	return service.sendResult(ctx, in.ThreadID, in.Input, supplemental, key, mode, guard)
 }
 
@@ -1641,7 +1644,7 @@ func (service *threadRuntimeService) reorderQueueCommand(ctx context.Context, in
 		if len(byID) != 0 {
 			return ErrRequestConflict
 		}
-		if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueReordered, "queue-reorder:"+key, key, fingerprint, in.OrderedItemIDs); err != nil {
+		if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueReordered, "queue-reorder:"+key, key, fingerprint, in.OrderedItemIDs, nil); err != nil {
 			return err
 		}
 		actor.state.view.Queue = reordered
@@ -1694,7 +1697,7 @@ func (service *threadRuntimeService) deleteQueuedCommand(ctx context.Context, in
 						return ErrRequestConflict
 					}
 				}
-				if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueDeleted, "queue-delete:"+key, key, fingerprint, queueID); err != nil {
+				if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueDeleted, "queue-delete:"+key, key, fingerprint, queueID, nil); err != nil {
 					return err
 				}
 				actor.state.view.Queue = append(actor.state.view.Queue[:index], actor.state.view.Queue[index+1:]...)
@@ -1807,7 +1810,7 @@ func (service *threadRuntimeService) ImportPendingInputs(ctx context.Context, in
 				replayed = true
 				return nil
 			}
-			if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueAdded, queued.ID, key, fingerprint, queued); err != nil {
+			if err := service.appendQueueFact(ctx, in.ThreadID, sessiontree.EntryQueueAdded, queued.ID, key, fingerprint, queued, nil); err != nil {
 				return err
 			}
 			if actor.state.requestKeys == nil {
@@ -2543,6 +2546,9 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 		return ThreadView{}, err
 	}
 	fingerprint, err := stableFingerprint(input)
+	if err == nil && userMessageOriginFromGuard(guard) != "" {
+		fingerprint, err = stableUserInputFingerprint(input, userMessageOriginFromGuard(guard))
+	}
 	if kind != "" {
 		fingerprint, err = stableFingerprint(kind)
 	}
@@ -2623,7 +2629,7 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 					return nil
 				}
 			}
-			if err := service.appendQueueFact(ctx, threadID, sessiontree.EntryQueueAdded, queued.ID, requestKey, fingerprint, queued); err != nil {
+			if err := service.appendQueueFact(ctx, threadID, sessiontree.EntryQueueAdded, queued.ID, requestKey, fingerprint, queued, subAgentUserMessageMetadata(userMessageOriginFromGuard(guard))); err != nil {
 				return err
 			}
 			actor.state.view.Queue = append(actor.state.view.Queue, queued)
@@ -2656,6 +2662,7 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 	executionDone := make(chan struct{})
 	request := turnExecutionRequest{
 		LogicalRequestID: identity.LogicalRequestID(requestKey), TurnID: turnID, RunID: runID, Input: input,
+		UserMessageOrigin:   userMessageOriginFromGuard(guard),
 		SupplementalContext: cloneTurnSupplementalContext(supplemental),
 		InputFingerprint:    fingerprint, TurnKind: kind, ContinueGoal: kind == TurnKindGoalContinuation,
 	}
@@ -2812,6 +2819,7 @@ func canonicalTurnRequest(threadID identity.ThreadID, request turnExecutionReque
 		ThreadID: threadID.String(), TurnID: request.TurnID.String(), RunID: request.RunID.String(),
 		LogicalRequestID:            request.LogicalRequestID.String(),
 		Input:                       canonicalInput,
+		UserMessageOrigin:           request.UserMessageOrigin,
 		PromotedQueueID:             request.PromotedQueueID,
 		PromotionRequestKey:         request.PromotionRequestKey,
 		PromotionRequestFingerprint: request.PromotionRequestFingerprint,
@@ -2854,7 +2862,7 @@ func (service *threadRuntimeService) publishQueueChange(ctx context.Context, act
 	return service.advanceAdmission(context.WithoutCancel(ctx), actor)
 }
 
-func (service *threadRuntimeService) appendQueueFact(ctx context.Context, threadID identity.ThreadID, kind sessiontree.EntryType, entryID, requestKey, fingerprint string, payload any) error {
+func (service *threadRuntimeService) appendQueueFact(ctx context.Context, threadID identity.ThreadID, kind sessiontree.EntryType, entryID, requestKey, fingerprint string, payload any, metadata map[string]string) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -2863,6 +2871,7 @@ func (service *threadRuntimeService) appendQueueFact(ctx context.Context, thread
 		ID: entryID, ThreadID: threadID.String(), Type: kind, RequestKey: requestKey,
 		RequestFingerprint: fingerprint, Payload: raw,
 	}
+	entry.Metadata = metadata
 	writer, ok := service.host.store.repo.(sessiontree.RuntimeJournalRepo)
 	if !ok {
 		return ErrUnsupportedStoreCapability
@@ -2875,10 +2884,49 @@ func (service *threadRuntimeService) appendQueueFact(ctx context.Context, thread
 	if readErr != nil {
 		return runtimeHostError(appendErr)
 	}
-	if existing.Type != kind || existing.RequestKey != requestKey || existing.RequestFingerprint != fingerprint || string(existing.Payload) != string(raw) {
+	if existing.Type != kind || existing.RequestKey != requestKey || existing.RequestFingerprint != fingerprint || string(existing.Payload) != string(raw) || existing.Metadata[sessiontree.SubAgentUserMessageOriginMetadataKey] != metadata[sessiontree.SubAgentUserMessageOriginMetadataKey] {
 		return ErrRequestConflict
 	}
 	return nil
+}
+
+func userMessageOriginFromGuard(guard *childAdmission) string {
+	if guard == nil {
+		return ""
+	}
+	return guard.userMessageOrigin
+}
+
+func subAgentUserMessageMetadata(origin string) map[string]string {
+	if origin == "" {
+		return nil
+	}
+	return map[string]string{sessiontree.SubAgentUserMessageOriginMetadataKey: origin}
+}
+
+func stableUserInputFingerprint(input UserInput, origin string) (string, error) {
+	if origin == "" {
+		return stableFingerprint(input)
+	}
+	return stableFingerprint(struct {
+		Input  UserInput `json:"input"`
+		Origin string    `json:"origin"`
+	}{Input: input, Origin: origin})
+}
+
+func (service *threadRuntimeService) queuedUserMessageOrigin(ctx context.Context, threadID identity.ThreadID, queueEntryID string) (string, error) {
+	entry, err := service.host.store.repo.Entry(ctx, threadID.String(), queueEntryID)
+	if err != nil {
+		return "", runtimeHostError(err)
+	}
+	if entry.Type != sessiontree.EntryQueueAdded {
+		return "", sessiontree.ErrAuthorityCorrupt
+	}
+	origin := entry.Metadata[sessiontree.SubAgentUserMessageOriginMetadataKey]
+	if origin != "" && origin != sessiontree.SubAgentUserMessageOriginDelegatedMission && origin != sessiontree.SubAgentUserMessageOriginInput {
+		return "", sessiontree.ErrAuthorityCorrupt
+	}
+	return origin, nil
 }
 
 func (service *threadRuntimeService) executePreparedSend(
@@ -4547,10 +4595,7 @@ func (service *threadRuntimeService) startAcceptedResult(ctx context.Context, ac
 	if err := service.host.requireExecution(); err != nil {
 		return ThreadView{}, err
 	}
-	inputFingerprint, err := stableFingerprint(input)
-	if err != nil {
-		return ThreadView{}, err
-	}
+	var err error
 	promotionFingerprint := ""
 	if promotedQueueID != "" {
 		promotionFingerprint, err = stableFingerprint(struct {
@@ -4574,12 +4619,25 @@ func (service *threadRuntimeService) startAcceptedResult(ctx context.Context, ac
 	executionDone := make(chan struct{})
 	request := turnExecutionRequest{
 		LogicalRequestID: identity.LogicalRequestID(requestKey), TurnID: turnID, RunID: runID, Input: input,
+		UserMessageOrigin:           userMessageOriginFromGuard(guard),
 		SupplementalContext:         cloneTurnSupplementalContext(supplemental),
-		InputFingerprint:            inputFingerprint,
 		PromotedQueueID:             promotedQueueID,
 		PromotionRequestKey:         promotionRequestKey,
 		PromotionRequestFingerprint: promotionFingerprint,
 	}
+	if request.UserMessageOrigin == "" && promotedQueueID != "" {
+		request.UserMessageOrigin, err = service.queuedUserMessageOrigin(ctx, threadID, promotedQueueID)
+		if err != nil {
+			cancel(context.Canceled)
+			return ThreadView{}, err
+		}
+	}
+	request.InputFingerprint, err = stableUserInputFingerprint(input, request.UserMessageOrigin)
+	if err != nil {
+		cancel(context.Canceled)
+		return ThreadView{}, err
+	}
+	inputFingerprint := request.InputFingerprint
 	var accepted acceptedTurn
 	var result ThreadView
 	var previousExecution <-chan struct{}
@@ -4608,7 +4666,7 @@ func (service *threadRuntimeService) startAcceptedResult(ctx context.Context, ac
 					// won the actor lock cannot be replaced by a captured old copy.
 					input = item.Input
 					supplemental = item.SupplementalContext
-					inputFingerprint, err = stableFingerprint(input)
+					inputFingerprint, err = stableUserInputFingerprint(input, request.UserMessageOrigin)
 					if err != nil {
 						return err
 					}

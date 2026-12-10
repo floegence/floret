@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Mark parent-authored SubAgent messages in canonical metadata and add source
+  cues only to provider-visible user-message copies. Preserve attribution through
+  queue promotion, Retry, Fork and compaction without changing canonical text or
+  user-visible roles; advance the context projection revision to v14.
 - Route built-in Google Gemini gateways through the native Interactions API.
   Disable Google-side interaction and prompt-cache writes, preserve signed thought
   history in opaque Floret state, and bind native function-call IDs through the

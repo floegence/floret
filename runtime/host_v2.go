@@ -813,6 +813,7 @@ type turnExecutionRequest struct {
 	RunID                       identity.RunID
 	TurnID                      identity.TurnID
 	Input                       TurnInput
+	UserMessageOrigin           string
 	SupplementalContext         []TurnSupplementalContextItem
 	Signals                     TurnSignalSpec
 	Limits                      TurnLimits

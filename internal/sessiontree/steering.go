@@ -79,7 +79,7 @@ func (projection *steeringProjection) observeValidated(entry Entry, hasContent b
 		if _, exists := projection.requests[entry.ID]; exists {
 			return Entry{}, ErrAuthorityCorrupt
 		}
-		request := Entry{ID: entry.ID, TurnID: entry.TurnID}
+		request := Entry{ID: entry.ID, TurnID: entry.TurnID, Metadata: cloneStringMap(entry.Metadata)}
 		if !projection.metadataOnly {
 			request.Message = entry.Message
 		}
@@ -100,6 +100,7 @@ func (projection *steeringProjection) observeValidated(entry Entry, hasContent b
 		if entry.Type == EntrySteeringApplied {
 			entry.Type = EntryUserMessage
 			entry.Message = session.CloneMessage(request.Message)
+			entry.Metadata = cloneStringMap(request.Metadata)
 			entry.Message.AppliedSteeringRunID = entry.RunID
 		}
 	}

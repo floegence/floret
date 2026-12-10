@@ -9,8 +9,9 @@ import (
 // Child ownership is immutable. At the point of mutation, also fence the
 // concrete execution that delegated the command, using Delete's lock order.
 type childAdmission struct {
-	parent *threadRuntimeState
-	source ThreadExecutionTarget
+	parent            *threadRuntimeState
+	source            ThreadExecutionTarget
+	userMessageOrigin string
 }
 
 func (s *threadRuntimeService) childAdmission(ctx context.Context, source *ThreadExecutionTarget, child identity.ThreadID) (*childAdmission, error) {
@@ -27,7 +28,7 @@ func (s *threadRuntimeService) childAdmission(ctx context.Context, source *Threa
 	if meta.ParentThreadID != source.ThreadID.String() {
 		return nil, ErrRequestConflict
 	}
-	return &childAdmission{s.runtime(source.ThreadID), *source}, nil
+	return &childAdmission{parent: s.runtime(source.ThreadID), source: *source}, nil
 }
 
 func (g *childAdmission) apply(ctx context.Context, child *threadRuntimeState, mutate func() error) error {

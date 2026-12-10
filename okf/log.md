@@ -1,5 +1,9 @@
 # Floret OKF Update Log
 
+- 2026-12-10: Preserve parent-agent source for SubAgent messages while retaining
+  ordinary user roles and canonical text; project non-authorizing attribution
+  through queue promotion, Retry, Fork and compaction.
+
 - 2026-12-09: Document the canonical non-model parent retained at Retry save
   points and its exact path-reader validation; no data migration is required.
 

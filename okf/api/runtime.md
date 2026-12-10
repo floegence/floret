@@ -273,16 +273,22 @@ about background processes. The same projection serves continuation, restart,
 Fork, Retry and compaction. Retrying from an earlier savepoint excludes discarded
 output and its terminal fact. Compaction reads the previous checkpoint and retained
 users from the same retry-selected history for generation and atomic installation.
-Superseded entries stay in the journal. Projection revision `provider-context.v12`
-establishes a new rendered cache boundary. Matching v11 canonical prefixes retain opaque native
-history; inserted interruption messages reset incompatible state. Canonical bytes
-and released checkpoint boundaries remain unchanged. This requires no domain schema migration and adds
-no UI message or second transcript.
+Superseded entries stay in the journal. Projection revisions v12 and v13 establish
+rendered boundaries for interruption context and retained-output shapes. Projection
+v14 adds parent-agent attribution to model-visible user messages: validated parent
+`Send` and `Steer` inputs retain the standard user role and original canonical text,
+while a source marker drives a non-authorizing cue on a detached provider-context
+copy. Queue promotion, Retry, Fork and compaction share this projection. Exact v13
+prefixes retain compatible native history; inserted attribution resets incompatible
+provider state. Canonical bytes and released checkpoint boundaries remain unchanged.
+This requires no domain schema migration and adds no UI message or second transcript.
 
 Projection v13 distinguishes both released v12 retained-output shapes by the
 complete frozen history prefix. An exact match retains compatible provider
 state; only an exact pre-range projection match permits resetting native state.
-Unexplained changes fail before dispatch. No journal or request is rewritten.
+Projection v14 accepts an exact v13 history prefix or resets incompatible native
+state when parent attribution changes the rendered history. No journal or request
+is rewritten.
 
 ## Queued message controls
 

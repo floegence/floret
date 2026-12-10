@@ -2581,6 +2581,13 @@ func appendProviderVisible(messages []session.Message, entry Entry) ([]session.M
 	case EntryUserMessage, EntryAssistantMessage, EntryToolCall, EntryToolResult, EntryModelContext, EntryParentEventsAdmitted, EntryHostWorkAdmitted, EntryGoalContext:
 		if entry.Message.Role != "" {
 			msg := session.CloneMessage(entry.Message)
+			if entry.Type == EntryUserMessage {
+				var err error
+				msg, err = providerVisibleUserMessage(entry)
+				if err != nil {
+					return nil, err
+				}
+			}
 			msg.EntryID = entry.ID
 			msg.ParentEntryID = entry.ParentID
 			msg.Activity = nil
