@@ -121,6 +121,10 @@ func TestMemberMessageEditLongHistoryUsesCheckpointAndBoundedReads(t *testing.T)
 				})
 				t.Fatalf("edit turn status=%s metadata=%v paths=%d actor_context=%v source_window=%v edit_active=%v", actualStatus, metadata, counted.pathReads.Load(), contextErr, sourceWindow, editActive)
 			}
+			latest, err := editor.LatestEditableMessage(t.Context(), created.ThreadID)
+			if err != nil || latest.RevisionRequestKey != "edit" {
+				t.Fatalf("latest revision key=%q err=%v", latest.RevisionRequestKey, err)
+			}
 			if warmItems != nil {
 				actor := service.(*threadRuntimeService).runtime(created.ThreadID)
 				if err := actor.apply(t.Context(), func() error {
@@ -790,6 +794,10 @@ func TestMessageEditCompletedAndActive(t *testing.T) {
 				close(gateway.release)
 			}
 			view := waitThreadView(t, service, thread.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle })
+			latest, err := editor.LatestEditableMessage(t.Context(), thread.ThreadID)
+			if err != nil || latest.RevisionRequestKey != "edit" {
+				t.Fatalf("latest revision key=%q err=%v", latest.RevisionRequestKey, err)
+			}
 			users := 0
 			for _, item := range view.Items {
 				if item.Kind == ThreadItemUser {

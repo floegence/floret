@@ -414,7 +414,11 @@ func (repo *BackendRepo) ReadMessageRevisionReadiness(ctx context.Context, threa
 				return err
 			}
 			if parent.Kind == string(EntryMessageRevision) {
-				result.RevisionKey = parent.RequestKey
+				revision, err := memberPathEntry(journal, parent)
+				if err != nil {
+					return err
+				}
+				result.RevisionKey = revision.RequestKey
 			}
 		}
 		lifecycle, err := readMemberLifecycle(ctx, tx, meta)
