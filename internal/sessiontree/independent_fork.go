@@ -20,7 +20,7 @@ func StageIndependentFork(ctx context.Context, source spi.ReadTx, target spi.Wri
 	if err != nil {
 		return ThreadMeta{}, err
 	}
-	if manifest.Version != backendDomainV43Version || manifest.SourceVersion != 0 {
+	if manifest.Version != backendDomainV44Version || manifest.SourceVersion != 0 {
 		return ThreadMeta{}, spi.ErrMigrationRequired
 	}
 	if _, err := readPublishedThreadMeta(target, backendDomainV32Format, opts.NewThreadID); !errors.Is(err, ErrThreadNotFound) {

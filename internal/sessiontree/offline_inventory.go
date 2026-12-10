@@ -43,13 +43,13 @@ func CheckOfflineThreadInventory(ctx context.Context, tx spi.ReadTx) (OfflineThr
 }
 
 func WalkOfflineThreads(ctx context.Context, tx spi.ReadTx, visit func(string) error) (OfflineThreadInventory, error) {
-	return WalkOfflineSourceThreads(ctx, tx, backendDomainV43Version, visit)
+	return WalkOfflineSourceThreads(ctx, tx, backendDomainV44Version, visit)
 }
 
 func WalkOfflineSourceThreads(ctx context.Context, tx spi.ReadTx, version int, visit func(string) error) (OfflineThreadInventory, error) {
 	var inventory OfflineThreadInventory
 	manifest, err := readV32Manifest(tx)
-	if err != nil || manifest.SourceVersion != 0 || manifest.Version != version || (version != backendDomainV42Version && version != backendDomainV43Version) {
+	if err != nil || manifest.SourceVersion != 0 || manifest.Version != version || (version != backendDomainV42Version && version != backendDomainV43Version && version != backendDomainV44Version) {
 		return inventory, errors.Join(spi.ErrMigrationRequired, err)
 	}
 	parents := map[string]string{}

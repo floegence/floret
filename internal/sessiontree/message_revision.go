@@ -6,7 +6,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/floegence/floret/v7/internal/event"
 	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/observation"
 )
 
 const EntryMessageRevision EntryType = "message_revision"
@@ -16,10 +18,22 @@ const EntryMessageRevision EntryType = "message_revision"
 // branch boundary, not a rollback to the edited message's earlier state.
 type MessageRevision struct {
 	UsageTotals    *ThreadTokenUsageTotals `json:"usage_totals,omitempty"`
+	Context        *MessageRevisionContext `json:"context,omitempty"`
 	SourceThreadID string                  `json:"source_thread_id"`
 	SourceEntryID  string                  `json:"source_entry_id"`
 	PreviousLeafID string                  `json:"previous_leaf_id"`
 	Goal           session.GoalState       `json:"goal"`
+}
+
+type MessageRevisionContext struct {
+	HasPolicy    bool                       `json:"has_policy,omitempty"`
+	Model        ThreadContextModel         `json:"model,omitempty"`
+	Policy       ThreadContextPolicy        `json:"policy,omitempty"`
+	Usage        *observation.ContextStatus `json:"usage,omitempty"`
+	ContextUsage *event.ThreadContextUsage  `json:"context_usage,omitempty"`
+	UpdatedAt    time.Time                  `json:"updated_at,omitempty"`
+	Sources      contextProjectionSources   `json:"sources,omitempty"`
+	Refs         []contextSourceRef         `json:"refs,omitempty"`
 }
 
 func DecodeMessageRevision(entry Entry) (MessageRevision, error) {
@@ -29,6 +43,17 @@ func DecodeMessageRevision(entry Entry) (MessageRevision, error) {
 	}
 	if revision.Goal.Version < 0 || (revision.Goal.Status != "absent" && revision.Goal.Status != "active" && revision.Goal.Status != "completed") {
 		return revision, ErrAuthorityCorrupt
+	}
+	if totals := revision.UsageTotals; totals != nil && (totals.InputTokens < 0 || totals.OutputTokens < 0 || totals.CacheReadTokens < 0 || totals.CacheWriteTokens < 0) {
+		return revision, ErrAuthorityCorrupt
+	}
+	if revision.Context != nil {
+		if !revision.Context.HasPolicy && (revision.Context.Model != (ThreadContextModel{}) || revision.Context.Policy != (ThreadContextPolicy{}) || revision.Context.Usage != nil || revision.Context.ContextUsage != nil) {
+			return revision, ErrAuthorityCorrupt
+		}
+		if revision.Context.HasPolicy && (revision.Context.Model.Provider == "" || revision.Context.Model.Model == "") {
+			return revision, ErrAuthorityCorrupt
+		}
 	}
 	return revision, nil
 }

@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
@@ -55,7 +56,7 @@ func (field memberField) chunk(journal *member.Journal, offset, limit int) (Cano
 		var err error
 		data, err = journal.ReadBody(field.class, field.ref, int64(offset), limit)
 		if err != nil {
-			return CanonicalBodyChunk{}, err
+			return CanonicalBodyChunk{}, fmt.Errorf("read member body %s ref %+v at %d limit %d: %w", field.class, field.ref, offset, limit, err)
 		}
 	} else {
 		data = []byte(field.inline[offset : offset+min(limit, field.meta.Bytes-offset)])

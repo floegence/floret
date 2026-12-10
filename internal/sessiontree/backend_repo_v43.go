@@ -15,15 +15,7 @@ import (
 const backendDomainV43Version = 43
 
 func ValidateThreadCatalogBaseline(tx spi.ReadTx) error {
-	manifest, err := readV32Manifest(tx)
-	if err != nil || manifest.SourceVersion != 0 || manifest.Version != backendDomainV43Version {
-		return errors.Join(ErrAuthorityCorrupt, err)
-	}
-	membership, err := readChildMembershipState(tx)
-	if err != nil || membership.Phase != "ready" {
-		return errors.Join(ErrAuthorityCorrupt, err)
-	}
-	return nil
+	return ValidateThreadCatalogBaselineVersion(tx, backendDomainV44Version)
 }
 
 // Parent keys start with a tuple string; this ordinal cannot alias a thread.

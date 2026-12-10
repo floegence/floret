@@ -60,7 +60,7 @@ func RegisterOfflineThread(ctx context.Context, source spi.ReadTx, target spi.Wr
 
 func InitializeOfflineSequence(source spi.ReadTx, target spi.WriteTx) error {
 	sourceManifest, err := readV32Manifest(source)
-	if err != nil || sourceManifest.Version != backendDomainV43Version || sourceManifest.SourceVersion != 0 {
+	if err != nil || sourceManifest.Version != backendDomainV44Version || sourceManifest.SourceVersion != 0 {
 		return errors.Join(spi.ErrMigrationRequired, err)
 	}
 	destination, err := readV32Manifest(target)
@@ -145,7 +145,7 @@ func StageOfflineJournal(ctx context.Context, source spi.ReadTx, target spi.Writ
 	if err != nil {
 		return err
 	}
-	if manifest.Version != backendDomainV43Version || manifest.SourceVersion != 0 {
+	if manifest.Version != backendDomainV44Version || manifest.SourceVersion != 0 {
 		return spi.ErrMigrationRequired
 	}
 	membership, err := readChildMembershipState(source)

@@ -59,6 +59,9 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 			return nil, err
 		}
 		if !ready {
+			if entry.Type == EntryMessageRevision {
+				return nil, ErrAuthorityCorrupt
+			}
 			return rebuildCanonicalQuery(ctx, tx, after)
 		}
 	} else {
@@ -76,8 +79,28 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 			return nil, deleteCanonicalOptionalRecord(tx, queryManifestNamespace, []byte(before.ID))
 		}
 	}
+	var messageRevision bool
+	if journal := member.From(tx); journal != nil && entry.Type == EntryMessageRevision {
+		revision, err := DecodeMessageRevision(entry)
+		if err != nil || revision.SourceThreadID != entry.ThreadID {
+			return nil, errors.Join(ErrAuthorityCorrupt, err)
+		}
+		order, err := journal.RewindReadPath(before.LeafID, revision.SourceEntryID)
+		if err != nil {
+			return nil, fmt.Errorf("rewind message projection: %w", err)
+		}
+		turn, status, _, err := journal.CurrentLifecycle()
+		if err != nil {
+			return nil, fmt.Errorf("read previous lifecycle: %w", err)
+		}
+		if status == "" {
+			status = "idle"
+		}
+		previous = &queryThread{leaf: before.LeafID, order: order, lifecycle: CanonicalLifecycle{LatestTurnID: turn, Status: status}}
+		messageRevision = true
+	}
 	index := queryMetadataWriter(tx)
-	if entry.ParentID != before.LeafID {
+	if entry.ParentID != before.LeafID && !messageRevision {
 		return rebuildCanonicalQuery(ctx, tx, after)
 	}
 	if member.From(tx) != nil {
@@ -87,9 +110,12 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 	}
 	if previous == nil || previous.leaf != before.LeafID {
 		var err error
+		if messageRevision {
+			return nil, ErrAuthorityCorrupt
+		}
 		previous, err = projectCanonicalQuery(ctx, tx, before)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("project previous query: %w", err)
 		}
 		compactQueryThread(previous)
 	}
@@ -122,20 +148,23 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 		return nil, err
 	}
 	if err := projector.observe(state, before.ID, projectedEntry); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("observe appended query entry: %w", err)
 	}
 	projector.finish(state, after.ID, after)
 	for _, record := range projector.changed {
 		document, err := queryDocument(record)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode changed query document: %w", err)
 		}
 
 		if err := index.putDocument(document); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("write changed query document: %w", err)
 		}
 	}
-	return state, publishQueryLeaf(tx, after, state.lifecycle, &previous.lifecycle)
+	if err := publishQueryLeaf(tx, after, state.lifecycle, &previous.lifecycle); err != nil {
+		return nil, fmt.Errorf("publish query leaf: %w", err)
+	}
+	return state, nil
 }
 
 func canonicalQueryRecordForAppend(ctx context.Context, tx spi.ReadTx, threadID, key string) (*queryRecord, error) {

@@ -158,6 +158,9 @@ func (service *threadRuntimeService) advanceCanonical(ctx context.Context, actor
 	}()
 	threadID := identity.ThreadID(actor.threadID)
 	if actor.canonical == nil {
+		if actor.state.messageEditActive {
+			return service.advanceAdmission(ctx, actor)
+		}
 		canonical, err := service.loadCanonicalThreadView(ctx, threadID)
 		if err != nil {
 			return err

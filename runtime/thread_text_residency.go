@@ -111,9 +111,10 @@ func (service *threadRuntimeService) readItemTextRange(ctx context.Context, thre
 		start += skip
 		skip = 0
 		for offset := start; offset < bytes && result.Len() < want; {
-			chunk, err := reader.ReadCanonicalBody(ctx, threadID, entryID, field, offset, max(4, min(16<<10, want-result.Len())))
+			limit := max(4, min(16<<10, want-result.Len()))
+			chunk, err := reader.ReadCanonicalBody(ctx, threadID, entryID, field, offset, limit)
 			if err != nil {
-				return runtimeHostError(err)
+				return fmt.Errorf("read %s.%s at %d/%d limit %d: %w", entryID, field, offset, bytes, limit, runtimeHostError(err))
 			}
 			if chunk.Text == "" {
 				return ErrAuthorityCorrupt
@@ -225,7 +226,7 @@ func (service *threadRuntimeService) completeViewResult(ctx context.Context, vie
 	for index, item := range view.Items {
 		item, err = service.completeItemActivity(ctx, view.ThreadID.String(), item)
 		if err != nil {
-			return ThreadView{}, err
+			return ThreadView{}, fmt.Errorf("complete activity for item %s: %w", item.ID, err)
 		}
 		view.Items[index] = item
 		if !item.textOmitted {
@@ -233,7 +234,7 @@ func (service *threadRuntimeService) completeViewResult(ctx context.Context, vie
 		}
 		text, err := service.readItemText(ctx, view.ThreadID.String(), item, -1)
 		if err != nil {
-			return ThreadView{}, err
+			return ThreadView{}, fmt.Errorf("complete text for item %s: %w", item.ID, err)
 		}
 		view.Items[index].Text = text
 		view.Items[index].textOmitted = false

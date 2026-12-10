@@ -10,6 +10,28 @@ import (
 )
 
 func refreshMemberModelSources(journal *member.Journal, leaf string, entry *Entry) error {
+	if entry != nil && entry.Type == EntryMessageRevision {
+		ids, err := journal.ModelSources()
+		if err != nil {
+			return err
+		}
+		retained := ids[:0]
+		for _, id := range ids {
+			event, err := journal.Entry(id)
+			if err != nil {
+				return err
+			}
+			if event.Depth > entry.PathDepth-1 {
+				continue
+			}
+			ancestor, err := journal.Ancestor(entry.ParentID, event.Depth)
+			if err != nil || ancestor.ID != id {
+				return errors.Join(ErrAuthorityCorrupt, err)
+			}
+			retained = append(retained, id)
+		}
+		return journal.SetModelSources(retained)
+	}
 	if entry != nil && entry.Type != EntryCompaction && entry.Type != EntryMessageRevision {
 		reselect := false
 		if entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted {

@@ -38,7 +38,13 @@ func (failure *ImportFailure) Unwrap() error { return failure.Cause }
 func (failure *ImportFailure) Error() string { return "offline import: " + failure.Step }
 
 func (source *Source) ImportOrder(ctx context.Context) ([]ThreadImport, error) {
-	return source.importOrder(ctx, 43)
+	reader := sqliterecords.New(ctx, source.transaction, true)
+	defer sqliterecords.End(reader)
+	version, err := runtime.OfflineSourceDomainVersion(reader)
+	if err != nil {
+		return nil, err
+	}
+	return source.importOrder(ctx, version)
 }
 
 func (source *Source) importOrder(ctx context.Context, domainVersion int) ([]ThreadImport, error) {

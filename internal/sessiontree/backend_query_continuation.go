@@ -27,6 +27,39 @@ type canonicalQueryContinuation struct {
 	memberRevision *int64
 }
 
+func (repo *BackendRepo) loadMessageEditContinuation(ctx context.Context, threadID string) (*canonicalQueryContinuation, error) {
+	continuation := &canonicalQueryContinuation{threadID: threadID}
+	err := func() error {
+		repo.mu.Lock()
+		defer repo.mu.Unlock()
+		return repo.viewThreadRecords(ctx, threadID, func(tx spi.ReadTx) error {
+			journal := member.From(tx)
+			if journal == nil {
+				return ErrUnsupportedStoreCapability
+			}
+			meta, err := readPublishedThreadMeta(tx, backendDomainV32Format, threadID)
+			if err != nil {
+				return err
+			}
+			continuation.parentID = meta.ParentThreadID
+			reader := storagebridge.CatalogReader(tx)
+			continuation.metadata, err = reader.Get(backendDomainV32Namespace, backendDomainKey(backendDomainRecordThread, threadID))
+			if err != nil {
+				return err
+			}
+			continuation.memberRevision, err = func() (*int64, error) {
+				revision, err := journal.Revision()
+				if err != nil {
+					return nil, err
+				}
+				return &revision, nil
+			}()
+			return err
+		})
+	}()
+	return continuation, err
+}
+
 func (repo *BackendRepo) loadQueryContinuation(ctx context.Context, threadID string) (*canonicalQueryContinuation, error) {
 	continuation := &canonicalQueryContinuation{threadID: threadID}
 	var meta ThreadMeta

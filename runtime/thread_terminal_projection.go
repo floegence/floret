@@ -12,20 +12,22 @@ import (
 // Preparation reads a frozen appended interval while the accepted actor view
 // remains available. Installation checks that the same reducer still owns it.
 type terminalCanonicalRead struct {
-	projection   *threadCanonicalProjection
-	tail         canonicalThreadTail
-	version      uint64
-	source       *threadSourceProjection
-	full         *canonicalThreadView
-	model        *ThreadModelContext
-	modelChanged bool
-	parentEvents *ParentEventPage
+	projection        *threadCanonicalProjection
+	tail              canonicalThreadTail
+	version           uint64
+	source            *threadSourceProjection
+	messageEditActive bool
+	full              *canonicalThreadView
+	model             *ThreadModelContext
+	modelChanged      bool
+	parentEvents      *ParentEventPage
 }
 
 func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, actor *threadRuntimeState) (terminalCanonicalRead, error) {
 	read := terminalCanonicalRead{}
 	if err := actor.apply(ctx, func() error {
 		read.source = actor.sourceWindow
+		read.messageEditActive = actor.state.messageEditActive
 		read.projection = actor.canonical
 		read.version = actor.state.view.ViewVersion
 		if read.projection != nil {
@@ -39,7 +41,7 @@ func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, 
 	}); err != nil {
 		return read, err
 	}
-	if read.source != nil {
+	if read.source != nil || read.messageEditActive {
 		full, page, err := service.loadSourceWindow(ctx, ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true})
 		page.input = ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true}
 		read.full, read.source = &full, &page
@@ -91,7 +93,9 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 	if read.full != nil {
 		canonical := *read.full
 		if read.source != nil {
-			service.installSourceTail(actor, canonical, *read.source)
+			if err := service.installSourceTail(actor, canonical, *read.source); err != nil {
+				return canonicalThreadView{}, err
+			}
 			return canonical, nil
 		}
 		actor.sourceWindow = nil

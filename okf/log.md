@@ -2024,3 +2024,6 @@ Document optional Goal management, same-context reflection, request-bound update
 - 2026-11-16: Document optional steering acknowledgment and original-input lookup; retain canonical ownership and request-bound replay identity.
 
 - 2026-12-09: Limit complete execution-history fallback to the current started Retry, retaining compaction bounds after historical retries.
+
+- 2026-12-10: Bound member-backed EditLastUserMessage admission, projection rewind and actor suffix updates; qualify cold/warm checkpoint execution, corruption rejection, window observation and retry-output index integrity.
+- 2026-12-10: Fence frozen message-revision context with domain 44 and logical 21; preserve v20 stores through an atomic manifest and logical-marker upgrade.

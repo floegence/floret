@@ -40,8 +40,10 @@ type threadRuntimeState struct {
 	state                 threadRuntimeData
 	itemIndex             map[string]int
 	indexedItems          int
+	messageEditItemBase   int
 	interactionIndex      map[string]int
 	indexedInteractions   int
+	interactionTurnFirst  map[identity.TurnID]string
 	interactionAttention  AttentionSummary
 	pendingInteractionIDs map[string]bool
 	interactionItems      map[string][]string
@@ -60,6 +62,7 @@ type threadRuntimeData struct {
 	// The callback is process-local; neither an idle read nor restart grants it.
 	autoPromotion       *threadQueuePromotion
 	messageEditKey      string
+	messageEditActive   bool
 	contextErr          error
 	steering            []string
 	fragmentCancel      context.CancelCauseFunc
@@ -103,8 +106,10 @@ func (runtime *threadRuntimeState) releaseDeletedState() {
 	runtime.summaryTimeIndex = 0
 	runtime.itemIndex = nil
 	runtime.indexedItems = 0
+	runtime.messageEditItemBase = 0
 	runtime.interactionIndex = nil
 	runtime.indexedInteractions = 0
+	runtime.interactionTurnFirst = nil
 	runtime.interactionAttention = AttentionSummary{}
 	runtime.pendingInteractionIDs = nil
 	runtime.interactionItems = nil
@@ -238,7 +243,10 @@ func (runtime *threadRuntimeState) applyLocked(ctx context.Context, mutate func(
 	// growing source's prefix; completed/off-screen sources remain at their
 	// output owner instead of accumulating one preview per historical item.
 	for _, change := range runtime.mutations.items {
-		if index := runtime.itemIndexByID(change.ItemID); index >= 0 && change.ItemID != runtime.state.openTextSegmentID {
+		if change.Kind == ThreadItemRemoved {
+			continue
+		}
+		if index := runtime.itemIndexByMutationID(change.ItemID); index >= 0 && change.ItemID != runtime.state.openTextSegmentID {
 			runtime.state.view.Items[index].livePreview = ""
 		}
 	}
@@ -398,14 +406,14 @@ func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID
 		}
 		if activity.Kind == observation.ActivityKindHosted {
 			id = "hosted:" + threadToolKey(turnID, runID, activity.ToolID)
-			if runtime.itemIndexByID(id) < 0 {
+			if runtime.itemIndexByMutationID(id) < 0 {
 				if runtime.state.attemptDraftIDs == nil {
 					runtime.state.attemptDraftIDs = make(map[string]bool)
 				}
 				runtime.state.attemptDraftIDs[id] = true
 			}
 		}
-		index := runtime.itemIndexByID(id)
+		index := runtime.itemIndexByMutationID(id)
 		live := !threadToolActivityTerminal(activity.Status)
 		activity = observation.CloneActivityTimeline(&observation.ActivityTimeline{Items: []observation.ActivityItem{activity}}).Items[0]
 		if index >= 0 {
@@ -441,7 +449,7 @@ func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID
 			runtime.markItem(id, ThreadItemAdded)
 		}
 		if !live {
-			previous := runtime.itemIndexByID(runtime.recentReadingTool)
+			previous := runtime.itemIndexByMutationID(runtime.recentReadingTool)
 			if previous < 0 || runtime.state.view.Items[previous].RunID != runID || runtime.state.view.Items[previous].Activity == nil || activity.EndedAtUnixMS >= runtime.state.view.Items[previous].Activity.EndedAtUnixMS {
 				runtime.recentReadingTool = id
 			}
@@ -470,7 +478,7 @@ func (runtime *threadRuntimeState) appendLiveOutput(kind ThreadItemKind, event E
 		at = event.outputLastAt
 	}
 	runtime.appendLiveTextSegment(kind, event.Stream.Text, at, event.outputSourceID, event.outputBody)
-	if index := runtime.itemIndexByID(event.outputSourceID); index >= 0 && !event.outputStartedAt.IsZero() {
+	if index := runtime.itemIndexByMutationID(event.outputSourceID); index >= 0 && !event.outputStartedAt.IsZero() {
 		item := &runtime.state.view.Items[index]
 		if item.CanonicalOrdinal == 0 && item.Kind == kind && item.Live {
 			start := event.outputStartedAt
@@ -486,7 +494,7 @@ func (runtime *threadRuntimeState) appendLiveTextSegment(kind ThreadItemKind, te
 	if runtime.state.openTextSegmentID != source {
 		runtime.finishLiveTextSegment()
 	}
-	index := runtime.itemIndexByID(source)
+	index := runtime.itemIndexByMutationID(source)
 	if index < 0 {
 		if createdAt.IsZero() {
 			createdAt = time.Now().UTC()
@@ -557,7 +565,7 @@ func (runtime *threadRuntimeState) finishLiveTextSegment() {
 	if runtime == nil {
 		return
 	}
-	if index := runtime.itemIndexByID(runtime.state.openTextSegmentID); index >= 0 {
+	if index := runtime.itemIndexByMutationID(runtime.state.openTextSegmentID); index >= 0 {
 		if runtime.state.view.Items[index].Live {
 			runtime.markItem(runtime.state.openTextSegmentID, ThreadItemReplaced)
 		}
@@ -618,6 +626,10 @@ func liveEventAttemptIdentity(event Event) (identity.LogicalRequestID, string, i
 }
 
 func (runtime *threadRuntimeState) discardAttemptDraft() {
+	if runtime.state.messageEditActive {
+		runtime.discardMessageEditAttemptDraft()
+		return
+	}
 	reordered := false
 	runtime.mutations.boundary = true
 	runtime.outputOrder = nil
@@ -642,6 +654,45 @@ func (runtime *threadRuntimeState) discardAttemptDraft() {
 	runtime.state.attemptDraftIDs = nil
 }
 
+func (runtime *threadRuntimeState) discardMessageEditAttemptDraft() {
+	items := runtime.state.view.Items
+	start := min(runtime.messageEditItemBase, len(items))
+	runtime.mutations.boundary = true
+	runtime.outputOrder = nil
+	runtime.state.openTextSegmentID = ""
+	runtime.state.openTextKind = ""
+	kept := items[:start]
+	for _, item := range items[start:] {
+		if runtime.state.attemptDraftIDs[item.ID] && item.CanonicalOrdinal == 0 {
+			runtime.markItem(item.ID, ThreadItemRemoved)
+			delete(runtime.observedItemIDs, item.ID)
+			delete(runtime.readingDrafts, item.ID)
+			if runtime.itemIndex != nil {
+				delete(runtime.itemIndex, item.ID)
+			}
+			continue
+		}
+		ordinal := uint64(len(kept) + 1)
+		if item.Ordinal != ordinal {
+			item.Ordinal = ordinal
+			runtime.markItemSnapshot(item, ThreadItemReplaced)
+		}
+		if runtime.itemIndex != nil {
+			runtime.itemIndex[item.ID] = len(kept)
+		}
+		kept = append(kept, item)
+	}
+	clear(items[len(kept):])
+	runtime.state.view.Items = kept
+	if runtime.itemIndex != nil {
+		runtime.indexedItems = len(kept)
+	}
+	runtime.readingDraftsMoved = false
+	runtime.textBuffer.Reset()
+	runtime.textBufferID = ""
+	runtime.state.attemptDraftIDs = nil
+}
+
 // The Engine publishes its ordered fragment sources. The actor applies that
 // order only to this uncommitted attempt, preserving all canonical positions.
 func (runtime *threadRuntimeState) orderAttemptOutput(order []string) {
@@ -658,7 +709,12 @@ func (runtime *threadRuntimeState) orderAttemptOutput(order []string) {
 	}
 	var positions []int
 	var drafts []ThreadItem
-	for i, item := range runtime.state.view.Items {
+	start := 0
+	if runtime.state.messageEditActive {
+		start = min(runtime.messageEditItemBase, len(runtime.state.view.Items))
+	}
+	for i := start; i < len(runtime.state.view.Items); i++ {
+		item := runtime.state.view.Items[i]
 		if !runtime.state.attemptDraftIDs[item.ID] || item.CanonicalOrdinal != 0 {
 			continue
 		}
@@ -680,13 +736,27 @@ func (runtime *threadRuntimeState) orderAttemptOutput(order []string) {
 	}
 	sort.SliceStable(drafts, func(i, j int) bool { return rank(drafts[i]) < rank(drafts[j]) })
 	reordered := false
+	if runtime.itemIndex != nil {
+		for _, position := range positions {
+			delete(runtime.itemIndex, runtime.state.view.Items[position].ID)
+		}
+	}
 	for i, position := range positions {
-		reordered = reordered || runtime.state.view.Items[position].ID != drafts[i].ID
+		previous := runtime.state.view.Items[position]
+		reordered = reordered || previous.ID != drafts[i].ID
 		drafts[i].Ordinal = uint64(position + 1)
 		runtime.state.view.Items[position] = drafts[i]
+		if runtime.itemIndex != nil {
+			runtime.itemIndex[drafts[i].ID] = position
+		}
+		if runtime.state.messageEditActive && (previous.ID != drafts[i].ID || previous.Ordinal != drafts[i].Ordinal) {
+			runtime.markItemSnapshot(drafts[i], ThreadItemReplaced)
+		}
 	}
-	runtime.invalidateItemIndex()
-	runtime.mutations.order = runtime.mutations.order || reordered
+	if !runtime.state.messageEditActive {
+		runtime.invalidateItemIndex()
+		runtime.mutations.order = runtime.mutations.order || reordered
+	}
 }
 
 // itemIndexByID extends the index for appended rows. Reordering and removals
@@ -698,6 +768,33 @@ func (runtime *threadRuntimeState) itemIndexByID(id string) int {
 	runtime.ensureItemIndex()
 	if i, ok := runtime.itemIndex[id]; ok {
 		return i
+	}
+	return -1
+}
+
+func (runtime *threadRuntimeState) itemIndexByMutationID(id string) int {
+	if id == "" {
+		return -1
+	}
+	if runtime.itemIndex == nil {
+		return runtime.itemIndexByID(id)
+	}
+	if index, ok := runtime.itemIndex[id]; ok {
+		return index
+	}
+	if runtime.interactionItems == nil {
+		runtime.interactionItems = make(map[string][]string)
+	}
+	for index := runtime.indexedItems; index < len(runtime.state.view.Items); index++ {
+		item := runtime.state.view.Items[index]
+		runtime.itemIndex[item.ID] = index
+		if item.Interaction != nil {
+			runtime.interactionItems[item.Interaction.ID] = append(runtime.interactionItems[item.Interaction.ID], item.ID)
+		}
+	}
+	runtime.indexedItems = len(runtime.state.view.Items)
+	if index, ok := runtime.itemIndex[id]; ok {
+		return index
 	}
 	return -1
 }

@@ -104,14 +104,14 @@ from the selected path after a leaf change. The fixed fence rejects prior
 formats. Convert formats 6 through 9 with the offline operator. Do not
 start a host between installation steps. Back up the complete stopped layout,
 verify file identities and content, and retain the original until acceptance.
-The logical schema remains 20 and the domain schema 43. Monolithic formats are
+The logical schema is 21 and the domain schema is 44. Monolithic formats are
 not runtime inputs of this constructor.
 
 ## Domain migration
 
 Floret's session-tree domain schema is a permanent v2 -> v3 -> v4 -> v5 -> v6
 -> v7 -> v8 -> v9 -> v10 -> v11 -> v12 -> v13 -> v14 -> v15 -> v16 -> v17 -> v18 -> v19 -> v20 -> v21 -> v22 -> v23 -> v24 -> v25 -> v26
--> v27 -> v28 -> v29 -> v30 -> v31 -> v32 -> v33 -> v34 -> v35 -> v36 -> v37 -> v38 -> v39 -> v40 lineage. Version 40 is current. The v2 -> v3 edge reconstructs the exact
+-> v27 -> v28 -> v29 -> v30 -> v31 -> v32 -> v33 -> v34 -> v35 -> v36 -> v37 -> v38 -> v39 -> v40 -> v41 -> v42 -> v43 -> v44 lineage. Version 44 is current. The v2 -> v3 edge reconstructs the exact
 SubAgent admission authority, v3 -> v4 validates and establishes the root
 inventory projection, and v4 -> v5 moves lifecycle identity onto canonical
 entries and metadata. The v5 -> v6 edge replays any pending recovery frames,
@@ -372,6 +372,16 @@ It retains every historical edge and canonical fact. Returned uncertainty is an
 error ToolResult with explicit effect_outcome; the EffectAttempt remains failed.
 No new recovery ledger is created. Older writers reject this envelope. Startup
 validates source and current invariants atomically and current restart is read-only.
+
+## Frozen edit context
+
+Domain schema 44 appends 43 -> 44 without rewriting canonical records. Immutable
+message revisions carry a validated frozen context projection so later edits do
+not reconstruct discarded historical context. Logical schema 21 fences the new
+revision payload from older writers; exact logical v20 stores upgrade the domain
+manifest and logical fence atomically. Both migrations preserve all other
+canonical bytes, reject fingerprint or source drift, and leave failed upgrades
+unchanged.
 
 ## Request-bound accounting
 

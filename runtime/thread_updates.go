@@ -493,6 +493,14 @@ func (actor *threadRuntimeState) markItem(id string, kind ThreadItemChangeKind) 
 	}
 	actor.mutations.appendItem(ThreadItemChange{ItemID: id, Kind: kind})
 }
+
+func (actor *threadRuntimeState) markItemSnapshot(item ThreadItem, kind ThreadItemChangeKind) {
+	actor.markItem(item.ID, kind)
+	if index, found := actor.mutations.itemPosition(item.ID); found {
+		copy := item
+		actor.mutations.items[index].Item = &copy
+	}
+}
 func (actor *threadRuntimeState) markAppend(id string, offset int, text string) {
 	if _, found := actor.mutations.itemPosition(id); found {
 		return
@@ -549,7 +557,7 @@ func (actor *threadRuntimeState) takeUpdate(base uint64) ThreadUpdate {
 	update.Items = actor.mutations.items
 	for i := range update.Items {
 		change := &update.Items[i]
-		if change.Kind == ThreadItemAdded || change.Kind == ThreadItemReplaced {
+		if (change.Kind == ThreadItemAdded || change.Kind == ThreadItemReplaced) && change.Item == nil {
 			if index := actor.itemIndexByID(change.ItemID); index >= 0 {
 				item := view.Items[index]
 				change.Item = &item

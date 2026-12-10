@@ -15,8 +15,10 @@ import (
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/session/artifact"
+	"github.com/floegence/floret/v7/internal/session/contextpolicy"
 	"github.com/floegence/floret/v7/internal/threadsqlite"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/observation"
 	"github.com/floegence/floret/v7/storage/spi"
 	"github.com/floegence/floret/v7/threadquery"
 	"github.com/floegence/floret/v7/tools"
@@ -131,6 +133,459 @@ func TestMemberExecutionPathMatchesCanonicalHistory(t *testing.T) {
 		t.Fatalf("execution path differs: entries=%d context_equal=%t messages_equal=%t", selected.Sources, reflect.DeepEqual(want, selected.Context), reflect.DeepEqual(wantMessages, selected.Messages))
 	}
 	t.Logf("full_path=%d full_elapsed=%s execution_path=%d execution_elapsed=%s", len(complete), fullTime, selected.Sources, time.Since(start))
+}
+
+func TestMemberMessageRevisionDoesNotReadUnrelatedHistoricalBodies(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, backend := openDiskMemberRepo(t, filepath.Join(root, "catalog.sqlite"), true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", LogicalRequestID: "one", RequestFingerprint: "one", InputRequestFingerprint: "one-input", Input: session.Message{Role: session.User, Content: "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldBody := strings.Repeat("historical assistant body ", 4096)
+	if _, err := repo.Append(ctx, Entry{ID: "old-assistant", ThreadID: "thread", ParentID: first.UserMessage.ID, TurnID: "one", RunID: "run-one", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: oldBody}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ID: "one-done", ThreadID: "thread", TurnID: "one", RunID: "run-one", Type: EntryTurnMarker, TurnStatus: TurnCompleted}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", LogicalRequestID: "two", RequestFingerprint: "two", InputRequestFingerprint: "two-input", Input: session.Message{Role: session.User, Content: "second"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ID: "two-done", ThreadID: "thread", TurnID: "two", RunID: "run-two", Type: EntryTurnMarker, TurnStatus: TurnCompleted}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.PrepareQueryThread(ctx, "thread"); err != nil {
+		t.Fatal(err)
+	}
+	readiness, err := repo.ReadMessageRevisionReadiness(ctx, "thread")
+	if err != nil || readiness.Source.ID != second.UserMessage.ID || readiness.SourceOrdinal != 3 {
+		t.Fatalf("editable source position=%+v err=%v", readiness, err)
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq IN (SELECT seq FROM history_events WHERE scope_key='body:entry:assistant_message:content')`)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return fmt.Errorf("historical body blocks affected=%d err=%v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "edit-turn", RunID: "edit-run", LogicalRequestID: "edit", RequestFingerprint: "edit", InputRequestFingerprint: "edit-input", Input: session.Message{Role: session.User, Content: "replacement"}, EditSourceEntryID: second.UserMessage.ID, EditExpectedInput: second.UserMessage.Message})
+	if err != nil {
+		t.Fatalf("edit admission read unrelated historical body: %v", err)
+	}
+	revision, err := repo.Entry(ctx, "thread", "message-edit:edit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeMessageRevision(revision)
+	if err != nil || decoded.SourceEntryID != second.UserMessage.ID {
+		t.Fatalf("unexpected revision: %+v %v", decoded, err)
+	}
+}
+
+func TestMemberMessageRevisionRejectsUnreadyQueryWithoutRebuildingHistory(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", LogicalRequestID: "one", RequestFingerprint: "one", InputRequestFingerprint: "one-input", Input: session.Message{Role: session.User, Content: "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "one", RunID: "run-one", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: strings.Repeat("discarded historical answer ", 4096)}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FinishTurn(ctx, FinishTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", TerminalEntryID: "one-done", OutcomeFingerprint: "one-done", Status: TurnCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", LogicalRequestID: "two", RequestFingerprint: "two", InputRequestFingerprint: "two-input", Input: session.Message{Role: session.User, Content: "second"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FinishTurn(ctx, FinishTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", TerminalEntryID: "two-done", OutcomeFingerprint: "two-done", Status: TurnCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.PrepareQueryThread(ctx, "thread"); err != nil {
+		t.Fatal(err)
+	}
+	backend, ok := repo.backend.(*threadsqlite.Backend)
+	if !ok {
+		t.Fatalf("unexpected backend type %T", repo.backend)
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE floret_thread_header SET read_leaf_seq=NULL WHERE singleton=1`); err != nil {
+			return err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq IN (SELECT seq FROM history_events WHERE scope_key='body:entry:assistant_message:content')`)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return fmt.Errorf("historical body blocks affected=%d err=%v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "edit-turn", RunID: "edit-run", LogicalRequestID: "edit", RequestFingerprint: "edit", InputRequestFingerprint: "edit-input", Input: session.Message{Role: session.User, Content: "replacement"}, EditSourceEntryID: second.UserMessage.ID, EditExpectedInput: second.UserMessage.Message})
+	if !errors.Is(err, ErrAuthorityCorrupt) {
+		t.Fatalf("edit with an unready query projection should fail without rebuilding history: %v", err)
+	}
+	if _, err := repo.Entry(ctx, "thread", "message-edit:edit"); !errors.Is(err, ErrEntryNotFound) {
+		t.Fatalf("failed edit published a revision: %v (first source %s)", err, first.UserMessage.ID)
+	}
+}
+
+func TestLegacyMemberMessageRevisionValidationDoesNotReadHistoricalBodies(t *testing.T) {
+	ctx := t.Context()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "catalog.sqlite")
+	repo, backend := openDiskMemberRepo(t, path, true)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", LogicalRequestID: "one", RequestFingerprint: "one", InputRequestFingerprint: "one-input", Input: session.Message{Role: session.User, Content: "first"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "one", RunID: "run-one", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: strings.Repeat("unrelated historical answer ", 2048)}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FinishTurn(ctx, FinishTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", TerminalEntryID: "one-done", OutcomeFingerprint: "one-done", Status: TurnCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	second, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", LogicalRequestID: "two", RequestFingerprint: "two", InputRequestFingerprint: "two-input", Input: session.Message{Role: session.User, Content: strings.Repeat("editable input ", 4096)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.FinishTurn(ctx, FinishTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", TerminalEntryID: "two-done", OutcomeFingerprint: "two-done", Status: TurnCompleted}); err != nil {
+		t.Fatal(err)
+	}
+	pathEntries, err := repo.Path(ctx, "thread", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := AcceptTurnRequest{ThreadID: "thread", LogicalRequestID: "legacy-edit", InputRequestFingerprint: "legacy-input", EditSourceEntryID: second.UserMessage.ID, EditExpectedInput: second.UserMessage.Message}
+	revision, err := prepareMessageRevision(pathEntries, request, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, revision, AppendOptions{Root: revision.ParentID == ""}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := repo.Entry(ctx, "thread", revision.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := backend.Catalog.Resolve(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq IN (SELECT seq FROM history_events WHERE scope_key='body:entry:assistant_message:content')`)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return fmt.Errorf("historical body blocks affected=%d err=%v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ValidateMessageRevision(ctx, "thread", stored); err != nil {
+		t.Fatalf("legacy revision validation read unrelated historical body: %v", err)
+	}
+	if err := backend.Files.Update(ctx, file, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq IN (SELECT seq FROM history_events WHERE scope_key='body:entry:user_message:content')`)
+		if err != nil {
+			return err
+		}
+		count, err := result.RowsAffected()
+		if err != nil || count == 0 {
+			return fmt.Errorf("selected source body blocks affected=%d err=%v", count, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.ValidateMessageRevision(ctx, "thread", stored); !errors.Is(err, member.ErrContentIntegrity) {
+		t.Fatalf("corrupt selected source accepted: %v", err)
+	}
+}
+
+func TestMemberMessageRevisionCarriesValidatedContextAcrossRestart(t *testing.T) {
+	ctx := t.Context()
+	repo, path := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "one", RunID: "run-one", LogicalRequestID: "one", RequestFingerprint: "one", InputRequestFingerprint: "one-input", Input: session.Message{Role: session.User, Content: "original"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := NewThreadContextPolicyEntry("thread", "one", "run-one", "test", "model", contextpolicy.Policy{ContextWindowTokens: 64000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, policy, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := NewThreadContextStatusEntry(observation.ContextStatus{
+		ThreadID: "thread", TurnID: "one", RunID: "run-one", Provider: "test", Model: "model",
+		Phase: observation.ContextPhaseProviderUsage, Status: observation.ContextStatusStable,
+		Usage: observation.ProviderUsage{Available: true, InputTokensReported: true, InputTokenScope: "request_input", InputTokens: 80, OutputTokens: 20},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, status, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "one", RunID: "run-one", Type: EntryTurnMarker, TurnStatus: TurnCompleted}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	edit := AcceptTurnRequest{ThreadID: "thread", TurnID: "two", RunID: "run-two", LogicalRequestID: "edit", RequestFingerprint: "edit", InputRequestFingerprint: "edit-input", Input: session.Message{Role: session.User, Content: "replacement"}, EditSourceEntryID: first.UserMessage.ID, EditExpectedInput: first.UserMessage.Message}
+	if _, err := repo.AcceptTurn(ctx, edit); err != nil {
+		t.Fatal(err)
+	}
+	validate := func() {
+		t.Helper()
+		entry, err := repo.Entry(ctx, "thread", "message-edit:edit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		revision, err := DecodeMessageRevision(entry)
+		if err != nil || revision.Context == nil || revision.Context.Model.Model != "model" || revision.UsageTotals == nil || revision.UsageTotals.InputTokens != 80 {
+			t.Fatalf("revision context=%+v totals=%+v err=%v", revision.Context, revision.UsageTotals, err)
+		}
+		if _, err := repo.ValidateMessageRevision(ctx, "thread", entry); err != nil {
+			t.Fatalf("validate revision: %v", err)
+		}
+		assertContextProjection(t, repo, "thread")
+	}
+	validate()
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	validate()
+}
+
+func TestMemberMessageRevisionSuffixBarriersRejectUnknownEffectsAndSteering(t *testing.T) {
+	ctx := t.Context()
+	t.Run("unknown effect", func(t *testing.T) {
+		repo, _ := newTestMemberRepo(t)
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "unknown"}); err != nil {
+			t.Fatal(err)
+		}
+		accepted, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "unknown", TurnID: "turn", RunID: "run", LogicalRequestID: "input", RequestFingerprint: "input", InputRequestFingerprint: "input", Input: session.Message{Role: session.User, Content: "original"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call := Entry{ID: "tool-call", ThreadID: "unknown", TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "subagents", ToolArgs: `{}`}}
+		if _, err := repo.AppendRuntimeFacts(ctx, "unknown", []Entry{call}); err != nil {
+			t.Fatal(err)
+		}
+		prepared, err := repo.PrepareEffectAttempt(ctx, PrepareEffectAttemptRequest{Invocation: EffectInvocationIdentity{ThreadID: "unknown", TurnID: "turn", RunID: "run", ToolCallID: "call", ToolName: "subagents", ArgumentHash: StableHash(`{}`)}, RequestFingerprint: "effect", Now: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.BeginEffectDispatch(ctx, BeginEffectDispatchRequest{EffectAttemptID: prepared.Attempt.EffectAttemptID, RequestFingerprint: "effect", AuthorizationProofHash: "proof", Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.FailUnknownEffectTurn(ctx, FailUnknownEffectTurnRequest{ThreadID: "unknown", TurnID: "turn", RunID: "run", Now: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := repo.Thread(ctx, "unknown")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = repo.viewThreadRecords(ctx, "unknown", func(tx spi.ReadTx) error {
+			journal := member.From(tx)
+			event, err := journal.Entry(accepted.UserMessage.ID)
+			if err != nil {
+				return err
+			}
+			source, err := memberPathEntry(journal, event)
+			if err != nil {
+				return err
+			}
+			return validateMemberRevisionBarriers(ctx, tx, meta, source)
+		})
+		if !errors.Is(err, ErrEffectOutcomeUnknown) {
+			t.Fatalf("unknown effect barrier=%v", err)
+		}
+	})
+	t.Run("applied steering", func(t *testing.T) {
+		repo, _ := newTestMemberRepo(t)
+		if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "steering"}); err != nil {
+			t.Fatal(err)
+		}
+		accepted, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "steering", TurnID: "turn", RunID: "run", LogicalRequestID: "input", RequestFingerprint: "input", InputRequestFingerprint: "input", Input: session.Message{Role: session.User, Content: "original"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := Entry{ID: "steering-request", ThreadID: "steering", TurnID: "turn", RunID: "run", Type: EntrySteeringRequested, RequestKey: "steering-request", RequestFingerprint: "steering-request", Message: session.Message{Role: session.User, Content: "new direction"}}
+		if _, err := repo.AppendRuntimeFacts(ctx, "steering", []Entry{request}); err != nil {
+			t.Fatal(err)
+		}
+		payload, err := json.Marshal(SteeringResolution{SteeringID: request.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.AppendRuntimeFacts(ctx, "steering", []Entry{{ID: "steering-applied", ThreadID: "steering", TurnID: "turn", RunID: "run", Type: EntrySteeringApplied, Payload: payload}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.FinishTurn(ctx, FinishTurnRequest{ThreadID: "steering", TurnID: "turn", RunID: "run", TerminalEntryID: "done", OutcomeFingerprint: "done", Status: TurnCompleted}); err != nil {
+			t.Fatal(err)
+		}
+		meta, err := repo.Thread(ctx, "steering")
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = repo.viewThreadRecords(ctx, "steering", func(tx spi.ReadTx) error {
+			journal := member.From(tx)
+			event, err := journal.Entry(accepted.UserMessage.ID)
+			if err != nil {
+				return err
+			}
+			source, err := memberPathEntry(journal, event)
+			if err != nil {
+				return err
+			}
+			return validateMemberRevisionBarriers(ctx, tx, meta, source)
+		})
+		if !errors.Is(err, ErrRequestConflict) {
+			t.Fatalf("steering barrier=%v", err)
+		}
+	})
+}
+
+func TestMemberMessageRevisionReadinessRejectsHostWorkBoundaries(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		state string
+		want  error
+	}{
+		{name: "pending", state: "bound", want: ErrActiveTurn},
+		{name: "unknown", state: "unknown", want: ErrEffectOutcomeUnknown},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			repo, _ := newTestMemberRepo(t)
+			const thread = "message-revision-work"
+			if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{
+				ThreadID: thread, TurnID: "turn", RunID: "run", LogicalRequestID: "input",
+				RequestFingerprint: "input", InputRequestFingerprint: "input",
+				Input: session.Message{Role: session.User, Content: "editable input"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			call := Entry{ID: "call", ThreadID: thread, TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "shell", ToolArgs: `{}`}}
+			if _, err := repo.AppendRuntimeFacts(ctx, thread, []Entry{call}); err != nil {
+				t.Fatal(err)
+			}
+			invocation := EffectInvocationIdentity{ThreadID: thread, TurnID: "turn", RunID: "run", ToolCallID: "call", ToolName: "shell", ArgumentHash: StableHash(`{}`)}
+			prepared, err := repo.PrepareEffectAttempt(ctx, PrepareEffectAttemptRequest{Invocation: invocation, RequestFingerprint: "effect"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := repo.BeginEffectDispatch(ctx, BeginEffectDispatchRequest{EffectAttemptID: prepared.Attempt.EffectAttemptID, RequestFingerprint: "effect", AuthorizationProofHash: "proof"}); err != nil {
+				t.Fatal(err)
+			}
+			work := HostWork{ID: "work", ExecutorID: "executor", Invocation: invocation, State: "bound"}
+			if _, err := repo.BindHostWork(ctx, work); err != nil {
+				t.Fatal(err)
+			}
+			if test.state == "unknown" {
+				if _, err := repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: thread, ID: work.ID, ExecutorID: work.ExecutorID, State: "unknown", Notice: "outcome unknown", OutputUnavailable: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := repo.ReadMessageRevisionReadiness(ctx, thread); !errors.Is(err, test.want) {
+				t.Fatalf("message revision accepted %s host work: %v", test.state, err)
+			}
+		})
+	}
+}
+
+func TestMemberControlBoundaryReadStartsAtSelectedInput(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	var source Entry
+	const turns = 40
+	for index := range turns {
+		turn := fmt.Sprintf("turn-%d", index)
+		run := fmt.Sprintf("run-%d", index)
+		accepted, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: turn, RunID: run, LogicalRequestID: turn, RequestFingerprint: turn, InputRequestFingerprint: turn + "-input", Input: session.Message{Role: session.User, Content: turn}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if index == turns/2-1 {
+			source = accepted.UserMessage
+		}
+		if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: turn, RunID: run, Type: EntryTurnMarker, TurnStatus: TurnCompleted}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	meta, err := repo.Thread(ctx, "thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var visited []member.EntryEvent
+	if err := repo.viewThreadRecords(ctx, "thread", func(tx spi.ReadTx) error {
+		journal := member.From(tx)
+		return journal.VisitControlBoundariesAfter(meta.LeafID, source.ID, func(event member.EntryEvent) error {
+			visited = append(visited, event)
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := 2*(turns-turns/2) + 1
+	if len(visited) != want {
+		t.Fatalf("control boundary count=%d want=%d", len(visited), want)
+	}
+	for _, event := range visited {
+		if event.Number <= source.PathDepth-1 {
+			t.Fatalf("read prefix boundary %s at %d for source depth %d", event.ID, event.Number, source.PathDepth)
+		}
+	}
 }
 
 func TestMemberRetryRetainsCustomSavePointParent(t *testing.T) {

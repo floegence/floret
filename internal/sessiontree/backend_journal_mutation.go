@@ -8,6 +8,7 @@ import (
 
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/storagebridge"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
@@ -29,7 +30,15 @@ func (repo *BackendRepo) canonicalJournalUpdate(ctx context.Context, threadID st
 	return repo.canonicalJournalUpdateWithRecords(ctx, threadID, mutate, legacy, nil)
 }
 
+func (repo *BackendRepo) canonicalMessageEditUpdate(ctx context.Context, threadID string, mutate func(*canonicalJournalMutation) error, legacy func(*MemoryRepo) error) error {
+	return repo.canonicalJournalUpdateConfigured(ctx, threadID, mutate, legacy, nil, true)
+}
+
 func (repo *BackendRepo) canonicalJournalUpdateWithRecords(ctx context.Context, threadID string, mutate func(*canonicalJournalMutation) error, legacy func(*MemoryRepo) error, settle func(spi.WriteTx) error) error {
+	return repo.canonicalJournalUpdateConfigured(ctx, threadID, mutate, legacy, settle, false)
+}
+
+func (repo *BackendRepo) canonicalJournalUpdateConfigured(ctx context.Context, threadID string, mutate func(*canonicalJournalMutation) error, legacy func(*MemoryRepo) error, settle func(spi.WriteTx) error, boundedMessageEdit bool) error {
 	if repo == nil || ctx == nil || strings.TrimSpace(threadID) == "" {
 		return spi.ErrInvalidArgument
 	}
@@ -39,7 +48,7 @@ func (repo *BackendRepo) canonicalJournalUpdateWithRecords(ctx context.Context, 
 		}
 	}
 	if delegate := repo.delegate.Load(); delegate != nil {
-		return delegate.canonicalJournalUpdateWithRecords(ctx, threadID, mutate, legacy, settle)
+		return delegate.canonicalJournalUpdateConfigured(ctx, threadID, mutate, legacy, settle, boundedMessageEdit)
 	}
 	if repo.domainFormat().version < backendDomainV32Version {
 		if settle == nil {
@@ -52,11 +61,20 @@ func (repo *BackendRepo) canonicalJournalUpdateWithRecords(ctx context.Context, 
 			return settle(tx)
 		})
 	}
+	if boundedMessageEdit && !member.Enabled(repo.backend) {
+		boundedMessageEdit = false
+	}
 	if err := repo.prepareThreadIfNeeded(ctx, threadID); err != nil {
 		return err
 	}
 	for {
-		continuation, err := repo.loadQueryContinuation(ctx, threadID)
+		var continuation *canonicalQueryContinuation
+		var err error
+		if boundedMessageEdit {
+			continuation, err = repo.loadMessageEditContinuation(ctx, threadID)
+		} else {
+			continuation, err = repo.loadQueryContinuation(ctx, threadID)
+		}
 		if errors.Is(err, spi.ErrConflict) {
 			continue
 		}

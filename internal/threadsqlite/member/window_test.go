@@ -5,8 +5,55 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
+
+func TestMessageEditProjectionSelectorsUseReadItemIndexes(t *testing.T) {
+	file := newTestMember(t, "thread", 1)
+	if err := file.transaction(t.Context(), func(journal *Journal) error {
+		cases := []struct {
+			name  string
+			query string
+			index string
+		}{
+			{name: "source identity", query: `SELECT position FROM read_items WHERE generation=1 AND view_kind='message' AND node_kind='item' AND item_id='source'`, index: "SEARCH read_items"},
+			{name: "query suffix", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind='message' AND node_kind='item' AND position>=1`, index: "read_item_position"},
+			{name: "query turn group", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind IN ('message','tool') AND turn_id='turn'`, index: "read_turn"},
+			{name: "node turn group", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind='node' AND turn_id='turn'`, index: "read_turn"},
+			{name: "later turns", query: `SELECT turn_id FROM read_items WHERE generation=1 AND view_kind='turn' AND parent_key='' AND first_seq>=1`, index: "PRIMARY KEY"},
+			{name: "compaction and receipt suffix", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind='node' AND node_kind IN ('compaction','receipt') AND first_seq>=1`, index: "read_event_boundary"},
+			{name: "pending turn", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind='pending' AND turn_id='turn'`, index: "read_turn"},
+			{name: "pending suffix", query: `SELECT item_id FROM read_items WHERE generation=1 AND view_kind='pending' AND parent_key='' AND turn_id IS NULL AND first_seq>=1`, index: "PRIMARY KEY"},
+		}
+		for _, test := range cases {
+			rows, err := journal.tx.QueryContext(journal.ctx, `EXPLAIN QUERY PLAN `+test.query)
+			if err != nil {
+				return err
+			}
+			var details []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					_ = rows.Close()
+					return err
+				}
+				details = append(details, detail)
+			}
+			if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+				return err
+			}
+			plan := strings.Join(details, "\n")
+			if strings.Contains(plan, "SCAN read_items") || !strings.Contains(plan, test.index) {
+				return fmt.Errorf("%s selector is not indexed: %s", test.name, plan)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestMemberReadMemoEndsWithSnapshot(t *testing.T) {
 	file := newTestMember(t, "thread", 1)

@@ -642,7 +642,9 @@ func TestSourceTailProgressUsesCurrentInteractionAttention(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			actor := &threadRuntimeState{state: threadRuntimeData{view: ThreadView{Activity: ThreadActivityActive}}}
 			canonical := canonicalThreadView{ThreadView: ThreadView{Activity: ThreadActivityActive, Interactions: tc.interactions}}
-			(&threadRuntimeService{}).installSourceTail(actor, canonical, threadSourceProjection{})
+			if err := (&threadRuntimeService{}).installSourceTail(actor, canonical, threadSourceProjection{}); err != nil {
+				t.Fatal(err)
+			}
 			if actor.state.view.Attention != tc.want || (actor.state.view.RunProgress == nil) != (tc.want != (AttentionSummary{})) {
 				t.Fatalf("attention=%+v progress=%+v", actor.state.view.Attention, actor.state.view.RunProgress)
 			}

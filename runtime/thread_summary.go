@@ -140,6 +140,11 @@ func (service *threadRuntimeService) Summary(ctx context.Context, id identity.Th
 // Summary positions are disposable indexes over the actor's accepted items.
 // Ordinary growth visits only changed rows; explicit reorder/removal may rebuild.
 func (actor *threadRuntimeState) refreshSummaryPositions() {
+	if actor.state.messageEditActive || actor.sourceWindow != nil && actor.sourceWindow.summary != nil {
+		actor.summaryIndexed = false
+		actor.summaryPreviewIndex, actor.summaryTimeIndex = -1, -1
+		return
+	}
 	if actor.mutations.order {
 		actor.summaryIndexed = false
 	}
@@ -188,6 +193,9 @@ func summaryItemText(item ThreadItem) string {
 // Source windows carry the exact latest canonical preview alongside their
 // selected interval; custom repositories retain the complete-history reader.
 func (actor *threadRuntimeState) hasCompleteSummaryPreview() bool {
+	if actor.state.messageEditActive && (actor.sourceWindow == nil || actor.sourceWindow.summary == nil) {
+		return false
+	}
 	actor.refreshSummaryPositions()
 	return actor.sourceWindow == nil || actor.sourceWindow.summary != nil || !actor.sourceWindow.hasAfter && (!actor.sourceWindow.hasBefore || actor.summaryPreviewIndex >= 0)
 }

@@ -247,9 +247,16 @@ func (repo *BackendRepo) AcceptTurn(ctx context.Context, req AcceptTurnRequest) 
 		*field = strings.TrimSpace(*field)
 	}
 	var result AcceptTurnResult
-	err := repo.canonicalJournalUpdate(ctx, req.ThreadID, func(mutation *canonicalJournalMutation) error {
+	mutate := func(mutation *canonicalJournalMutation) error {
 		return mutation.acceptTurn(req, &result)
-	}, func(memory *MemoryRepo) error { var err error; result, err = memory.AcceptTurn(ctx, req); return err })
+	}
+	legacy := func(memory *MemoryRepo) error { var err error; result, err = memory.AcceptTurn(ctx, req); return err }
+	var err error
+	if req.EditSourceEntryID != "" {
+		err = repo.canonicalMessageEditUpdate(ctx, req.ThreadID, mutate, legacy)
+	} else {
+		err = repo.canonicalJournalUpdate(ctx, req.ThreadID, mutate, legacy)
+	}
 	if err != nil {
 		return AcceptTurnResult{}, err
 	}
@@ -335,19 +342,25 @@ func (mutation *canonicalJournalMutation) acceptTurn(req AcceptTurnRequest, resu
 		}
 	}
 	if req.EditSourceEntryID != "" {
-		path, err := canonicalCompletePath(ctx, mutation.tx, req.ThreadID, mutation.meta.LeafID)
-		if err != nil {
-			return err
-		}
-		if err := mutation.repo.visitThreadMetadata(ctx, mutation.tx, func(child ThreadMeta) error {
-			if MessageRevisionRejectsChild(path, req.EditSourceEntryID, child) {
-				return ErrActiveTurn
+		var revision Entry
+		var err error
+		if member.From(mutation.tx) != nil {
+			revision, err = prepareMemberMessageRevision(ctx, mutation.tx, mutation.repo, mutation.meta, req, now, true)
+		} else {
+			path, pathErr := canonicalCompletePath(ctx, mutation.tx, req.ThreadID, mutation.meta.LeafID)
+			if pathErr != nil {
+				return pathErr
 			}
-			return nil
-		}); err != nil {
-			return err
+			if childErr := mutation.repo.visitThreadMetadata(ctx, mutation.tx, func(child ThreadMeta) error {
+				if MessageRevisionRejectsChild(path, req.EditSourceEntryID, child) {
+					return ErrActiveTurn
+				}
+				return nil
+			}); childErr != nil {
+				return childErr
+			}
+			revision, err = prepareMessageRevision(path, req, now)
 		}
-		revision, err := prepareMessageRevision(path, req, now)
 		if err != nil {
 			return err
 		}

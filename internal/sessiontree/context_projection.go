@@ -85,6 +85,22 @@ func (projection *ThreadContextProjection) Observe(entry Entry) error {
 			totals := *revision.UsageTotals
 			out.UsageTotals = &totals
 		}
+		if revision.Context != nil {
+			context := revision.Context
+			out.Model, out.Policy, out.Usage = context.Model, context.Policy, nil
+			if context.Usage != nil {
+				usage := *context.Usage
+				out.Usage = &usage
+			}
+			projection.usageProjection = ContextUsageProjection{
+				Model: context.Model, Policy: context.Policy, Usage: event.CloneThreadContextUsage(context.ContextUsage),
+			}
+			projection.hasPolicy = context.HasPolicy
+			projection.latestContextObservedAt = context.UpdatedAt
+			projection.sources.Revision = entry.ID
+			projection.sources.Policy, projection.sources.Usage = "", ""
+			projection.sources.Confirmed, projection.sources.Estimate = "", ""
+		}
 	}
 	compactions := out.Compactions
 	defer func() { out.Compactions = compactions }()

@@ -24,6 +24,7 @@ type contextProjectionSources struct {
 	Usage       string                              `json:"usage,omitempty"`
 	Confirmed   string                              `json:"confirmed,omitempty"`
 	Estimate    string                              `json:"estimate,omitempty"`
+	Revision    string                              `json:"revision,omitempty"`
 	Compactions map[string]contextCompactionSources `json:"compactions,omitempty"`
 }
 
@@ -57,7 +58,7 @@ func contextProjectionKey(thread string) []byte { return backendDomainKey(thread
 
 func (sources contextProjectionSources) ids() map[string]bool {
 	ids := map[string]bool{}
-	for _, id := range []string{sources.Policy, sources.Usage, sources.Confirmed, sources.Estimate} {
+	for _, id := range []string{sources.Policy, sources.Usage, sources.Confirmed, sources.Estimate, sources.Revision} {
 		if id != "" {
 			ids[id] = true
 		}
@@ -139,22 +140,38 @@ func restoreContextSources(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, 
 			compactIDs[id] = true
 		}
 	}
-	for id := range compactIDs {
-		entries = append(entries, byID[id])
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].PathDepth < entries[j].PathDepth })
 	var projection ThreadContextProjection
-	for _, entry := range entries {
-		if err := projection.Observe(entry); err != nil {
+	if id := stored.Sources.Revision; id != "" {
+		revision := byID[id]
+		if revision.Type != EntryMessageRevision {
+			return ThreadContextProjection{}, ErrAuthorityCorrupt
+		}
+		decoded, err := DecodeMessageRevision(revision)
+		if err != nil || decoded.Context == nil {
+			return ThreadContextProjection{}, errors.Join(ErrAuthorityCorrupt, err)
+		}
+		if err := projection.Observe(revision); err != nil {
 			return ThreadContextProjection{}, err
 		}
+	} else {
+		for id := range compactIDs {
+			entries = append(entries, byID[id])
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].PathDepth < entries[j].PathDepth })
+		for _, entry := range entries {
+			if err := projection.Observe(entry); err != nil {
+				return ThreadContextProjection{}, err
+			}
+		}
 	}
-	if len(projection.sources.Compactions) != len(stored.Sources.Compactions) {
+	if stored.Sources.Revision == "" && len(projection.sources.Compactions) != len(stored.Sources.Compactions) {
 		return ThreadContextProjection{}, ErrAuthorityCorrupt
 	}
-	for key, source := range stored.Sources.Compactions {
-		if projection.sources.Compactions[key] != source {
-			return ThreadContextProjection{}, ErrAuthorityCorrupt
+	if stored.Sources.Revision == "" {
+		for key, source := range stored.Sources.Compactions {
+			if projection.sources.Compactions[key] != source {
+				return ThreadContextProjection{}, ErrAuthorityCorrupt
+			}
 		}
 	}
 	if id := stored.Sources.Policy; id != "" {
@@ -179,10 +196,12 @@ func restoreContextSources(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, 
 		return &value, nil
 	}
 	var err error
-	if projection.state.Usage, err = status(stored.Sources.Usage); err != nil {
-		return ThreadContextProjection{}, err
+	if stored.Sources.Usage != "" {
+		if projection.state.Usage, err = status(stored.Sources.Usage); err != nil {
+			return ThreadContextProjection{}, err
+		}
 	}
-	if projection.usageProjection.Usage != nil {
+	if projection.usageProjection.Usage != nil && stored.Sources.Revision == "" {
 		projection.usageProjection.Usage = &event.ThreadContextUsage{}
 	}
 	for _, field := range []struct {

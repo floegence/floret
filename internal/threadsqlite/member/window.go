@@ -3,6 +3,7 @@ package member
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"github.com/floegence/floret/v7/storage/spi"
 	"strings"
 )
@@ -27,6 +28,171 @@ func (journal *Journal) MarkWindow(valid bool) error {
 	}
 	_, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET window_valid=? WHERE singleton=1`, valid)
 	return err
+}
+
+// RewindReadPath removes derived reading/query rows for the edited turn and
+// its indexed suffix. The input must be an active opening user message.
+func (journal *Journal) RewindReadPath(leaf, input string) (int64, error) {
+	if journal.readOnly || leaf == "" || input == "" {
+		return 0, spi.ErrInvalidArgument
+	}
+	var inputDepth, inputSeq int64
+	var inputTurn, inputKind string
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT path_depth,seq,coalesce(turn_id,''),kind FROM `+journal.database+`history_events WHERE event_id=? AND entry_no IS NOT NULL`, input).Scan(&inputDepth, &inputSeq, &inputTurn, &inputKind); err != nil {
+		return 0, fmt.Errorf("locate rewind input: %w", errors.Join(ErrContentIntegrity, err))
+	}
+	if inputKind != "user_message" || inputTurn == "" {
+		return 0, ErrContentIntegrity
+	}
+	ancestor, err := journal.Ancestor(leaf, inputDepth)
+	if err != nil || ancestor.ID != input {
+		return 0, fmt.Errorf("verify rewind input ancestry: %w", errors.Join(ErrContentIntegrity, err))
+	}
+	table := journal.database + `read_items`
+	var sourcePosition, sourceQueryPosition int64
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT position FROM `+table+` WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='node' AND node_kind='item' AND item_id=? AND role='user' AND first_seq=? AND last_seq=? AND fold_flags=0 AND opens_turn=1`, input, inputSeq, inputSeq).Scan(&sourcePosition); err != nil {
+		return 0, fmt.Errorf("locate rewind window input: %w", errors.Join(ErrContentIntegrity, err))
+	}
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT position FROM `+table+` WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='message' AND node_kind='item' AND item_id=? AND role='user' AND turn_id=? AND first_seq=? AND last_seq=?`, input, inputTurn, inputSeq, inputSeq).Scan(&sourceQueryPosition); err != nil {
+		return 0, fmt.Errorf("locate rewind query input: %w", errors.Join(ErrContentIntegrity, err))
+	}
+	order := sourceQueryPosition
+	turns, err := journal.rewindTurns(leaf, inputTurn, inputSeq, inputDepth)
+	if err != nil {
+		return 0, err
+	}
+	for _, turn := range turns {
+		if err := journal.deleteReadItemDerived(`view_kind IN ('message','tool') AND turn_id=?`, turn); err != nil {
+			return 0, err
+		}
+		if err := journal.deleteReadItemDerived(`view_kind='node' AND turn_id=?`, turn); err != nil {
+			return 0, err
+		}
+		if err := journal.deleteReadItemDerived(`view_kind='turn' AND item_id=?`, turn); err != nil {
+			return 0, err
+		}
+	}
+	if err := journal.deleteReadItemDerived(`view_kind IN ('message','tool') AND node_kind='item' AND position>=?`, order); err != nil {
+		return 0, err
+	}
+	if err := journal.deleteReadItemDerived(`view_kind='node' AND node_kind='item' AND position>=?`, sourcePosition); err != nil {
+		return 0, err
+	}
+	if err := journal.deleteReadItemDerived(`view_kind='node' AND node_kind IN ('compaction','receipt') AND first_seq>=?`, inputSeq); err != nil {
+		return 0, err
+	}
+	pending, approvals, err := journal.deletePendingAfter(inputSeq, turns)
+	if err != nil {
+		return 0, err
+	}
+	if pending > 0 {
+		result, err := journal.tx.ExecContext(journal.ctx, `UPDATE `+journal.database+`floret_thread_header SET pending_count=pending_count-?,approval_count=approval_count-? WHERE singleton=1 AND pending_count>=? AND approval_count>=?`, pending, approvals, pending, approvals)
+		if err := oneNodeChanged(result, err); err != nil {
+			return 0, errors.Join(ErrContentIntegrity, err)
+		}
+	}
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`context_lifecycle_sources WHERE source_seq>=?`, inputSeq); err != nil {
+		return 0, err
+	}
+	if err := journal.StoreContextSources(nil, nil); err != nil {
+		return 0, err
+	}
+	return order, nil
+}
+
+func (journal *Journal) rewindTurns(leaf, inputTurn string, inputSeq, inputDepth int64) ([]string, error) {
+	table := journal.database + `read_items`
+	events := journal.database + `history_events`
+	var sourceStart, sourceTurn string
+	var sourceDepth int64
+	var sourceKind, sourceMarker string
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT event.event_id,event.path_depth,event.kind,event.turn_marker,event.turn_id FROM `+table+` item JOIN `+events+` event ON event.seq=item.first_seq WHERE item.generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND item.view_kind='turn' AND item.node_kind='item' AND item.item_id=?`, inputTurn).Scan(&sourceStart, &sourceDepth, &sourceKind, &sourceMarker, &sourceTurn); err != nil {
+		return nil, errors.Join(ErrContentIntegrity, err)
+	}
+	if sourceKind != "turn_marker" || sourceMarker != "started" || sourceTurn != inputTurn || sourceDepth >= inputDepth {
+		return nil, ErrContentIntegrity
+	}
+	ancestor, err := journal.Ancestor(leaf, sourceDepth)
+	if err != nil || ancestor.ID != sourceStart {
+		return nil, errors.Join(ErrContentIntegrity, err)
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, `SELECT item.turn_id,item.first_seq,event.event_id,event.path_depth,event.kind,event.turn_id,event.turn_marker FROM `+table+` item JOIN `+events+` event ON event.seq=item.first_seq WHERE item.generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND item.view_kind='turn' AND item.node_kind='item' AND item.parent_key='' AND item.first_seq>=? ORDER BY item.first_seq`, inputSeq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	turns := []string{inputTurn}
+	seen := map[string]bool{inputTurn: true}
+	for rows.Next() {
+		var turn, id, eventTurn, kind, marker string
+		var firstSeq, depth int64
+		if err := rows.Scan(&turn, &firstSeq, &id, &depth, &kind, &eventTurn, &marker); err != nil {
+			return nil, err
+		}
+		if turn == "" || firstSeq < inputSeq || depth <= inputDepth || kind != "turn_marker" || marker != "started" || eventTurn != turn {
+			return nil, ErrContentIntegrity
+		}
+		ancestor, err := journal.Ancestor(leaf, depth)
+		if err != nil || ancestor.ID != id {
+			return nil, errors.Join(ErrContentIntegrity, err)
+		}
+		if !seen[turn] {
+			seen[turn] = true
+			turns = append(turns, turn)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return turns, nil
+}
+
+func (journal *Journal) deleteReadItemDerived(predicate string, args ...any) error {
+	if journal.readOnly {
+		return spi.ErrInvalidArgument
+	}
+	table := journal.database + `read_items`
+	items := `SELECT item_id FROM ` + table + ` WHERE generation=(SELECT read_gen FROM ` + journal.database + `floret_thread_header WHERE singleton=1) AND ` + predicate
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_text_ranges WHERE item_id IN (`+items+`)`, args...); err != nil {
+		return err
+	}
+	if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`read_tool_calls WHERE item_id IN (`+items+`)`, args...); err != nil {
+		return err
+	}
+	_, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+table+` WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND `+predicate, args...)
+	return err
+}
+
+func (journal *Journal) deletePendingAfter(inputSeq int64, turns []string) (int64, int64, error) {
+	table := journal.database + `read_items`
+	var pending, approvals int64
+	remove := func(predicate string, args ...any) error {
+		rows, err := journal.tx.QueryContext(journal.ctx, `DELETE FROM `+table+` WHERE generation=(SELECT read_gen FROM `+journal.database+`floret_thread_header WHERE singleton=1) AND view_kind='pending' AND `+predicate+` RETURNING role`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var role string
+			if err := rows.Scan(&role); err != nil {
+				return err
+			}
+			pending++
+			if role == "approval" {
+				approvals++
+			}
+		}
+		return rows.Err()
+	}
+	for _, turn := range turns {
+		if err := remove(`turn_id=?`, turn); err != nil {
+			return 0, 0, err
+		}
+	}
+	if err := remove(`parent_key='' AND turn_id IS NULL AND first_seq>=?`, inputSeq); err != nil {
+		return 0, 0, err
+	}
+	return pending, approvals, nil
 }
 
 func (journal *Journal) ModelSources() ([]string, error) {

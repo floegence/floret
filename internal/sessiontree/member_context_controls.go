@@ -79,9 +79,35 @@ func readMemberContextScalars(ctx context.Context, tx spi.ReadTx, meta ThreadMet
 		return ThreadContextProjection{}, false, err
 	}
 	var stored storedContextProjection
-	if err := decodeCanonicalBodyJSON(raw, &stored); err != nil || stored.Leaf != (contextSourceRef{}) || len(stored.Sources.Compactions) != 0 {
+	if err := decodeCanonicalBodyJSON(raw, &stored); err != nil || stored.Leaf != (contextSourceRef{}) {
 		return ThreadContextProjection{}, false, errors.Join(ErrAuthorityCorrupt, err)
 	}
+	compactionRefs := map[string]bool{}
+	for _, source := range stored.Sources.Compactions {
+		for _, id := range []string{source.First, source.Last, source.Terminal} {
+			if id != "" {
+				compactionRefs[id] = true
+			}
+		}
+	}
+	stored.Sources.Compactions = nil
+	wanted := stored.Sources.ids()
+	refs := make([]contextSourceRef, 0, len(wanted))
+	seen := map[string]bool{}
+	for _, ref := range stored.Refs {
+		if compactionRefs[ref.ID] {
+			continue
+		}
+		if ref.ID == "" || !wanted[ref.ID] || seen[ref.ID] {
+			return ThreadContextProjection{}, false, ErrAuthorityCorrupt
+		}
+		seen[ref.ID] = true
+		refs = append(refs, ref)
+	}
+	if len(refs) != len(wanted) {
+		return ThreadContextProjection{}, false, ErrAuthorityCorrupt
+	}
+	stored.Refs = refs
 	projection, err := restoreContextSources(ctx, tx, meta, stored)
 	return projection, true, err
 }
@@ -120,6 +146,23 @@ func rebuildMemberContextControls(ctx context.Context, tx spi.WriteTx, meta Thre
 
 func appendMemberContextControls(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
 	journal := member.From(tx)
+	if entry.Type == EntryMessageRevision {
+		revision, err := DecodeMessageRevision(entry)
+		if err != nil {
+			return err
+		}
+		if revision.Context == nil {
+			return rebuildMemberContextControls(ctx, tx, meta)
+		}
+		var projection ThreadContextProjection
+		if err := projection.Observe(entry); err != nil {
+			return err
+		}
+		if err := writeMemberContextScalars(ctx, tx, meta, projection); err != nil {
+			return err
+		}
+		return recordContextLifecycle(journal, entry)
+	}
 	if scalarContextEntry(entry) {
 		previous := meta
 		previous.LeafID = entry.ParentID

@@ -507,6 +507,47 @@ eligibility still reads thread metadata. It is not a constant-time claim.
 Product qualification must include automatic edit eligibility alongside cold
 opening, warm switching and cancellation, rather than timing history alone.
 
+## Message edit mutation
+
+`EditLastUserMessage` is a separate path from ordinary Send and Retry. On the
+SQLite member backend, latest-input lookup uses the indexed active-path user
+message locator and reads only that selected input. Admission validates its
+body hash and exact turn-start parent, then evaluates indexed control barriers,
+Goal/context sources, active child ownership and the current leaf in the same
+canonical transaction that publishes the immutable `message_revision` and
+replacement input. Unknown effects, applied steering, stale sources and
+corrupt selected authority remain fail-closed. No source is guessed or replayed.
+
+The edit transaction rewinds query, item and interaction membership from the
+selected source position and removes only the discarded suffix. It preserves
+pre-source derived rows and never falls back to a complete path for the member
+backend. After admission the actor retains its existing item/turn prefix in
+place; execution preparation reads the checkpoint plus retained tail. Streaming,
+attempt ordering, failure cleanup and terminal installation operate on the edit
+suffix. Window observers receive bounded item mutations without a full
+`ItemOrder`; complete-view observers keep their published complete snapshot
+contract.
+
+The canonical runtime regression uses a multi-page old prefix, an explicit
+compaction checkpoint, large discarded input/output bodies, an editable latest
+turn and a fake provider. It runs both cold and warm actor cases, corrupts an
+unselected pre-checkpoint body, verifies checkpoint plus replacement in the
+provider request, and asserts zero complete `Path` reads. Separate cases corrupt
+the selected input or parent anchor and require no revision/provider dispatch.
+A real `ThreadWindowSource` subscriber verifies the mutation stays within its
+accepted window. Actor tests cover prefix identity, order-snapshot avoidance,
+interaction index cleanup and retry-output reordering. These are deterministic
+behavior and ownership checks, not wall-clock benchmarks; control-barrier work
+can still scale with the semantically relevant post-source suffix, and full
+history APIs remain complete by contract.
+
+Focused acceptance:
+
+```sh
+GOWORK=off go test ./runtime -run 'MessageEdit' -count=1
+GOWORK=off go test ./internal/sessiontree ./internal/threadsqlite/member -run 'MessageRevision|MessageEdit|MemberWindow|Window' -count=1
+```
+
 ## Execution after Retry
 
 `GOWORK=off go test ./internal/sessiontree -run 'TestMember(ExecutionAfterCompletedRetryStaysAtLatestCheckpoint|ExecutionForCurrentRetryStillChecksCompleteHistory|RetryRetainsCustomSavePointParent)$' -count=1`

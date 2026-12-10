@@ -2126,6 +2126,7 @@ func (service *threadRuntimeService) hydrateThreadView(ctx context.Context, thre
 		}
 		actor.state.view = canonical.ThreadView
 		actor.interactionIndex = nil
+		actor.interactionTurnFirst = nil
 		actor.canonical = canonical.projection
 		actor.mutations.order = actor.sourceWindow != nil
 		actor.sourceWindow = nil
@@ -2140,6 +2141,7 @@ func (service *threadRuntimeService) hydrateThreadView(ctx context.Context, thre
 		actor.state.runID = canonical.RunID
 		actor.state.requestKeys = requestKeys
 		actor.state.steering = actor.canonical.pendingSteering(canonical.TurnID)
+		actor.ensureItemIndex()
 		if canonical.Activity == ThreadActivityActive && service.memberRecoveryOwner() == nil && !actor.state.hydrationStarted && service.host.requireExecution() == nil {
 			actor.state.hydrationStarted = true
 			startHydration = true
@@ -2752,6 +2754,14 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 }
 
 func (service *threadRuntimeService) prepareExecution(ctx context.Context, actor *threadRuntimeState, request AgentRequest) <-chan preparedThreadExecution {
+	return service.prepareExecutionMode(ctx, actor, request, true)
+}
+
+func (service *threadRuntimeService) prepareMessageEditExecution(ctx context.Context, actor *threadRuntimeState, request AgentRequest) <-chan preparedThreadExecution {
+	return service.prepareExecutionMode(ctx, actor, request, false)
+}
+
+func (service *threadRuntimeService) prepareExecutionMode(ctx context.Context, actor *threadRuntimeState, request AgentRequest, prepareView bool) <-chan preparedThreadExecution {
 	ready := make(chan preparedThreadExecution, 1)
 	if err := service.host.requireExecution(); err != nil {
 		ready <- preparedThreadExecution{err: err}
@@ -2760,7 +2770,7 @@ func (service *threadRuntimeService) prepareExecution(ctx context.Context, actor
 	go func() {
 		prepared := preparedThreadExecution{}
 		started := time.Now()
-		if request.TurnKind != "" || request.RetrySource != "" || service.memberRecoveryOwner() == nil {
+		if prepareView && (request.TurnKind != "" || request.RetrySource != "" || service.memberRecoveryOwner() == nil) {
 			prepared.err = service.prepareThreadView(ctx, request.ThreadID, actor)
 		}
 		viewReady := time.Now()
@@ -3369,7 +3379,7 @@ func (sink threadRuntimeEventSink) EmitEvent(event Event) {
 		canonicalChanged := event.contextCommitted || event.committed != nil
 		if canonicalChanged {
 			advance := sink.service.advanceCanonical
-			if event.contextCommitted && actor.sourceWindow != nil {
+			if actor.sourceWindow != nil || actor.state.messageEditActive {
 				advance = sink.service.advanceAdmission
 			}
 			if err := advance(context.Background(), actor); err != nil {
@@ -3473,12 +3483,14 @@ func (service *threadRuntimeService) refreshCanonical(threadID identity.ThreadID
 // installCanonicalView runs under the actor and retains only observations that
 // have not yet reached the canonical journal.
 func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadView) error {
+	canonical.ThreadID = identity.ThreadID(actor.threadID)
 	terminal := actor.state.view.Activity == ThreadActivityIdle && actor.state.view.LastOutcome != nil
 	reconciled, ok := reconcileCanonicalThreadItems(actor.state.view.Items, canonical.Items, terminal, actor.state.attemptDraftIDs, actor.sourceWindow != nil)
 	if !ok {
 		return fmt.Errorf("%w: item identity or canonical order conflict", errCanonicalRefreshDiscarded)
 	}
 	actor.sourceWindow = nil
+	actor.state.view.ThreadID = canonical.ThreadID
 	if terminal && canonical.Activity == ThreadActivityIdle && canonical.LastOutcome != nil && actor.state.turnID == canonical.TurnID && actor.state.runID == canonical.RunID {
 		actor.state.view.LastOutcome = canonical.LastOutcome
 		actor.state.view.Failure = cloneThreadTurnFailure(canonical.Failure)
@@ -3500,6 +3512,7 @@ func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadV
 	actor.state.view.Turns = canonical.Turns
 	actor.replaceInteractions(mergeThreadInteractions(actor.state.view.Interactions, canonical.Interactions))
 	applyThreadInteractionsToItems(actor.state.view.Items, actor.state.view.Interactions)
+	actor.ensureItemIndex()
 	actor.normalizeRunProgress()
 	return nil
 }
@@ -3515,15 +3528,15 @@ func (service *threadRuntimeService) loadCanonicalThreadView(ctx context.Context
 	}
 	projection := newThreadCanonicalProjection()
 	if err := projection.append(entries); err != nil {
-		return canonicalThreadView{}, err
+		return canonicalThreadView{}, fmt.Errorf("canonical refresh projection: %w", err)
 	}
 	canonical, err := projection.snapshot(ctx, service, threadID, entries)
 	if err != nil {
-		return canonicalThreadView{}, err
+		return canonicalThreadView{}, fmt.Errorf("canonical refresh snapshot: %w", err)
 	}
 	canonical.ParentEvents, err = service.parentEventView(ctx, threadID)
 	if err != nil {
-		return canonicalThreadView{}, err
+		return canonicalThreadView{}, fmt.Errorf("canonical refresh parent events: %w", err)
 	}
 	canonical.TurnID, canonical.RunID, canonical.Activity, canonical.LastOutcome, canonical.Failure = threadRuntimeLifecycleFromEntries(meta, entries)
 	canonical.TurnKind = turnKindFromEntries(entries, canonical.TurnID)
@@ -5294,7 +5307,11 @@ func (sink threadRuntimeEventSink) commitProviderOutput(ctx context.Context, com
 		if identity.TurnID(commit.TurnID) != actor.state.turnID || identity.RunID(commit.RunID) != actor.state.runID {
 			return ErrStaleAuthority
 		}
-		if err := sink.service.advanceCanonical(ctx, actor); err != nil {
+		advance := sink.service.advanceCanonical
+		if actor.sourceWindow != nil || actor.state.messageEditActive {
+			advance = sink.service.advanceAdmission
+		}
+		if err := advance(ctx, actor); err != nil {
 			return err
 		}
 

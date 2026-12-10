@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
@@ -319,7 +320,7 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
 	journal := member.From(tx)
 	if err := appendMemberTurnControls(journal, entry); err != nil {
-		return err
+		return fmt.Errorf("turn controls: %w", err)
 	}
 	if summarySourceCandidate(entry) {
 		visible, err := responseHasText(journal, entry)
@@ -333,27 +334,27 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 		}
 	}
 	if err := appendMemberPendingWork(ctx, tx, meta, entry); err != nil {
-		return err
+		return fmt.Errorf("pending work: %w", err)
 	}
 	if err := appendMemberContextControls(ctx, tx, meta, entry); err != nil {
-		return err
+		return fmt.Errorf("context controls: %w", err)
 	}
 	if err := refreshMemberModelSources(journal, meta.LeafID, &entry); err != nil {
-		return err
+		return fmt.Errorf("model sources: %w", err)
 	}
 	valid, err := journal.WindowValid()
 	if err != nil || !valid {
-		return err
+		return fmt.Errorf("window valid: %w", err)
 	}
 	if err := appendReadingReceipt(ctx, tx, meta, entry); err != nil {
-		return err
+		return fmt.Errorf("reading receipt: %w", err)
 	}
 	if err := observeReadingCompaction(journal, entry, journal.LatestVisibleItem); err != nil {
-		return err
+		return fmt.Errorf("reading compaction: %w", err)
 	}
 	turn, err := updateReadingTurn(ctx, tx, meta, entry)
 	if err != nil {
-		return err
+		return fmt.Errorf("reading turn: %w", err)
 	}
 	if entry.Type == EntryTurnMarker && turn.BoundaryDepth > 0 && turn.BoundaryDepth == entry.PathDepth {
 		if err := markFinalReadingResponses(ctx, tx, meta, entry); err != nil {
@@ -403,7 +404,7 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 		return visitMemberGroup(ctx, tx, meta, leaf, group, visit)
 	}, true)
 	if err != nil {
-		return err
+		return fmt.Errorf("source closure: %w", err)
 	}
 	var p ItemMembership
 	var step ItemMembershipStep
@@ -426,7 +427,7 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 			if slices.Contains(selected, field.Field) {
 				text, err := readMemberProjectionField(journal, value.ID, field)
 				if err != nil {
-					return err
+					return fmt.Errorf("source %s field %s: %w", value.ID, field.Field, err)
 				}
 				if err := restoreCanonicalField(&value, field.Field, text); err != nil {
 					return err

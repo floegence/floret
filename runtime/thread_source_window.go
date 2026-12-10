@@ -74,6 +74,7 @@ func (service *threadRuntimeService) hydrateThreadWindow(ctx context.Context, in
 		page.input = normalizeWindowInput(input)
 		actor.sourceWindow = &page
 		actor.interactionIndex = nil
+		actor.interactionTurnFirst = nil
 		actor.normalizeRunProgress()
 		actor.invalidateItemIndex()
 		if changed {
@@ -142,7 +143,7 @@ func (service *threadRuntimeService) sourceWindowInterests(id identity.ThreadID)
 // the accepted display interval. Ordinary append never replaces a subscriber's
 // window; complete execution preparation promotes this same actor later.
 func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor *threadRuntimeState) error {
-	if actor.sourceWindow == nil {
+	if actor.sourceWindow == nil && !actor.state.messageEditActive {
 		return service.advanceCanonical(ctx, actor)
 	}
 	input := ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true}
@@ -151,13 +152,15 @@ func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor
 		return err
 	}
 	page.input = input
-	service.installSourceTail(actor, canonical, page)
-	return nil
+	return service.installSourceTail(actor, canonical, page)
 }
 
 // installSourceTail preserves mounted history while advancing current facts.
 // Admission and cancellation before execution share this bounded transition.
-func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) {
+func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) error {
+	if actor.state.messageEditActive {
+		return service.installMessageEditSourceTail(actor, canonical, page)
+	}
 	items := append([]ThreadItem(nil), actor.state.view.Items...)
 	for _, item := range canonical.Items {
 		found := false
@@ -189,8 +192,84 @@ func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState
 	canonical.RunProgress = actor.state.view.RunProgress
 	actor.state.view = canonical.ThreadView
 	actor.sourceWindow = &page
+	actor.state.messageEditActive = false
 	actor.interactionIndex = nil
+	actor.interactionTurnFirst = nil
 	actor.normalizeRunProgress()
 	actor.invalidateItemIndex()
 	actor.markComponents(threadContextChanged | threadGoalChanged | threadParentEventsChanged | threadTurnsChanged | threadQueueChanged | threadInteractionsChanged | threadRestoredInputsChanged)
+	return nil
+}
+
+func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) error {
+	if len(canonical.Items) > 1 {
+		return ErrAuthorityCorrupt
+	}
+	tailInteractions := canonical.Interactions
+	applyThreadInteractionsToItems(canonical.Items, tailInteractions)
+	items := actor.state.view.Items
+	for _, item := range canonical.Items {
+		if item.ID == "" || item.Ordinal == 0 || item.CanonicalOrdinal == 0 {
+			return ErrAuthorityCorrupt
+		}
+		if len(items) > 0 && items[len(items)-1].ID == item.ID {
+			position := len(items) - 1
+			previous := items[position]
+			items[position] = item
+			if actor.itemIndex != nil && position < actor.indexedItems {
+				delete(actor.itemIndex, previous.ID)
+				actor.itemIndex[item.ID] = position
+			}
+			if actor.interactionItems != nil {
+				if previous.Interaction != nil {
+					actor.removeInteractionItem(previous.Interaction.ID, previous.ID)
+				}
+				if item.Interaction != nil {
+					actor.interactionItems[item.Interaction.ID] = append(actor.interactionItems[item.Interaction.ID], item.ID)
+				}
+			}
+			actor.markItemSnapshot(item, ThreadItemReplaced)
+			continue
+		}
+		if len(items) > 0 {
+			last := items[len(items)-1]
+			if item.Ordinal <= last.Ordinal || last.CanonicalOrdinal != 0 && item.CanonicalOrdinal <= last.CanonicalOrdinal {
+				return ErrAuthorityCorrupt
+			}
+		}
+		position := len(items)
+		items = append(items, item)
+		if actor.itemIndex != nil && actor.indexedItems == position {
+			actor.itemIndex[item.ID] = position
+			actor.indexedItems++
+		}
+		if item.Interaction != nil {
+			if actor.interactionItems == nil {
+				actor.interactionItems = make(map[string][]string)
+			}
+			actor.interactionItems[item.Interaction.ID] = append(actor.interactionItems[item.Interaction.ID], item.ID)
+		}
+		actor.markItemSnapshot(item, ThreadItemAdded)
+	}
+	turns := actor.state.view.Turns
+	for _, turn := range canonical.Turns {
+		if len(turns) > 0 && turns[len(turns)-1].TurnID == turn.TurnID {
+			turns[len(turns)-1] = turn
+			continue
+		}
+		turns = append(turns, turn)
+	}
+	canonical.Items, canonical.Turns = items, turns
+	canonical.Interactions = actor.state.view.Interactions
+	canonical.ViewVersion = actor.state.view.ViewVersion + 1
+	canonical.RunProgress = actor.state.view.RunProgress
+	actor.state.view = canonical.ThreadView
+	for _, interaction := range tailInteractions {
+		actor.installInteraction(interaction, len(actor.state.view.Interactions))
+	}
+	actor.sourceWindow = &page
+	actor.state.messageEditActive = canonical.Activity == ThreadActivityActive
+	actor.normalizeRunProgress()
+	actor.markComponents(threadContextChanged | threadGoalChanged | threadParentEventsChanged | threadTurnsChanged | threadQueueChanged | threadInteractionsChanged | threadRestoredInputsChanged)
+	return nil
 }

@@ -108,7 +108,7 @@ func NewCurrentBackendRepoInTransaction(ctx context.Context, backend spi.Backend
 		if err != nil {
 			return nil, false, err
 		}
-		if manifest.Version < backendDomainV43Version {
+		if manifest.Version < backendDomainV44Version {
 			writable, ok := tx.(spi.WriteTx)
 			if !ok {
 				return nil, false, nil
@@ -162,7 +162,7 @@ func NewCurrentBackendRepoInTransaction(ctx context.Context, backend spi.Backend
 		if err := initChildMembership(writable, "ready"); err != nil {
 			return nil, false, err
 		}
-		if err := putBackendDomainRecordContext(ctx, writable, format, backendDomainKey(backendDomainRecordManifest), backendDomainRecordManifest, "", "", 0, backendDomainManifest{Version: backendDomainV43Version, Sequence: manifest.Sequence, SourceVersion: retained.version, MigrationTime: migrationTime}); err != nil {
+		if err := putBackendDomainRecordContext(ctx, writable, format, backendDomainKey(backendDomainRecordManifest), backendDomainRecordManifest, "", "", 0, backendDomainManifest{Version: backendDomainV44Version, Sequence: manifest.Sequence, SourceVersion: retained.version, MigrationTime: migrationTime}); err != nil {
 			return nil, false, err
 		}
 		migrationSource = &retained

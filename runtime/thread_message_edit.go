@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -50,16 +51,35 @@ func canonicalEditInput(input UserInput) session.Message {
 	return session.Message{Role: session.User, Content: input.Text, Attachments: sessionMessageAttachments(input.Attachments), References: sessionMessageReferences(input.References), Context: sessionMessageContext(input.Context), ModelContextSnapshot: sessionModelContext(input.ModelContextSnapshot)}
 }
 func (s *threadRuntimeService) LatestEditableMessage(ctx context.Context, id identity.ThreadID) (EditableMessage, error) {
+	message, _, _, _, err := s.latestEditableMessage(ctx, id)
+	return message, err
+}
+
+func (s *threadRuntimeService) latestEditableMessage(ctx context.Context, id identity.ThreadID) (EditableMessage, int64, uint64, bool, error) {
 	if _, err := s.ensureThread(ctx, id); err != nil {
-		return EditableMessage{}, err
+		return EditableMessage{}, 0, 0, false, err
+	}
+	memberBackend, usesMemberJournals := s.host.backend.(interface{ UsesMemberJournals() bool })
+	if reader, ok := s.host.store.repo.(interface {
+		ReadMessageRevisionReadiness(context.Context, string) (sessiontree.MessageRevisionReadiness, error)
+	}); ok && usesMemberJournals && memberBackend.UsesMemberJournals() {
+		readiness, err := reader.ReadMessageRevisionReadiness(ctx, id.String())
+		if err != nil {
+			return EditableMessage{}, 0, 0, false, runtimeHostError(err)
+		}
+		if readiness.ActiveChild {
+			return EditableMessage{}, 0, 0, false, ErrThreadBusy
+		}
+		e := readiness.Source
+		return EditableMessage{ItemID: e.ID, TurnID: identity.TurnID(e.TurnID), Input: turnInputFromSessionMessage(e.Message), RevisionRequestKey: RequestKey(readiness.RevisionKey)}, e.PathDepth, readiness.SourceOrdinal, readiness.Active, nil
 	}
 	e, discardedTurns, revisionKey, err := s.latestEditableInput(ctx, id)
 	if err != nil {
-		return EditableMessage{}, runtimeHostError(err)
+		return EditableMessage{}, 0, 0, false, runtimeHostError(err)
 	}
 	children, err := sessiontree.ListThreads(ctx, s.host.store.repo, sessiontree.ListThreadsOptions{IncludeArchived: true})
 	if err != nil {
-		return EditableMessage{}, runtimeHostError(err)
+		return EditableMessage{}, 0, 0, false, runtimeHostError(err)
 	}
 	for _, child := range children {
 		if child.ParentThreadID != id.String() || child.Lifecycle == sessiontree.ThreadLifecycleClosed {
@@ -67,10 +87,10 @@ func (s *threadRuntimeService) LatestEditableMessage(ctx context.Context, id ide
 		}
 		_, discarded := discardedTurns[child.ParentTurnID]
 		if child.ParentTurnID == "" || discarded {
-			return EditableMessage{}, ErrThreadBusy
+			return EditableMessage{}, 0, 0, false, ErrThreadBusy
 		}
 	}
-	return EditableMessage{ItemID: e.ID, TurnID: identity.TurnID(e.TurnID), Input: turnInputFromSessionMessage(e.Message), RevisionRequestKey: revisionKey}, nil
+	return EditableMessage{ItemID: e.ID, TurnID: identity.TurnID(e.TurnID), Input: turnInputFromSessionMessage(e.Message), RevisionRequestKey: revisionKey}, e.PathDepth, 0, false, nil
 }
 
 // Read one frozen path backwards in bounded, body-free transactions. Only the
@@ -172,14 +192,21 @@ func (s *threadRuntimeService) LookupMessageEdit(ctx context.Context, in LookupM
 	if revision.SourceThreadID != in.ThreadID.String() {
 		return MessageEdit{}, false, ErrRequestConflict
 	}
-	sourcePath, err := s.host.store.repo.Path(ctx, revision.SourceThreadID, revision.PreviousLeafID)
-	if err != nil {
-		return MessageEdit{}, false, runtimeHostError(err)
+	var source sessiontree.Entry
+	if reader, ok := s.host.store.repo.(interface {
+		ValidateMessageRevision(context.Context, string, sessiontree.Entry) (sessiontree.Entry, error)
+	}); ok {
+		source, err = reader.ValidateMessageRevision(ctx, revision.SourceThreadID, entry)
+	} else {
+		sourcePath, pathErr := s.host.store.repo.Path(ctx, revision.SourceThreadID, revision.PreviousLeafID)
+		if pathErr != nil {
+			return MessageEdit{}, false, runtimeHostError(pathErr)
+		}
+		if pathErr = sessiontree.ValidateMessageRevisionSource(entry, sourcePath); pathErr != nil {
+			return MessageEdit{}, false, runtimeHostError(pathErr)
+		}
+		source, err = s.host.store.repo.Entry(ctx, revision.SourceThreadID, revision.SourceEntryID)
 	}
-	if err := sessiontree.ValidateMessageRevisionSource(entry, sourcePath); err != nil {
-		return MessageEdit{}, false, runtimeHostError(err)
-	}
-	source, err := s.host.store.repo.Entry(ctx, revision.SourceThreadID, revision.SourceEntryID)
 	if err != nil {
 		return MessageEdit{}, false, runtimeHostError(err)
 	}
@@ -242,22 +269,31 @@ func (s *threadRuntimeService) EditLastUserMessage(ctx context.Context, in EditL
 	} else if found {
 		return ThreadCommandAck{}, ErrRequestConflict
 	}
-	if _, err = s.viewResult(ctx, in.ThreadID, threadAckResult); err != nil {
+	target, sourceDepth, sourceOrdinal, canonicalActive, err := s.latestEditableMessage(ctx, in.ThreadID)
+	if err != nil {
 		return ThreadCommandAck{}, err
 	}
+	if target.ItemID != in.ItemID || !reflect.DeepEqual(canonicalEditInput(target.Input), canonicalEditInput(in.ExpectedInput)) {
+		return ThreadCommandAck{}, ErrRequestConflict
+	}
 	actor := s.runtime(in.ThreadID)
+	var actorActive bool
+	if err := actor.apply(ctx, func() error { actorActive = actor.state.view.Activity == ThreadActivityActive; return nil }); err != nil {
+		return ThreadCommandAck{}, err
+	}
+	if canonicalActive || actorActive {
+		if !in.StopActive {
+			return ThreadCommandAck{}, ErrThreadBusy
+		}
+		if _, err := s.viewResult(ctx, in.ThreadID, threadAckResult); err != nil {
+			return ThreadCommandAck{}, err
+		}
+	}
 	var active bool
 	var turn identity.TurnID
 	err = actor.apply(ctx, func() error {
 		if actor.state.messageEditKey != "" {
 			return ErrThreadBusy
-		}
-		target, err := s.LatestEditableMessage(ctx, in.ThreadID)
-		if err != nil {
-			return err
-		}
-		if target.ItemID != in.ItemID || !reflect.DeepEqual(canonicalEditInput(target.Input), canonicalEditInput(in.ExpectedInput)) {
-			return ErrRequestConflict
 		}
 		active = actor.state.view.Activity == ThreadActivityActive
 		turn = actor.state.turnID
@@ -315,7 +351,7 @@ func (s *threadRuntimeService) EditLastUserMessage(ctx context.Context, in EditL
 				}
 			}
 		}
-		ack, err := s.admitMessageEdit(transition, actor, in)
+		ack, err := s.admitMessageEdit(transition, actor, in, target.TurnID, sourceDepth, sourceOrdinal)
 		done <- result{ack, err}
 	}()
 	select {
@@ -325,7 +361,7 @@ func (s *threadRuntimeService) EditLastUserMessage(ctx context.Context, in EditL
 		return ThreadCommandAck{}, ctx.Err()
 	}
 }
-func (s *threadRuntimeService) admitMessageEdit(ctx context.Context, actor *threadRuntimeState, in EditLastUserMessageInput) (ThreadCommandAck, error) {
+func (s *threadRuntimeService) admitMessageEdit(ctx context.Context, actor *threadRuntimeState, in EditLastUserMessageInput, sourceTurnID identity.TurnID, sourceDepth int64, sourceOrdinal uint64) (ThreadCommandAck, error) {
 	// Stop may outlive the caller and race Host shutdown. Publish canonical
 	// admission and its execution owner under the existing shutdown boundary.
 	s.host.mutationMu.Lock()
@@ -355,18 +391,14 @@ func (s *threadRuntimeService) admitMessageEdit(ctx context.Context, actor *thre
 		if err != nil {
 			return err
 		}
-		canonical, projectionErr := s.loadCanonicalThreadView(context.WithoutCancel(ctx), in.ThreadID)
-		actor.sourceWindow = nil
-		actor.replaceItems(cloneThreadItems(canonical.Items))
-		actor.replaceInteractions(nil)
+		applyMessageRevisionItems(actor, accepted.UserEntryID, in.ItemID, sourceTurnID, sourceDepth, sourceOrdinal, turn, run, in.Input, time.Now().UTC())
 		previous, err = actor.beginRun(beginThreadRunInput{turnID: turn, runID: run, logicalRequestID: identity.LogicalRequestID(in.RequestKey), cancel: cancel, executionDone: done, clearOutcome: true})
 		if err != nil {
 			return err
 		}
-		if projectionErr == nil {
-			projectionErr = actor.installCanonicalView(canonical)
-		}
-		actor.state.contextErr = projectionErr
+		actor.canonical = nil
+		actor.state.messageEditActive = true
+		actor.state.contextErr = nil
 		actor.state.messageEditKey = ""
 		return nil
 	})
@@ -374,7 +406,102 @@ func (s *threadRuntimeService) admitMessageEdit(ctx context.Context, actor *thre
 		cancel(context.Canceled)
 		return ThreadCommandAck{}, err
 	}
-	prepared := s.prepareExecution(execution, actor, AgentRequest{ThreadID: in.ThreadID, TurnID: turn, RequestKey: string(in.RequestKey), Input: in.Input, CanonicalTurnInput: in.Input})
+	prepared := s.prepareMessageEditExecution(execution, actor, AgentRequest{ThreadID: in.ThreadID, TurnID: turn, RequestKey: string(in.RequestKey), Input: in.Input, CanonicalTurnInput: in.Input})
 	go s.executePreparedSend(execution, actor, prepared, accepted, request, previous, done)
 	return ThreadCommandAck{ThreadID: in.ThreadID, RequestKey: in.RequestKey, TurnID: turn, RunID: run}, nil
+}
+
+func applyMessageRevisionItems(actor *threadRuntimeState, userEntryID, sourceItemID string, sourceTurnID identity.TurnID, sourceDepth int64, sourceOrdinal uint64, turn identity.TurnID, run identity.RunID, input UserInput, createdAt time.Time) {
+	actor.state.messageEditActive = true
+	cut := uint64(sourceDepth)
+	index := sort.Search(len(actor.state.view.Items), func(index int) bool {
+		ordinal := actor.state.view.Items[index].CanonicalOrdinal
+		return ordinal == 0 || ordinal >= cut
+	})
+	if sourceOrdinal == 0 {
+		sourceOrdinal = uint64(index + 1)
+	}
+	if index < len(actor.state.view.Items) && actor.state.view.Items[index].ID == sourceItemID {
+		sourceOrdinal = actor.state.view.Items[index].Ordinal
+	}
+	removedTurns := map[identity.TurnID]bool{}
+	removedInteractions := map[string]bool{}
+	indexedBefore := actor.indexedItems
+	for _, item := range actor.state.view.Items[index:] {
+		actor.markItem(item.ID, ThreadItemRemoved)
+		delete(actor.observedItemIDs, item.ID)
+		delete(actor.readingDrafts, item.ID)
+		if item.TurnID != "" {
+			removedTurns[item.TurnID] = true
+		}
+		if item.Interaction != nil {
+			removedInteractions[item.Interaction.ID] = true
+		}
+		if actor.itemIndex != nil && indexedBefore > index {
+			delete(actor.itemIndex, item.ID)
+		}
+		if item.Interaction != nil && actor.interactionItems != nil {
+			actor.removeInteractionItem(item.Interaction.ID, item.ID)
+		}
+	}
+	removedTurns[sourceTurnID] = true
+	removedTurns[turn] = true
+	for removedIndex := index; removedIndex < len(actor.state.view.Items); removedIndex++ {
+		actor.state.view.Items[removedIndex] = ThreadItem{}
+	}
+	items := actor.state.view.Items[:index]
+	item := ThreadItem{ID: userEntryID, TurnID: turn, RunID: run, Kind: ThreadItemUser, Text: input.Text, CreatedAt: createdAt, Attachments: cloneMessageAttachments(input.Attachments), References: append([]MessageReference(nil), input.References...), Context: append([]MessageContextItem(nil), input.Context...), Ordinal: sourceOrdinal, CanonicalOrdinal: cut + 1}
+	actor.state.view.Items = append(items, item)
+	actor.messageEditItemBase = index
+	if actor.itemIndex != nil && indexedBefore >= index {
+		actor.itemIndex[userEntryID] = index
+		actor.indexedItems = index + 1
+	}
+	actor.state.view.ThreadID = identity.ThreadID(actor.threadID)
+	actor.markItemSnapshot(item, ThreadItemAdded)
+	turnCut := len(actor.state.view.Turns)
+	for index := len(actor.state.view.Turns) - 1; index >= 0; index-- {
+		if removedTurns[actor.state.view.Turns[index].TurnID] {
+			turnCut = index
+		} else if turnCut < len(actor.state.view.Turns) {
+			break
+		}
+	}
+	if turnCut < len(actor.state.view.Turns) {
+		for removedIndex := turnCut; removedIndex < len(actor.state.view.Turns); removedIndex++ {
+			actor.state.view.Turns[removedIndex] = ThreadTurn{}
+		}
+		actor.state.view.Turns = actor.state.view.Turns[:turnCut]
+	}
+	actor.markComponents(threadTurnsChanged)
+	if len(removedInteractions) > 0 || len(removedTurns) > 0 {
+		interactionCut := len(actor.state.view.Interactions)
+		if actor.interactionTurnFirst != nil && actor.interactionIndex != nil {
+			for turnID := range removedTurns {
+				if id := actor.interactionTurnFirst[turnID]; id != "" {
+					if index := actor.interactionIndex[id]; index < interactionCut {
+						interactionCut = index
+					}
+				}
+			}
+		} else {
+			for index := len(actor.state.view.Interactions) - 1; index >= 0; index-- {
+				interaction := actor.state.view.Interactions[index]
+				if removedInteractions[interaction.ID] || removedTurns[interaction.TurnID] {
+					interactionCut = index
+				} else if interactionCut < len(actor.state.view.Interactions) {
+					break
+				}
+			}
+		}
+		if interactionCut < len(actor.state.view.Interactions) {
+			actor.truncateInteractions(interactionCut)
+		}
+	}
+	actor.readingDraftsMoved = false
+	actor.textBuffer.Reset()
+	actor.textBufferID = ""
+	actor.mutations.order = false
+	actor.mutations.boundary = true
+	actor.sourceWindow = nil
 }

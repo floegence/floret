@@ -184,7 +184,7 @@ Rules:
 ### Domain Schema Migration Contract
 
 - The Floret backend session-tree domain schema is a permanent migration
-  lineage. Version 43 is the current schema. The exact version 2 to version 3
+  lineage. Version 44 is the current schema. The exact version 2 to version 3
   SubAgent admission migration, version 3 to version 4 transactional root
   inventory migration, version 4 to version 5 typed runtime migration, version
   5 to version 6 segmented-record migration, version 6 to version 7 exact
@@ -222,7 +222,8 @@ Rules:
   segmented tool-output retention migration, and version 39 to version 40
   completed-turn confirmation migration, and version 40 to version 41 explicit
   resume migration, version 41 to version 42 reference-history migration, and
-  version 42 to version 43 child-membership migration are required
+  version 42 to version 43 child-membership migration, and version 43 to
+  version 44 frozen message-revision context migration are required
   automatic edges. Version 14 makes
   explicit marker `Entry.RunID` authoritative. Its migration may use only a
   validated canonical marker identity or an unambiguous same-path ancestor;
@@ -272,7 +273,7 @@ Rules:
   not reconstruct, patch, or migrate Floret domain records themselves.
 - SQLite physical formats 1 -> 2 -> 3 -> 4 -> 5 use transactional metadata/layout
   changes only and must not copy or clear canonical records. Logical storage
-  7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 17 -> 18 -> 19 -> 20 migrates through Host-owned transactions and the permanent
+  7 -> 8 -> 9 -> 10 -> 11 -> 12 -> 13 -> 14 -> 15 -> 17 -> 18 -> 19 -> 20 -> 21 migrates through Host-owned transactions and the permanent
   session-tree lineage; version 16 retains its explicit migration classification. A logical format marker identifies the migration owner;
   it does not assert that every historical thread is already prepared. An
   incompatible domain envelope must advance this logical fence so released older

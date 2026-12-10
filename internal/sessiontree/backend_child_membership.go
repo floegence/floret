@@ -86,6 +86,7 @@ func visitIndexedChildren(ctx context.Context, tx spi.ReadTx, parent string, vis
 	if parent == "" {
 		return spi.ErrInvalidArgument
 	}
+	tx = storagebridge.CatalogReader(tx)
 	prefix := backendDomainKey(parent)
 	req := spi.ScanRequest{Namespace: childMembershipNamespace, Start: prefix, End: backendKeyRangeEnd(prefix), Limit: backendThreadEntryPageSize}
 	var expected, seen uint64

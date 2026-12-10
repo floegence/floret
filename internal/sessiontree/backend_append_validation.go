@@ -165,17 +165,34 @@ func validateCanonicalAppendedEntry(ctx context.Context, tx spi.ReadTx, meta Thr
 			return err
 		}
 		if revision.SourceThreadID == entry.ThreadID {
-			source, err := canonicalCompletePath(ctx, tx, entry.ThreadID, revision.PreviousLeafID)
-			if err != nil {
-				return err
-			}
-			if err := ValidateMessageRevisionSource(entry, source); err != nil {
-				return err
+			if member.From(tx) != nil {
+				if err := validateMemberMessageRevisionSource(ctx, tx, meta, entry); err != nil {
+					return err
+				}
+			} else {
+				source, err := canonicalCompletePath(ctx, tx, entry.ThreadID, revision.PreviousLeafID)
+				if err != nil {
+					return err
+				}
+				if err := ValidateMessageRevisionSource(entry, source); err != nil {
+					return err
+				}
 			}
 		}
 	}
 	switch entry.Type {
-	case EntryMessageRevision, EntryGoal, EntryGoalReview, EntryGoalContext:
+	case EntryMessageRevision:
+		if journal := member.From(tx); journal != nil {
+			revision, err := DecodeMessageRevision(entry)
+			if err != nil {
+				return err
+			}
+			if revision.SourceThreadID == entry.ThreadID {
+				break
+			}
+		}
+		fallthrough
+	case EntryGoal, EntryGoalReview, EntryGoalContext:
 		if entry.Type == EntryGoalContext && member.From(tx) != nil {
 			if _, err := goalProjectionBefore(ctx, tx, meta.ID, entry); err != nil {
 				return err
