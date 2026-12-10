@@ -1,5 +1,8 @@
 # Floret OKF Update Log
 
+- 2026-12-09: Document the canonical non-model parent retained at Retry save
+  points and its exact path-reader validation; no data migration is required.
+
 - 2026-12-09: Route Google Gemini through native Interactions with stateless
   signed-history replay, local function-call binding, and model-native reasoning
   controls; see [provider](api/provider.md).

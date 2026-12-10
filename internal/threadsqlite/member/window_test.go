@@ -106,16 +106,30 @@ func TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail(t *testing
 		parent := "tail-left"
 		for index := range 260 {
 			id := fmt.Sprintf("tail-%03d", index)
-			if _, err := journal.AppendEntry(EntryEvent{ID: id, ParentID: parent, Number: int64(len(entries) + index), Depth: int64(5 + index), Kind: "assistant_message", ModelInput: true, Turn: "turn-b", Payload: []byte(`{}`)}); err != nil {
+			extra := int64(0)
+			if index > 132 {
+				extra = 2
+			}
+			depth, number := int64(5+index)+extra, int64(len(entries)+index)+extra
+			if _, err := journal.AppendEntry(EntryEvent{ID: id, ParentID: parent, Number: number, Depth: depth, Kind: "assistant_message", ModelInput: true, Turn: "turn-b", Payload: []byte(`{}`)}); err != nil {
 				return err
 			}
 			parent = id
+			if index == 132 {
+				if _, err := journal.AppendEntry(EntryEvent{ID: "observation-anchor", ParentID: parent, Number: number + 1, Depth: depth + 1, Kind: "custom", Payload: []byte(`{}`)}); err != nil {
+					return err
+				}
+				if _, err := journal.AppendEntry(EntryEvent{ID: "savepoint-anchor", ParentID: "observation-anchor", Number: number + 2, Depth: depth + 2, Kind: "turn_marker", Marker: "save_point", ModelInput: true, Payload: []byte(`{}`)}); err != nil {
+					return err
+				}
+				parent = "savepoint-anchor"
+			}
 		}
 		for index, entry := range []EntryEvent{
 			{ID: "right", ParentID: "root", Depth: 2, Kind: "user_message", ModelInput: true, Turn: "turn-c", Payload: []byte(`{}`)},
 			{ID: "leaf-right", ParentID: "right", Depth: 3, Kind: "assistant_message", ModelInput: true, Turn: "turn-c", Payload: []byte(`{}`)},
 		} {
-			entry.Number = int64(len(entries) + 260 + index)
+			entry.Number = int64(len(entries) + 262 + index)
 			if _, err := journal.AppendEntry(entry); err != nil {
 				return err
 			}
@@ -125,15 +139,15 @@ func TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail(t *testing
 			got = append(got, event.ID)
 			return nil
 		})
-		if err != nil || !found || len(got) != 262 || got[0] != "compact-left" || got[1] != "tail-left" || got[len(got)-1] != parent {
+		anchor := slices.Index(got, "savepoint-anchor")
+		if err != nil || !found || len(got) != 264 || got[0] != "compact-left" || got[1] != "tail-left" || got[len(got)-1] != parent || anchor < 1 || got[anchor-1] != "observation-anchor" || got[anchor+1] != "tail-133" {
 			t.Fatalf("checkpointed path=%v, found=%t, err=%v", got, found, err)
 		}
 		got = nil
 		if err := journal.VisitModelPathRange(parent, "old", func(event EntryEvent) error {
 			got = append(got, event.ID)
 			return nil
-			return nil
-		}); err != nil || len(got) != 263 || got[0] != "old" || got[len(got)-1] != parent {
+		}); err != nil || len(got) != 265 || got[0] != "old" || got[len(got)-1] != parent || slices.Index(got, "observation-anchor") < 0 || slices.Index(got, "savepoint-anchor") < 0 {
 			t.Fatalf("retained range length=%d, err=%v", len(got), err)
 		}
 		got = nil
@@ -147,6 +161,82 @@ func TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail(t *testing
 		latest, found, err := journal.LatestPathEntryOfKindInTurn(parent, "user_message", "turn-b")
 		if err != nil || !found || latest.ID != "tail-left" {
 			t.Fatalf("turn-scoped source=%+v, found=%t, err=%v", latest, found, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModelPathRetainsOnlyCanonicalSavePointParent(t *testing.T) {
+	file := newTestMember(t, "thread", 2)
+	err := file.transaction(t.Context(), func(journal *Journal) error {
+		entries := []EntryEvent{
+			{ID: "input", Depth: 1, Number: 0, Kind: "user_message", ModelInput: true, Payload: []byte(`{}`)},
+			{ID: "observation", ParentID: "input", Depth: 2, Number: 1, Kind: "custom", Payload: []byte(`{}`)},
+			{ID: "save-point", ParentID: "observation", Depth: 3, Number: 2, Kind: "turn_marker", Marker: "save_point", ModelInput: true, Payload: []byte(`{}`)},
+			{ID: "retry", ParentID: "save-point", Depth: 4, Number: 3, Kind: "turn_marker", Marker: "started", ModelInput: true, Payload: []byte(`{}`)},
+		}
+		for _, entry := range entries {
+			if _, err := journal.AppendEntry(entry); err != nil {
+				return err
+			}
+		}
+		var previous, parent int64
+		if err := journal.tx.QueryRowContext(journal.ctx, `SELECT save_point.model_prev_seq,parent.seq FROM history_events save_point JOIN history_events parent ON parent.entry_no=save_point.parent_no WHERE save_point.event_id='save-point' AND parent.event_id='observation'`).Scan(&previous, &parent); err != nil || previous != parent {
+			t.Fatalf("save point predecessor=%d parent=%d err=%v", previous, parent, err)
+		}
+		var got []string
+		if err := journal.VisitModelPath("retry", func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if !slices.Equal(got, []string{"input", "observation", "save-point", "retry"}) {
+			t.Fatalf("retry path=%v", got)
+		}
+		got = nil
+		found, err := journal.VisitModelPathFromLatestCompaction("retry", func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		})
+		if err != nil || found || !slices.Equal(got, []string{"input", "observation", "save-point", "retry"}) {
+			t.Fatalf("uncompacted retry path=%v found=%t err=%v", got, found, err)
+		}
+		got = nil
+		if err := journal.VisitModelPathRange("retry", "input", func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		}); err != nil || !slices.Equal(got, []string{"input", "observation", "save-point", "retry"}) {
+			t.Fatalf("retry range=%v err=%v", got, err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestModelPathRejectsUnanchoredNonModelParent(t *testing.T) {
+	file := newTestMember(t, "thread", 3)
+	err := file.transaction(t.Context(), func(journal *Journal) error {
+		for _, entry := range []EntryEvent{
+			{ID: "input", Depth: 1, Number: 0, Kind: "user_message", ModelInput: true, Payload: []byte(`{}`)},
+			{ID: "observation", ParentID: "input", Depth: 2, Number: 1, Kind: "custom", Payload: []byte(`{}`)},
+			{ID: "next-input", ParentID: "observation", Depth: 3, Number: 2, Kind: "user_message", ModelInput: true, Payload: []byte(`{}`)},
+		} {
+			if _, err := journal.AppendEntry(entry); err != nil {
+				return err
+			}
+		}
+		if _, err := journal.tx.ExecContext(journal.ctx, `UPDATE history_events SET model_prev_seq=(SELECT seq FROM history_events WHERE event_id='observation') WHERE event_id='next-input'`); err != nil {
+			return err
+		}
+		returnErr := journal.VisitModelPath("next-input", func(EntryEvent) error { return nil })
+		if !errors.Is(returnErr, ErrContentIntegrity) {
+			t.Fatalf("unanchored path error=%v", returnErr)
 		}
 		return nil
 	})

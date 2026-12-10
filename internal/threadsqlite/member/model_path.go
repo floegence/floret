@@ -9,6 +9,44 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+type modelPathNode struct {
+	sequence int64
+	previous sql.NullInt64
+	number   sql.NullInt64
+	depth    int64
+	parent   sql.NullInt64
+	marker   sql.NullString
+	model    bool
+	kind     string
+}
+
+func (newer modelPathNode) permitsOlder(older modelPathNode) bool {
+	if older.model {
+		return true
+	}
+	return newer.model && newer.kind == "turn_marker" && newer.marker.Valid && newer.marker.String == "save_point" && newer.previous.Valid && newer.previous.Int64 == older.sequence && newer.parent.Valid && older.number.Valid && newer.parent.Int64 == older.number.Int64 && newer.depth == older.depth+1
+}
+
+func (journal *Journal) modelPathStart(leaf string) (modelPathNode, sql.NullInt64, error) {
+	if leaf == "" {
+		_, id, err := journal.Head()
+		if err != nil || id == "" {
+			return modelPathNode{}, sql.NullInt64{}, err
+		}
+		leaf = id
+	}
+	var node modelPathNode
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT seq,model_prev_seq,entry_no,path_depth,model_input,kind,turn_marker,parent_no FROM `+journal.database+`history_events WHERE event_id=? AND entry_no IS NOT NULL`, leaf).Scan(&node.sequence, &node.previous, &node.number, &node.depth, &node.model, &node.kind, &node.marker, &node.parent)
+	if err != nil {
+		return modelPathNode{}, sql.NullInt64{}, err
+	}
+	next := node.previous
+	if node.model {
+		next = sql.NullInt64{Int64: node.sequence, Valid: true}
+	}
+	return node, next, nil
+}
+
 func (journal *Journal) VisitModelPath(leaf string, visit func(EntryEvent) error) error {
 	if visit == nil {
 		return spi.ErrInvalidArgument
@@ -34,8 +72,8 @@ func (journal *Journal) VisitModelPathFromLatestCompaction(leaf string, visit fu
 	return checkpoint, journal.visitModelNumbers(numbers, visit)
 }
 
-// VisitModelPathRange visits model inputs from first through leaf, inclusive.
-// The first source must be a model input on the leaf's active ancestry.
+// VisitModelPathRange visits model inputs and retained save-point anchors from
+// first through leaf. The first source must be a model input on the leaf's active ancestry.
 func (journal *Journal) VisitModelPathRange(leaf, first string, visit func(EntryEvent) error) error {
 	if leaf == "" || first == "" || visit == nil {
 		return spi.ErrInvalidArgument
@@ -52,35 +90,35 @@ func (journal *Journal) VisitModelPathRange(leaf, first string, visit func(Entry
 	if err != nil || ancestor.ID != first {
 		return errors.Join(ErrContentIntegrity, err)
 	}
-	var next sql.NullInt64
-	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT CASE model_input WHEN 1 THEN seq ELSE model_prev_seq END FROM `+journal.database+`history_events WHERE event_id=? AND entry_no IS NOT NULL`, leaf).Scan(&next); err != nil {
+	newer, next, err := journal.modelPathStart(leaf)
+	if err != nil {
 		return err
 	}
 	var numbers []int64
 	found := false
 	for next.Valid && !found {
-		rows, err := journal.tx.QueryContext(journal.ctx, `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM `+journal.database+`history_events e JOIN path ON e.seq=path.seq WHERE e.seq!=? AND e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.model_input FROM path LEFT JOIN `+journal.database+`history_events e ON e.seq=path.seq ORDER BY path.seq DESC`, next.Int64, startSequence)
+		events := journal.database + "history_events"
+		rows, err := journal.tx.QueryContext(journal.ctx, `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM `+events+` e JOIN path ON e.seq=path.seq WHERE e.seq!=? AND e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.path_depth,e.model_input,e.kind,e.turn_marker,e.parent_no FROM path LEFT JOIN `+events+` e ON e.seq=path.seq ORDER BY path.seq DESC`, next.Int64, startSequence)
 		if err != nil {
 			return err
 		}
 		before := len(numbers)
 		for rows.Next() {
-			var sequence int64
-			var previous, number sql.NullInt64
-			var modelInput bool
-			if err := rows.Scan(&sequence, &previous, &number, &modelInput); err != nil {
+			var older modelPathNode
+			if err := rows.Scan(&older.sequence, &older.previous, &older.number, &older.depth, &older.model, &older.kind, &older.marker, &older.parent); err != nil {
 				return errors.Join(err, rows.Close())
 			}
-			if !next.Valid || sequence != next.Int64 || !number.Valid || !modelInput || previous.Valid && (previous.Int64 <= 0 || previous.Int64 >= sequence) {
+			if !next.Valid || older.sequence != next.Int64 || !older.number.Valid || !newer.permitsOlder(older) || older.previous.Valid && (older.previous.Int64 <= 0 || older.previous.Int64 >= older.sequence) {
 				return errors.Join(ErrContentIntegrity, rows.Close())
 			}
-			numbers = append(numbers, number.Int64)
-			found = sequence == startSequence
+			numbers = append(numbers, older.number.Int64)
+			found = older.sequence == startSequence
 			if found {
 				next.Valid = false
 				break
 			}
-			next = previous
+			next = older.previous
+			newer = older
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return err
@@ -152,23 +190,16 @@ func (journal *Journal) latestPathEntryOfKind(leaf, kind, turn string) (EntryEve
 
 func (journal *Journal) modelPathNumbers(leaf, stopKind string) ([]int64, bool, error) {
 	events := journal.database + "history_events"
-	var next sql.NullInt64
-	if leaf == "" {
-		_, id, err := journal.Head()
-		if err != nil || id == "" {
-			return nil, false, err
-		}
-		leaf = id
-	}
-	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT CASE model_input WHEN 1 THEN seq ELSE model_prev_seq END FROM `+events+` WHERE event_id=? AND entry_no IS NOT NULL`, leaf).Scan(&next); err != nil {
+	newer, next, err := journal.modelPathStart(leaf)
+	if err != nil {
 		return nil, false, err
 	}
 	var numbers []int64
 	checkpoint := false
 	for next.Valid && !checkpoint {
-		query := `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM ` + events + ` e JOIN path ON e.seq=path.seq WHERE e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.model_input,e.kind FROM path LEFT JOIN ` + events + ` e ON e.seq=path.seq ORDER BY path.seq DESC`
+		query := `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM ` + events + ` e JOIN path ON e.seq=path.seq WHERE e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.path_depth,e.model_input,e.kind,e.turn_marker,e.parent_no FROM path LEFT JOIN ` + events + ` e ON e.seq=path.seq ORDER BY path.seq DESC`
 		if stopKind != "" {
-			query = `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM ` + events + ` e JOIN path ON e.seq=path.seq WHERE e.kind!=? AND e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.model_input,e.kind FROM path LEFT JOIN ` + events + ` e ON e.seq=path.seq ORDER BY path.seq DESC`
+			query = `WITH RECURSIVE path(seq) AS (VALUES(?) UNION ALL SELECT e.model_prev_seq FROM ` + events + ` e JOIN path ON e.seq=path.seq WHERE e.kind!=? AND e.model_prev_seq IS NOT NULL LIMIT 128) SELECT path.seq,e.model_prev_seq,e.entry_no,e.path_depth,e.model_input,e.kind,e.turn_marker,e.parent_no FROM path LEFT JOIN ` + events + ` e ON e.seq=path.seq ORDER BY path.seq DESC`
 		}
 		var rows *sql.Rows
 		var err error
@@ -182,23 +213,21 @@ func (journal *Journal) modelPathNumbers(leaf, stopKind string) ([]int64, bool, 
 		}
 		before := len(numbers)
 		for rows.Next() {
-			var sequence int64
-			var previous, number sql.NullInt64
-			var modelInput bool
-			var kind string
-			if err := rows.Scan(&sequence, &previous, &number, &modelInput, &kind); err != nil {
+			var older modelPathNode
+			if err := rows.Scan(&older.sequence, &older.previous, &older.number, &older.depth, &older.model, &older.kind, &older.marker, &older.parent); err != nil {
 				return nil, false, errors.Join(err, rows.Close())
 			}
-			if !next.Valid || sequence != next.Int64 || !number.Valid || !modelInput || previous.Valid && (previous.Int64 <= 0 || previous.Int64 >= sequence) {
+			if !next.Valid || older.sequence != next.Int64 || !older.number.Valid || !newer.permitsOlder(older) || older.previous.Valid && (older.previous.Int64 <= 0 || older.previous.Int64 >= older.sequence) {
 				return nil, false, errors.Join(ErrContentIntegrity, rows.Close())
 			}
-			numbers = append(numbers, number.Int64)
-			checkpoint = stopKind != "" && kind == stopKind
+			numbers = append(numbers, older.number.Int64)
+			checkpoint = stopKind != "" && older.kind == stopKind
 			if checkpoint {
 				next.Valid = false
 				break
 			}
-			next = previous
+			next = older.previous
+			newer = older
 		}
 		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			return nil, false, err

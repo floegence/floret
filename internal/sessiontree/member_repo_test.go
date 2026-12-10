@@ -133,6 +133,38 @@ func TestMemberExecutionPathMatchesCanonicalHistory(t *testing.T) {
 	t.Logf("full_path=%d full_elapsed=%s execution_path=%d execution_elapsed=%s", len(complete), fullTime, selected.Sources, time.Since(start))
 }
 
+func TestMemberRetryRetainsCustomSavePointParent(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	const thread = "retry-save-point-parent"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "source-turn", RunID: "source-run", LogicalRequestID: "source-request", RequestFingerprint: "source-fingerprint", InputRequestFingerprint: "source-input", Input: session.Message{Role: session.User, Content: "continue the task"}}); err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := repo.Append(ctx, Entry{ThreadID: thread, TurnID: "source-turn", RunID: "source-run", Type: EntryCustom, Metadata: map[string]string{"kind": "observation"}}, AppendOptions{ID: "retry-anchor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendTurnMarker(ctx, repo, thread, "source-turn", "source-run", TurnSavePoint, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendTurnMarker(ctx, repo, thread, "source-turn", "source-run", TurnFailed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "retry-turn", RunID: "retry-run", LogicalRequestID: "retry-request", RequestFingerprint: "retry-fingerprint", RetrySourceTurnID: "source-turn", RetrySourceEntryID: anchor.ID}); err != nil {
+		t.Fatalf("retry from custom save-point parent: %v", err)
+	}
+	path, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil {
+		t.Fatalf("read retried execution path: %v", err)
+	}
+	if len(path.Messages) != 1 || path.Messages[0].Role != session.User || path.Messages[0].Content != "continue the task" {
+		t.Fatalf("retry provider messages=%+v", path.Messages)
+	}
+}
+
 func TestMemberExecutionSkipsOnlyCompactedToolOutput(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()

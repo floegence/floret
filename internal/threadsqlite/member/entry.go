@@ -16,7 +16,6 @@ type EntryEvent struct {
 	ID, ParentID, Kind, Turn, Run          string
 	Number, Depth, At                      int64
 	ModelInput                             bool
-	KeepParent                             bool
 	RequestScope, RequestKey               string
 	Attempt, State                         string
 	SubjectID                              string
@@ -57,7 +56,7 @@ func (journal *Journal) AppendEntry(event EntryEvent) (int64, error) {
 		if err != nil || depth != event.Depth-1 {
 			return 0, errors.Join(ErrContentIntegrity, err)
 		}
-		if event.KeepParent {
+		if event.ModelInput && event.Kind == "turn_marker" && event.Marker == "save_point" {
 			previous = sql.NullInt64{Int64: seq, Valid: true}
 		}
 	}

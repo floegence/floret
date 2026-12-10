@@ -5,6 +5,8 @@ description: Reproduce fixed-change SQLite scaling and distinguish upstream foun
 resource: /internal/sessiontree/history_performance_test.go
 tags: [workflow, performance, history]
 timestamp: 2026-10-20T00:00:00Z
+lifecycle: active_evidence
+reviewed_at: 2026-12-09
 ---
 
 # Fixed-history SQLite mutation
@@ -25,6 +27,15 @@ fixtures compare provider messages with the full projection while corrupting an
 unretained pre-checkpoint message body; checkpointed execution still succeeds,
 proving the discarded body is not read. Retained steering and same-turn Goal
 preparation remain available.
+
+Retry retains the exact direct parent of a save point as a structural path
+anchor, even when that entry is not a model input. The writer stores this edge
+only for typed `turn_marker/save_point` entries. Full-path, compaction-bounded,
+and range readers accept a non-model entry only when it is exactly the canonical
+parent and model predecessor of the immediately newer save point. The anchor
+remains available to Retry selection but is not itself provider-visible content.
+Other non-model predecessors fail closed. This reuses the existing member
+fields; it does not require a schema migration or rewrite historical records.
 
 Run the focused regressions and long-journal diagnostic with the pinned toolchain:
 

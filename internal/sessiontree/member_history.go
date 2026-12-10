@@ -47,7 +47,6 @@ func entryMemberEvent(entry Entry, number int64) (member.EntryEvent, error) {
 		return member.EntryEvent{}, ErrAuthorityCorrupt
 	}
 	event := member.EntryEvent{ID: entry.ID, ParentID: entry.ParentID, Kind: string(entry.Type), Turn: entry.TurnID, Run: entry.RunID, Number: number, Depth: entry.PathDepth, At: at, ModelInput: model}
-	event.KeepParent = entry.Type == EntryTurnMarker && entry.TurnStatus == TurnSavePoint
 	event.ContentSource, event.ReasoningSource = entry.Message.ContentSourceID, entry.Message.ReasoningSourceID
 	event.RecoveryGroup = sparseSourceCategory(entry)
 	event.CallSource, event.ViewFlags, err = memberReadFacets(entry)
