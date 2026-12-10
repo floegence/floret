@@ -225,15 +225,12 @@ func (path *ExecutionPath) readCheckpointMemberHistory(journal *member.Journal, 
 		}
 		return 0
 	})
-	for _, selectedEntry := range selected {
-		if selectedEntry.Type == EntryTurnMarker && selectedEntry.TurnStatus == TurnStarted && hasRetrySource(selectedEntry) {
-			return path.readCompleteMemberPath(journal, leaf)
-		}
+	currentRetry, err := currentPathNeedsRetrySourceValidation(journal, leaf)
+	if err != nil {
+		return err
 	}
-	for _, entry := range postEntries {
-		if entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && hasRetrySource(entry) {
-			return path.readCompleteMemberPath(journal, leaf)
-		}
+	if currentRetry {
+		return path.readCompleteMemberPath(journal, leaf)
 	}
 
 	var projection ContextReducer
@@ -483,4 +480,16 @@ func hasRetrySource(entry Entry) bool {
 	}
 	source, err := CanonicalTurnRetrySourceForStartedEntry(entry)
 	return err != nil || source != nil
+}
+
+func currentPathNeedsRetrySourceValidation(journal *member.Journal, leaf string) (bool, error) {
+	marker, found, err := journal.LatestPathEntryOfKind(leaf, string(EntryTurnMarker))
+	if err != nil || !found {
+		return false, err
+	}
+	entry, err := materializeMemberEntry(journal, marker)
+	if err != nil {
+		return false, err
+	}
+	return hasRetrySource(entry), nil
 }

@@ -506,3 +506,17 @@ Metadata work still scales with the tail since the latest user input, and child
 eligibility still reads thread metadata. It is not a constant-time claim.
 Product qualification must include automatic edit eligibility alongside cold
 opening, warm switching and cancellation, rather than timing history alone.
+
+## Execution after Retry
+
+`GOWORK=off go test ./internal/sessiontree -run 'TestMember(ExecutionAfterCompletedRetryStaysAtLatestCheckpoint|ExecutionForCurrentRetryStillChecksCompleteHistory|RetryRetainsCustomSavePointParent)$' -count=1`
+qualifies the checkpoint boundary after Retry. Retry-source validation uses the
+latest canonical turn marker on the active path: a current started Retry retains
+the complete source-path integrity check, while a completed historical Retry
+does not force a later ordinary turn to reread compacted history. The regression
+corrupts a compacted, unretained message body and verifies that a normal turn
+after a completed Retry reads the retained checkpoint context without touching
+that body. It also verifies that the same corruption remains fatal while a
+Retry is current. This bounds ordinary execution after Retry; it does not claim
+that explicit full-history inspection or current Retry source validation is
+bounded.

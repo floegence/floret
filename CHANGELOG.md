@@ -407,6 +407,10 @@
   materialize only that input. Preserve frozen-path, unknown-effect, steering,
   child and immutable-revision checks without loading unrelated history bodies.
 
+- Keep execution-history reads bounded by the latest compaction after an older
+  Retry completes. Only a current started Retry validates the complete source
+  path; historical Retry markers no longer force ordinary turns to reread it.
+
 - Finalize source-window membership before installing observation interests.
   Budget eviction no longer publishes dangling turn references or subsequent
   replacements for unseen items. Preserve canonical history and pending controls.

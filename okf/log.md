@@ -2018,3 +2018,5 @@ Document optional Goal management, same-context reflection, request-bound update
 - Add immutable message revision contracts, schema 38 and logical format 13.
 
 - 2026-11-16: Document optional steering acknowledgment and original-input lookup; retain canonical ownership and request-bound replay identity.
+
+- 2026-12-09: Limit complete execution-history fallback to the current started Retry, retaining compaction bounds after historical retries.

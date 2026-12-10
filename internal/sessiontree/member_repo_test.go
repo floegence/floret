@@ -236,7 +236,7 @@ func TestMemberExecutionStartsAtLatestCheckpointAndReadsOnlyRetainedUsers(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := backend.Catalog.Resolve(ctx, thread)
+	file, err := backend.Catalog.Resolve(ctx, identity.ThreadID(thread))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,6 +274,122 @@ func TestMemberExecutionStartsAtLatestCheckpointAndReadsOnlyRetainedUsers(t *tes
 	}
 	if selected.Sources != 4 || !reflect.DeepEqual(want, selected.Messages) {
 		t.Fatalf("sources=%d messages_equal=%t", selected.Sources, reflect.DeepEqual(want, selected.Messages))
+	}
+}
+
+func checkpointRetryFixture(t *testing.T, currentRetry bool) (*BackendRepo, *threadsqlite.Backend, string) {
+	t.Helper()
+	ctx := t.Context()
+	repo, backend := openDiskMemberRepo(t, filepath.Join(t.TempDir(), "catalog.sqlite"), true)
+	const thread = "checkpoint-after-completed-retry"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	for index := range 128 {
+		id := fmt.Sprintf("old-user-%03d", index)
+		entry := Entry{ID: id, ThreadID: thread, Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: strings.Repeat(fmt.Sprintf("old history %03d ", index), 1000)}}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "source-turn", RunID: "source-run", LogicalRequestID: "source-request", RequestFingerprint: "source-fingerprint", InputRequestFingerprint: "source-input", Input: session.Message{Role: session.User, Content: "source request"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.Append(ctx, Entry{ThreadID: thread, TurnID: "source-turn", RunID: "source-run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "source response"}}, AppendOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	checkpoint := Entry{ID: "checkpoint", ThreadID: thread, Type: EntryCompaction, Summary: "retained checkpoint summary", CompactedThroughEntryID: "old-user-127", FirstKeptEntryID: source.UserMessage.ID, KeptUserEntryIDs: []string{"old-user-000"}}
+	if _, err := repo.Append(ctx, checkpoint, AppendOptions{ID: checkpoint.ID}); err != nil {
+		t.Fatal(err)
+	}
+	anchor, err := repo.Append(ctx, Entry{ThreadID: thread, TurnID: "source-turn", RunID: "source-run", Type: EntryCustom, Metadata: map[string]string{"kind": "observation"}}, AppendOptions{ID: "retry-anchor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendTurnMarker(ctx, repo, thread, "source-turn", "source-run", TurnSavePoint, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AppendTurnMarker(ctx, repo, thread, "source-turn", "source-run", TurnFailed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "retry-turn", RunID: "retry-run", LogicalRequestID: "retry-request", RequestFingerprint: "retry-fingerprint", RetrySourceTurnID: "source-turn", RetrySourceEntryID: anchor.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if !currentRetry {
+		if _, err := repo.Append(ctx, Entry{ThreadID: thread, TurnID: "retry-turn", RunID: "retry-run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "retry response"}}, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AppendTurnMarker(ctx, repo, thread, "retry-turn", "retry-run", TurnCompleted, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: thread, TurnID: "next-turn", RunID: "next-run", LogicalRequestID: "next-request", RequestFingerprint: "next-fingerprint", InputRequestFingerprint: "next-input", Input: session.Message{Role: session.User, Content: "next request"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return repo, backend, thread
+}
+
+func corruptCheckpointedBody(t *testing.T, backend *threadsqlite.Backend, thread string) {
+	t.Helper()
+	ctx := t.Context()
+	file, err := backend.Catalog.Resolve(ctx, identity.ThreadID(thread))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.Files.Update(ctx, file, func(sqlTx *sql.Tx) error {
+		journal, err := member.OpenJournal(ctx, sqlTx, identity.ThreadID(thread), false)
+		if err != nil {
+			return err
+		}
+		event, err := journal.Entry("old-user-001")
+		if err != nil {
+			return err
+		}
+		data, err := readMemberEntryData(journal, event)
+		if err != nil {
+			return err
+		}
+		ref, found := data.Bodies["content"]
+		if !found || ref.Object == 0 {
+			return errors.New("expected a separate compacted message body")
+		}
+		result, err := sqlTx.ExecContext(ctx, `UPDATE content_blocks SET sha256=zeroblob(32) WHERE object_seq=? AND part=0`, ref.Object)
+		if err != nil {
+			return err
+		}
+		if count, err := result.RowsAffected(); err != nil || count == 0 {
+			return errors.Join(errors.New("corrupt compacted message body"), err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemberExecutionAfterCompletedRetryStaysAtLatestCheckpoint(t *testing.T) {
+	repo, backend, thread := checkpointRetryFixture(t, false)
+	corruptCheckpointedBody(t, backend, thread)
+	selected, err := repo.ReadExecutionPath(t.Context(), thread)
+	if err != nil {
+		t.Fatalf("execution after completed retry read compacted history: %v", err)
+	}
+	if len(selected.Messages) < 4 || selected.Messages[0].Role != session.User || !strings.Contains(selected.Messages[0].Content, "retained checkpoint summary") {
+		t.Fatalf("execution messages lost checkpoint context: %+v", selected.Messages)
+	}
+	if selected.Sources >= 64 {
+		t.Fatalf("execution materialized %d historical sources after compaction", selected.Sources)
+	}
+	if selected.Messages[len(selected.Messages)-1].Content != "next request" {
+		t.Fatalf("latest request = %+v", selected.Messages[len(selected.Messages)-1])
+	}
+}
+
+func TestMemberExecutionForCurrentRetryStillChecksCompleteHistory(t *testing.T) {
+	repo, backend, thread := checkpointRetryFixture(t, true)
+	corruptCheckpointedBody(t, backend, thread)
+	if _, err := repo.ReadExecutionPath(t.Context(), thread); !errors.Is(err, member.ErrContentIntegrity) {
+		t.Fatalf("current Retry did not validate its complete source history: %v", err)
 	}
 }
 
