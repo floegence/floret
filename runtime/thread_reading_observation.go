@@ -208,13 +208,13 @@ func (service *threadRuntimeService) readingToolPreviews(thread identity.ThreadI
 		}
 		item := actor.state.view.Items[position]
 		if item.ID == id && item.RunID == actor.state.runID && item.TurnID == actor.state.turnID && item.Activity != nil && item.Activity.Status == "running" {
-			hints = append(hints, sessiontree.ReadingToolHint{ID: id, Run: item.RunID.String(), Running: true, Position: position, At: item.Activity.StartedAtUnixMS})
+			hints = append(hints, sessiontree.ReadingToolHint{ID: id, Run: item.RunID.String(), At: item.Activity.StartedAtUnixMS})
 		}
 	}
 	if position := actor.itemIndexByID(actor.recentReadingTool); position >= 0 {
 		item := actor.state.view.Items[position]
 		if item.RunID == actor.state.runID && item.TurnID == actor.state.turnID && item.Activity != nil && threadToolActivityTerminal(item.Activity.Status) {
-			hints = append(hints, sessiontree.ReadingToolHint{ID: item.ID, Run: item.RunID.String(), Position: position, At: item.Activity.StartedAtUnixMS, EndedMS: item.Activity.EndedAtUnixMS})
+			hints = append(hints, sessiontree.ReadingToolHint{ID: item.ID, Run: item.RunID.String(), At: item.Activity.StartedAtUnixMS, EndedMS: item.Activity.EndedAtUnixMS})
 		}
 	}
 	return hints

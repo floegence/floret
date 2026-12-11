@@ -82,11 +82,8 @@ type ReadingPageNode struct {
 }
 
 type ReadingToolHint struct {
-	EndedMS  int64
-	ID, Run  string
-	Running  bool
-	At       int64
-	Position int
+	ID, Run     string
+	At, EndedMS int64
 }
 
 type ReadingToolPreview struct {

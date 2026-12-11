@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Keep published tool headings visible through completion. Resident execution timing cannot displace the journal's occurrence or status.
 - Keep streamed text readable past the observation preview in a bounded thread window. Body reads use the resident draft until publication, then require the committed locator for the same item.
 - Mark parent-authored SubAgent messages in canonical metadata and add source
   cues only to provider-visible user-message copies. Preserve attribution through

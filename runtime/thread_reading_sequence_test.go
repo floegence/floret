@@ -68,12 +68,14 @@ func TestPublishedSequenceFollowsExecutingTool(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("concurrent tool did not start")
 	}
+	var pageLeaf string
 	read := func() *ThreadReadingToolPreview {
 		t.Helper()
 		page, err := service.(ThreadReadingPageReader).ReadPage(ctx, scope, ThreadReadingPageInput{ThreadID: "thread", Parent: ThreadReadingKey{ThreadReadingProcess, "turn"}, Generation: opening.Committed.Page.Generation, Limit: 40, Direction: ThreadWindowBefore})
 		if err != nil {
 			t.Fatal(err)
 		}
+		pageLeaf = page.LeafID
 		for _, node := range page.Nodes {
 			if node.Key.Kind == ThreadReadingSequence {
 				if node.SequencePreview != nil && node.SequencePreview.Status == "running" {
@@ -100,6 +102,13 @@ func TestPublishedSequenceFollowsExecutingTool(t *testing.T) {
 	}
 	if preview := read(); preview == nil || preview.Description == "first" || preview.Status != "success" {
 		t.Fatalf("recent heading: %+v", preview)
+	}
+	for leaf := opening.Committed.Page.LeafID; leaf != pageLeaf; {
+		update, err := stream.Next(ctx)
+		if err != nil {
+			t.Fatalf("settled tool page %s not observed after %s: %v", pageLeaf, leaf, err)
+		}
+		leaf = update.ReadingLeaf
 	}
 	finishProvider()
 	waitThreadView(t, service, "thread", func(view ThreadView) bool { return view.Activity == ThreadActivityIdle })

@@ -1,10 +1,8 @@
 package sessiontree
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/floegence/floret/v7/internal/storagecodec"
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
@@ -30,42 +28,27 @@ func attachReadingToolPreviews(ctx context.Context, tx spi.ReadTx, meta ThreadMe
 		return nil
 	}
 	journal := member.From(tx)
-	hints := slices.Clone(input.ToolPreviews)
 	indexed, err := journal.CurrentSequenceCalls(input.Parent.ID, turn.Run)
 	if err != nil {
 		return err
 	}
-	known := make(map[string]bool, len(hints))
-	for _, hint := range hints {
-		known[hint.ID] = true
-	}
-	for index, call := range indexed {
-		if !known[call.Item] {
-			hints = append(hints, ReadingToolHint{ID: call.Item, Run: turn.Run, Running: call.Completed == 0, At: call.Started / 1e6, EndedMS: call.Completed / 1e6, Position: len(indexed) - index})
+	timings := make(map[string]ReadingToolHint, len(input.ToolPreviews))
+	for _, hint := range input.ToolPreviews {
+		if hint.Run == turn.Run {
+			timings[hint.ID] = hint
 		}
 	}
-	slices.SortFunc(hints, func(left, right ReadingToolHint) int {
-		if left.Running != right.Running {
-			if left.Running {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(right.At, left.At), cmp.Compare(right.Position, left.Position))
-	})
-	for _, hint := range hints {
-		if hint.Run != turn.Run {
-			continue
-		}
-		id, heading, err := journal.SequenceToolHeading(input.Parent.ID, turn.Run, hint.ID)
+	for _, call := range indexed {
+		id, heading, err := journal.SequenceToolHeading(input.Parent.ID, turn.Run, call.Item)
 		if err != nil {
 			return err
 		}
 		group := groups[member.NodeKey{Kind: "sequence", ID: id}]
-		if group == nil || !hint.Running && len(group.SequencePreviews) > 0 {
+		running := heading.Status == "running"
+		if group == nil || !running && len(group.SequencePreviews) > 0 {
 			continue
 		}
-		if !hint.Running {
+		if !running {
 			last, err := journal.LastVisibleSibling(input.Parent, receipts)
 			if err != nil {
 				return err
@@ -74,10 +57,15 @@ func attachReadingToolPreviews(ctx context.Context, tx spi.ReadTx, meta ThreadMe
 				continue
 			}
 		}
-		if hint.Running != (heading.Status == "running") {
-			continue
+		preview := ReadingToolPreview{Member: heading, StartedMS: call.Started / 1e6, EndedMS: call.Completed / 1e6}
+		if timing, ok := timings[call.Item]; ok {
+			if timing.At > 0 {
+				preview.StartedMS = timing.At
+			}
+			if !running && timing.EndedMS > 0 {
+				preview.EndedMS = timing.EndedMS
+			}
 		}
-		preview := ReadingToolPreview{Member: heading, StartedMS: hint.At, EndedMS: hint.EndedMS}
 		if err := storagecodec.DecodeJSON(heading.Summary, &preview.Detail); err != nil {
 			return errors.Join(ErrAuthorityCorrupt, err)
 		}

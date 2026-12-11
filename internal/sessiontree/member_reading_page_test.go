@@ -203,7 +203,7 @@ func TestPatchHeadingUsesConfirmedTotalsAndFirstHunk(t *testing.T) {
 	}
 }
 
-func TestPublishedSequenceShowsConcurrentCallsWithoutResidentDraftHints(t *testing.T) {
+func TestPublishedSequenceUsesCommittedCallStatus(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()
 	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
@@ -219,9 +219,10 @@ func TestPublishedSequenceShowsConcurrentCallsWithoutResidentDraftHints(t *testi
 	for _, id := range []string{"first", "second"} {
 		appendEntry(Entry{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: id, ToolName: "terminal_read", Activity: &tools.ActivityPresentation{Label: id, Renderer: tools.ActivityRendererTerminal, Payload: tools.TerminalActivityPayload{Operation: "read"}}}})
 	}
+	var hints []ReadingToolHint
 	check := func(want ...string) {
 		t.Helper()
-		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1, Before: true}, func(PathMetadata, bool) []string { return nil })
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: 1, Before: true, ToolPreviews: hints}, func(PathMetadata, bool) []string { return nil })
 		if err != nil || len(page.Nodes) != 1 || len(page.Nodes[0].SequencePreviews) != len(want) {
 			t.Fatalf("want %v, got %+v (%v)", want, page.Nodes, err)
 		}
@@ -239,6 +240,8 @@ func TestPublishedSequenceShowsConcurrentCallsWithoutResidentDraftHints(t *testi
 			check("tool:turn:first/running")
 		}
 	}
+	check("tool:turn:first/success")
+	hints = []ReadingToolHint{{ID: "tool:turn:first", Run: "run", At: 1}}
 	check("tool:turn:first/success")
 }
 
