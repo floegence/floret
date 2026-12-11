@@ -3397,7 +3397,8 @@ func (sink threadRuntimeEventSink) EmitEvent(event Event) {
 		if progressEvent {
 			progress = mergeRequestProgress(actor.state.view.RunProgress, progress, event)
 		}
-		progressChanged := progressEvent && actor.state.view.Attention == (AttentionSummary{}) && !sameThreadRunProgress(actor.state.view.RunProgress, progress)
+		view := &actor.state.view
+		progressChanged := progressEvent && view.Activity == ThreadActivityActive && view.Attention == (AttentionSummary{}) && !sameThreadRunProgress(view.RunProgress, progress)
 		if progressChanged {
 			actor.state.view.RunProgress = cloneThreadRunProgress(progress)
 		}

@@ -158,6 +158,10 @@ func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor
 // installSourceTail preserves mounted history while advancing current facts.
 // Admission and cancellation before execution share this bounded transition.
 func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) error {
+	previous := &actor.state.view
+	if canonical.Activity == ThreadActivityActive && previous.Activity == ThreadActivityActive && canonical.TurnID == previous.TurnID && canonical.RunID == previous.RunID {
+		canonical.RunProgress = previous.RunProgress
+	}
 	if actor.state.messageEditActive {
 		return service.installMessageEditSourceTail(actor, canonical, page)
 	}
@@ -189,7 +193,6 @@ func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState
 	}
 	canonical.Items, canonical.Turns = items, turns
 	canonical.ViewVersion = actor.state.view.ViewVersion + 1
-	canonical.RunProgress = actor.state.view.RunProgress
 	actor.state.view = canonical.ThreadView
 	actor.sourceWindow = &page
 	actor.state.messageEditActive = false
@@ -262,7 +265,6 @@ func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadR
 	canonical.Items, canonical.Turns = items, turns
 	canonical.Interactions = actor.state.view.Interactions
 	canonical.ViewVersion = actor.state.view.ViewVersion + 1
-	canonical.RunProgress = actor.state.view.RunProgress
 	actor.state.view = canonical.ThreadView
 	for _, interaction := range tailInteractions {
 		actor.installInteraction(interaction, len(actor.state.view.Interactions))

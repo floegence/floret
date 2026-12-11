@@ -138,6 +138,7 @@ func (actor *threadRuntimeState) installInteraction(interaction ThreadInteractio
 
 func (actor *threadRuntimeState) normalizeRunProgress() {
 	if actor.state.view.Activity != ThreadActivityActive {
+		actor.state.view.RunProgress = nil
 		return
 	}
 	actor.ensureInteractionIndex()
