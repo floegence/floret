@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/floegence/floret/v7/identity"
-	"github.com/floegence/floret/v7/internal/outputbody"
 	"github.com/floegence/floret/v7/threadquery"
 	"os"
 )
@@ -54,32 +53,14 @@ func (service *threadRuntimeService) ReadLiveBody(ctx context.Context, scope thr
 	if input.RunID == "" || input.SourceID == "" || input.ThroughBytes < 0 || input.OffsetBytes < 0 || input.OffsetBytes > input.ThroughBytes || limit < 4 || limit > 16<<10 {
 		return ThreadLiveBodyChunk{}, threadquery.ErrInvalidQuery
 	}
-	service.runtimesMu.Lock()
-	actor := service.runtimes[input.ThreadID.String()]
-	service.runtimesMu.Unlock()
-	if actor == nil {
-		return ThreadLiveBodyChunk{}, threadquery.ErrRecordUnavailable
-	}
-	var reader outputbody.Reader
-	err := actor.apply(ctx, func() error {
-		if actor.state.contextErr != nil {
-			return actor.state.contextErr
-		}
-		index := actor.itemIndexByID(input.SourceID)
-		if index < 0 {
-			return threadquery.ErrRecordUnavailable
-		}
-		item := actor.state.view.Items[index]
-		if item.RunID != input.RunID || item.CanonicalOrdinal != 0 || item.liveBody == nil || input.ThroughBytes > item.textBytes {
-			return threadquery.ErrRecordUnavailable
-		}
-		reader = item.liveBody
-		return nil
-	})
+	item, err := service.residentLiveBody(ctx, input.ThreadID, input.SourceID)
 	if err != nil {
 		return ThreadLiveBodyChunk{}, err
 	}
-	text, err := reader.Read(ctx, input.OffsetBytes, limit, input.ThroughBytes)
+	if item.liveBody == nil || item.RunID != input.RunID || input.ThroughBytes > item.textBytes {
+		return ThreadLiveBodyChunk{}, threadquery.ErrRecordUnavailable
+	}
+	text, err := item.liveBody.Read(ctx, input.OffsetBytes, limit, input.ThroughBytes)
 	if errors.Is(err, os.ErrClosed) {
 		return ThreadLiveBodyChunk{}, threadquery.ErrRecordUnavailable
 	}
@@ -103,4 +84,27 @@ func (service *threadRuntimeService) ReadLiveBody(ctx context.Context, scope thr
 		}
 		result.Text, _ = boundedThreadText(result.Text, len(result.Text)/2)
 	}
+}
+
+func (service *threadRuntimeService) residentLiveBody(ctx context.Context, threadID identity.ThreadID, itemID string) (ThreadItem, error) {
+	service.runtimesMu.Lock()
+	actor := service.runtimes[threadID.String()]
+	service.runtimesMu.Unlock()
+	var result ThreadItem
+	if actor == nil {
+		return result, nil
+	}
+	err := actor.apply(ctx, func() error {
+		if actor.state.contextErr != nil {
+			return actor.state.contextErr
+		}
+		if index := actor.itemIndexByID(itemID); index >= 0 {
+			item := actor.state.view.Items[index]
+			if item.CanonicalOrdinal == 0 && item.liveBody != nil {
+				result = item
+			}
+		}
+		return nil
+	})
+	return result, err
 }

@@ -96,6 +96,9 @@ func (service *threadRuntimeService) detailSourceItem(ctx context.Context, scope
 	if input.ItemID == "" {
 		return ThreadItem{}, threadquery.ErrInvalidQuery
 	}
+	if draft, err := service.residentLiveBody(ctx, input.ThreadID, input.ItemID); err != nil || draft.liveBody != nil {
+		return draft, err
+	}
 	if _, err := service.ensureThread(ctx, input.ThreadID); err != nil {
 		return ThreadItem{}, err
 	}

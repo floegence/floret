@@ -3,6 +3,8 @@ package runtime
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/identity"
@@ -116,6 +118,9 @@ func (service *threadRuntimeService) ReadItemText(ctx context.Context, scope thr
 			}
 		} else {
 			text, err = service.readItemTextRange(ctx, input.ThreadID.String(), item, start, size)
+			if item.liveBody != nil && errors.Is(err, os.ErrClosed) {
+				return empty, threadquery.ErrRecordUnavailable
+			}
 		}
 		if err != nil {
 			return empty, err

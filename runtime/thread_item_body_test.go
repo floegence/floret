@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
+	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage"
 	"github.com/floegence/floret/v7/threadquery"
 )
@@ -186,6 +188,125 @@ func TestThreadItemBodyResolvesSmallLiveSource(t *testing.T) {
 		t.Fatalf("live item text: %+v %v", chunk, err)
 	}
 	close(gateway.release)
+}
+
+func TestMemberReadingDraftBodyThroughPublication(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gateway := &goalStreamingGateway{events: make(chan provider.Event, 1)}
+	agent, err := testAgent(gateway)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(t.TempDir(), "thread.sqlite"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := public.(*threadRuntimeService)
+	created, err := service.CreateAck(ctx, CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.ThreadID
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{id}}
+	_, sub, err := service.ObserveReading(ctx, scope, id, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	turn, err := service.SendAck(ctx, SendInput{ThreadID: id, RequestKey: "send", Input: UserInput{Text: "generate"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var displayed, expected string
+	var input ThreadItemTextInput
+	for _, delta := range []string{strings.Repeat("🌸中文\r\n", 170), strings.Repeat("続き🌸\n", 350)} {
+		gateway.events <- provider.Event{Type: provider.EventDelta, Text: delta}
+		expected += delta
+		for input.ThroughBytes != len(expected) {
+			update, err := sub.Next(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, change := range update.Items {
+				body := change.Body
+				if item := change.Item; item != nil && item.Kind == ThreadItemAssistant {
+					body = item.Body
+					if input.ItemID == "" {
+						displayed = item.Text
+					}
+				}
+				if body == nil || body.Field != ThreadBodyContent || body.RunID != turn.RunID {
+					continue
+				}
+				if body.PreviewBytes > 512 || input.ItemID != "" && change.ItemID != input.ItemID {
+					t.Fatalf("unexpected draft: %+v", change)
+				}
+				input = ThreadItemTextInput{ThreadID: id, ItemID: change.ItemID, RunID: body.RunID, SourceID: body.SourceID, Field: body.Field, ThroughBytes: body.Bytes}
+			}
+		}
+		if len(displayed) >= len(expected) {
+			t.Fatal("expected a truncated live preview")
+		}
+		input.OffsetBytes = len(displayed)
+		chunk, err := service.ReadItemText(ctx, scope, input)
+		if err != nil || displayed+chunk.Text != expected || chunk.ThroughBytes != len(expected) {
+			t.Fatalf("live range at %d through %d: %d bytes, %v", len(displayed), len(expected), len(chunk.Text), err)
+		}
+		displayed += chunk.Text
+		locator, err := service.ItemBody(ctx, scope, ThreadItemBodyInput{ThreadID: id, ItemID: input.ItemID})
+		if err != nil || locator.RunID != turn.RunID || locator.Bytes != len(expected) {
+			t.Fatalf("live locator: %+v, %v", locator, err)
+		}
+	}
+	wrongRun, wrongField := input, input
+	wrongRun.RunID, wrongField.Field = "other", ThreadBodyReasoning
+	for _, invalid := range []ThreadItemTextInput{wrongRun, wrongField} {
+		if _, err := service.ReadItemText(ctx, scope, invalid); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+			t.Fatalf("mismatched live source accepted: %v", err)
+		}
+	}
+	if _, err := service.ReadItemText(ctx, threadquery.Scope{Authority: "revoked"}, input); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatalf("revoked live read: %v", err)
+	}
+	gateway.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+	for {
+		update, err := sub.Next(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if update.Facts.LastOutcome != nil && *update.Facts.LastOutcome == TurnOutcomeCompleted {
+			break
+		}
+	}
+	if _, err := service.ReadItemText(ctx, scope, input); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatalf("retired live locator: %v", err)
+	}
+	sealed, err := service.ItemBody(ctx, scope, ThreadItemBodyInput{ThreadID: id, ItemID: input.ItemID})
+	if err != nil || sealed.RunID != "" || sealed.SourceID != input.ItemID || sealed.Bytes != len(expected) {
+		t.Fatalf("sealed locator: %+v, %v", sealed, err)
+	}
+	opening, err := service.OpenThread(ctx, scope, id, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range opening.Page.Nodes {
+		if node.Key.ID != input.ItemID || node.Item == nil || !node.Item.Final || node.Item.Body == nil {
+			continue
+		}
+		version := ThreadReadingVersion{Parent: opening.Page.Parent, Generation: opening.Page.Generation, Revision: node.Revision}
+		chunk, err := service.ReadItemText(ctx, scope, ThreadItemTextInput{ThreadID: id, ItemID: node.Key.ID, Field: sealed.Field, SourceID: sealed.SourceID, ThroughBytes: sealed.Bytes, Reading: &version})
+		if err != nil || chunk.Text != displayed {
+			t.Fatalf("committed answer differs: %d bytes, %v", len(chunk.Text), err)
+		}
+		return
+	}
+	t.Fatal("committed answer missing from reading page")
 }
 
 func TestThreadItemTextWireBudgetAndInvalidOffsets(t *testing.T) {
