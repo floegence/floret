@@ -175,6 +175,7 @@ type EffectResultFinalizationResult struct {
 type EffectResultFinalizer func(context.Context, EffectResultFinalizationRequest) (EffectResultFinalizationResult, error)
 
 type Options struct {
+	CompactionPrompt compaction.PromptOptions
 	// MessageRevisionID is read from the admitted canonical path, never a host hint.
 	MessageRevisionID string
 	GoalToolName      string
@@ -459,30 +460,34 @@ type committedCompaction struct {
 }
 
 type CompactionRequest struct {
-	RunID                     string
-	ThreadID                  string
-	TurnID                    string
-	TraceID                   string
-	PromptScopeID             string
-	Step                      int
-	OperationID               string
-	RequestID                 string
-	Source                    string
-	SupplementalAnchorEntryID string
-	History                   []session.Message
-	Policy                    contextpolicy.Policy
-	Trigger                   compaction.Trigger
-	Reason                    compaction.Reason
-	Phase                     compaction.Phase
-	Provider                  provider.Provider
-	ProviderName              string
-	Model                     string
-	PreviousCompactionID      string
-	PreviousGeneration        int
-	PreviousWindowID          string
-	PreviousSummary           string
-	ContextUsage              contextpolicy.Usage
-	Details                   map[string]string
+	WarmPrefixMessages                 int
+	HeadInputBudget, SummaryInputLimit int64
+	SummaryWindow                      int64
+	SummaryPrefix                      func(context.Context, int, provider.Request) (provider.Request, requestmeasure.Prefix, string, error)
+	RunID                              string
+	ThreadID                           string
+	TurnID                             string
+	TraceID                            string
+	PromptScopeID                      string
+	Step                               int
+	OperationID                        string
+	RequestID                          string
+	Source                             string
+	SupplementalAnchorEntryID          string
+	History                            []session.Message
+	Policy                             contextpolicy.Policy
+	Trigger                            compaction.Trigger
+	Reason                             compaction.Reason
+	Phase                              compaction.Phase
+	Provider                           provider.Provider
+	ProviderName                       string
+	Model                              string
+	PreviousCompactionID               string
+	PreviousGeneration                 int
+	PreviousWindowID                   string
+	PreviousSummary                    string
+	ContextUsage                       contextpolicy.Usage
+	Details                            map[string]string
 }
 
 type ManualCompactionSource interface {
@@ -3040,6 +3045,9 @@ func (e *Engine) prepareOrdinaryRequest(ctx context.Context, opts Options, step 
 		}
 		return provider.Request{}, history, compacted, err
 	}
+	if err := e.reserveSummaryOutput(ctx, opts, history, &req); err != nil {
+		return provider.Request{}, history, false, errors.Join(err, closePreparedRequest(req))
+	}
 	soft := req.ContextPressure.CompactionNeeded && !req.ContextPressure.HardLimitExceeded
 	if !req.ContextPressure.HardLimitExceeded && (!soft || tracker.softNoopFingerprint != "" && tracker.softNoopFingerprint == softNoopIdentity(req)) {
 		return req, history, compacted, nil
@@ -3462,7 +3470,28 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			"recent_user_tokens":              policy.RecentUserTokens,
 		}
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptStart, ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, attemptDebug, nil, time.Time{})
+		warm, headBudget := 0, int64(0)
+		if compactAttempt == 1 && len(opts.SupplementalContext) == 0 && len(opts.HostedToolDefinitions) == 0 && reason != compaction.ReasonContextLineage && e.prompt != nil {
+			last, found, readErr := cache.LatestProviderRequest(ctx, e.prompt, opts.PromptScopeID)
+			if readErr != nil {
+				err = withFailureOrigin(readErr, FailureOriginStorage)
+				break
+			}
+			if found && !last.HasEphemeralOverlay && last.CompactionGeneration == previous.Generation && last.Provider == opts.ProviderName && last.Model == opts.Model && last.MeasurementPrefix.Valid() && last.TurnSurface.StateCompatibilityKey == opts.StateCompatibilityKey {
+				warm = last.CanonicalMessageCount
+				ctl, ok := e.provider.(provider.OutputController)
+				target, output := contextpolicy.SummaryOutputBudget(policy, ok && ctl.OutputTokenControl() == "server")
+				limit := opts.ContextPolicy.ContextWindowTokens - output - contextpolicy.SafetyMargin(opts.ContextPolicy.ContextWindowTokens)
+				if opts.MaxInputTokens > 0 {
+					limit = min(limit, opts.MaxInputTokens)
+				}
+				headBudget = limit - fixedInputTokens(last.RequestEstimate) - contextpolicy.EstimateTextTokens(compaction.PrefixSummaryInstruction(policy, target, opts.CompactionPrompt))
+			}
+		}
 		result, active, err = manager.Compact(ctx, CompactionRequest{
+			WarmPrefixMessages: warm, HeadInputBudget: headBudget, SummaryInputLimit: opts.MaxInputTokens,
+			SummaryWindow:             opts.ContextPolicy.ContextWindowTokens,
+			SummaryPrefix:             e.summaryPrefix(opts, step, history, reason),
 			RunID:                     opts.RunID,
 			ThreadID:                  opts.ThreadID,
 			TurnID:                    opts.TurnID,

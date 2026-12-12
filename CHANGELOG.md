@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+## v7.160.0
+
+- Reuse verified business request prefixes for context summaries without enabling tools or continuation. Reserve total summary output in the route window before sending and preserve the existing checkpoint installation and user-retention contracts.
 - Clear run progress when a canonical window reaches a terminal state. Only a still-active execution retains its progress across a window refresh.
 - Keep published tool headings visible through completion. Resident execution timing cannot displace the journal's occurrence or status.
 - Keep streamed text readable past the observation preview in a bounded thread window. Body reads use the resident draft until publication, then require the committed locator for the same item.

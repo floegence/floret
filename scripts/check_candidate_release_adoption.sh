@@ -2,10 +2,10 @@
 set -euo pipefail
 
 readonly module_path="github.com/floegence/floret/v7"
-readonly version="v7.3.2-candidate"
 readonly repository_root=$(git rev-parse --show-toplevel)
 
-if [[ -n $(git status --porcelain --untracked-files=all) ]]; then
+[[ $# == 0 || ( $# == 1 && $1 == --working-tree ) ]] || { echo 'usage: check_candidate_release_adoption.sh [--working-tree]' >&2; exit 2; }
+if [[ $# == 0 && -n $(git status --porcelain --untracked-files=all) ]]; then
   printf 'candidate release adoption: worktree must be clean; the gate packages committed HEAD only\n' >&2
   exit 1
 fi
@@ -17,10 +17,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
+tree=$(git rev-parse 'HEAD^{tree}')
+if [[ ${1:-} == --working-tree ]]; then
+  tree=$(export GIT_INDEX_FILE="$adoption_root/source.index"; git read-tree HEAD; git add -A -- .; git write-tree)
+fi
+printf 'candidate release adoption: base=%s packaged tree=%s\n' "$(git rev-parse HEAD)" "$tree"
+readonly version="v7.159.3-candidate.${tree:0:16}"
+
 readonly proxy_root="${adoption_root}/proxy"
 readonly version_dir="${proxy_root}/${module_path}/@v"
 mkdir -p "${version_dir}" "${adoption_root}/consumer"
-git archive --format=zip --prefix="${module_path}@${version}/" HEAD -o "${adoption_root}/archive.zip"
+git archive --format=zip --prefix="${module_path}@${version}/" "$tree" -o "${adoption_root}/archive.zip"
 # IMPORTANT: Module zip hashes include file names. Raw git archives also contain
 # directory entries, making their HashZip differ from the extracted HashDir.
 # Keep committed file bytes unchanged and omit only those directory entries.
@@ -36,6 +43,13 @@ PYZIP
 cp "${repository_root}/go.mod" "${version_dir}/${version}.mod"
 printf '{"Version":"%s","Time":"1970-01-01T00:00:00Z"}\n' "${version}" >"${version_dir}/${version}.info"
 printf '%s\n' "${version}" >"${version_dir}/list"
+if [[ -n ${FLOEGENCE_TEST_ARTIFACTS:-} ]]; then
+  export_dir="$FLOEGENCE_TEST_ARTIFACTS/floret-candidate"
+  mkdir "$export_dir"
+  cp "$version_dir/$version".{info,mod,zip} "$version_dir/list" "$export_dir/"
+  printf 'base=%s\ntree=%s\n' "$(git rev-parse HEAD)" "$tree" > "$export_dir/source.txt"
+  (cd "$export_dir" && shasum -a 256 "$version".{info,mod,zip} list source.txt > SHA256SUMS)
+fi
 
 # Resolve go.mod's exact toolchain before isolating module and build caches.
 readonly toolchain_root=$(go env GOROOT)
@@ -117,4 +131,4 @@ if [[ ${resolved_version} != "${version}" ]]; then
   exit 1
 fi
 
-printf 'candidate release adoption: blank module passed against committed %s without workspace, replace, or sibling wiring\n' "${version}"
+printf 'candidate release adoption: blank module passed against %s tree %s without workspace, replace, or sibling wiring\n' "${version}" "$tree"

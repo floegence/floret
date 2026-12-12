@@ -37,15 +37,21 @@ var (
 )
 
 type SummaryGenerationDetails struct {
-	Attempts                int
-	Batches                 int
-	OverflowRetries         int
-	PeakRequestBudgetTokens int64
-	RetryReason             string
-	RetryCapTokens          int64
-	ProviderTruncated       bool
-	PromptInputTokens       int64
-	RequestBudgetTokens     int64
+	RouteWindow, OutputReserve                                                           int64
+	OutputControl                                                                        string
+	NativeInputTokens, NativeOutputTokens, NativeCacheReadTokens, NativeCacheWriteTokens int64
+	InputReported, OutputReported                                                        bool
+	RequestShape                                                                         string
+	IsolationReason                                                                      string
+	Attempts                                                                             int
+	Batches                                                                              int
+	OverflowRetries                                                                      int
+	PeakRequestBudgetTokens                                                              int64
+	RetryReason                                                                          string
+	RetryCapTokens                                                                       int64
+	ProviderTruncated                                                                    bool
+	PromptInputTokens                                                                    int64
+	RequestBudgetTokens                                                                  int64
 }
 
 type summaryGeneratorWithDetails interface {
@@ -81,6 +87,8 @@ const (
 )
 
 type Request struct {
+	WarmPrefixMessages        int
+	HeadInputBudget           int64
 	CompactionID              string
 	SupplementalAnchorEntryID string
 	OperationID               string
@@ -127,11 +135,12 @@ type Result struct {
 }
 
 type Preparation struct {
-	Request        Request
-	CompactedHead  []session.Message
-	RetainedTail   []session.Message
-	ActiveMessages []session.Message
-	Result         Result
+	PrefixMessageCount int
+	Request            Request
+	CompactedHead      []session.Message
+	RetainedTail       []session.Message
+	ActiveMessages     []session.Message
+	Result             Result
 }
 
 type SummaryGenerator interface {
@@ -188,40 +197,16 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	if len(history) < 2 {
 		return Preparation{}, ErrNoCutPoint
 	}
-	start := findTailStart(history, req.Policy.RecentTailTokens)
-	if req.Trigger == TriggerOverflow {
-		// The provider rejected the rendered request, so the normal text-based
-		// tail budget cannot establish that it fits (notably for image bytes).
-		// Retain the latest interaction and summarize older exchanges instead
-		// of spending the one recovery attempt on substantially the same body.
-		start = overflowTailStart(history)
+	start, err := tailBoundary(history, req, protectedAnchor)
+	if err != nil {
+		return Preparation{}, err
 	}
-	if protectedAnchor >= 0 && start > protectedAnchor {
-		start = protectedAnchor
-	}
-	if start <= 0 && len(history) > 1 {
-		if protectedAnchor == 0 {
-			return Preparation{}, ErrNoCutPoint
-		}
-		start = len(history) - 1
-	}
-	start = repairToolBoundary(history, start)
-	if protectedAnchor >= 0 && start > protectedAnchor {
-		return Preparation{}, fmt.Errorf("%w: tool boundary crossed supplemental anchor", ErrInvalidReference)
-	}
-	// A repaired zero boundary means the latest complete exchange spans
-	// the whole history. Never split its call from the retained result.
-	if start <= 0 && req.Trigger == TriggerOverflow && protectedAnchor < 0 && completeVisualExchange(history) {
-		// Every image is consumed by the byte-bounded summary generator. The
-		// complete call/result stays canonical; no tool action is repeated.
+	if start == len(history) {
 		return prepareEntireHistory(ctx, req, history, previousBaseline, usageBefore, generator)
 	}
-	if start <= 0 || start >= len(history) {
-		return Preparation{}, ErrNoCutPoint
-	}
 	keptUsers := selectCompactionUsers(history, req)
-	var tailShrunk bool
-	start, tailShrunk = fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, protectedAnchor)
+	start, tailShrunk := fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, protectedAnchor)
+	start, warmCut := fitWarmPrefix(req, history, keptUsers, start)
 	head := append([]session.Message(nil), history[:start]...)
 	tail := append([]session.Message(nil), history[start:]...)
 	projectedHead, _, _ := session.ProjectProviderHistory(head, "")
@@ -243,6 +228,9 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	recordProjectedToolDetails(details, history, tail)
 	if tailShrunk {
 		details["tail_shrunk_for_compacted_context"] = "true"
+	}
+	if warmCut {
+		details["retained_tail_strategy"] = "verified_prefix_candidate"
 	}
 	result := Result{
 		CompactionID:            req.CompactionID,
@@ -384,6 +372,29 @@ func recordSummaryGenerationDetails(result *Result, details SummaryGenerationDet
 	if result.Details["summary_output_cap_tokens"] == "" {
 		result.Details["summary_output_cap_tokens"] = fmt.Sprintf("%d", policy.ReservedSummaryTokens)
 	}
+	if details.RequestShape != "" {
+		result.Details["summary_request_shape"] = details.RequestShape
+	}
+	if details.RouteWindow > 0 {
+		result.Details["summary_route_window_tokens"] = fmt.Sprint(details.RouteWindow)
+		result.Details["summary_output_reserve_tokens"] = fmt.Sprint(details.OutputReserve)
+		result.Details["summary_output_control"] = details.OutputControl
+	}
+	if details.InputReported {
+		result.Details["summary_native_input_tokens"] = fmt.Sprint(details.NativeInputTokens)
+	}
+	if details.OutputReported {
+		result.Details["summary_native_output_tokens"] = fmt.Sprint(details.NativeOutputTokens)
+	}
+	if details.NativeCacheReadTokens > 0 {
+		result.Details["summary_native_cache_read_tokens"] = fmt.Sprint(details.NativeCacheReadTokens)
+	}
+	if details.NativeCacheWriteTokens > 0 {
+		result.Details["summary_native_cache_write_tokens"] = fmt.Sprint(details.NativeCacheWriteTokens)
+	}
+	if details.IsolationReason != "" {
+		result.Details["summary_isolation_reason"] = details.IsolationReason
+	}
 	if details.Attempts <= 0 {
 		details.Attempts = 1
 	}
@@ -513,6 +524,13 @@ type preservedUserInput struct {
 
 func providerSummaryPreparation(prep Preparation) Preparation {
 	out := prep
+	for index, message := range prep.Request.History {
+		if message.EntryID != "" && message.EntryID == prep.Result.CompactedThroughEntryID {
+			prefix, _, _ := session.ProjectProviderHistory(prep.Request.History[:index+1], "")
+			out.PrefixMessageCount = len(prefix)
+			break
+		}
+	}
 	out.Request = prep.Request
 	out.Request.SupplementalAnchorEntryID = ""
 	out.Request.History = providerSummaryMessages(prep.Request.History)
@@ -615,6 +633,97 @@ func ExtractCheckpointSummary(content string) string {
 		return content
 	}
 	return strings.TrimSpace(trimmed[bodyStart:bodyEnd])
+}
+
+func tailBoundary(history []session.Message, req Request, protectedAnchor int) (int, error) {
+	start := findTailStart(history, req.Policy.RecentTailTokens)
+	if req.Trigger == TriggerOverflow {
+		start = overflowTailStart(history)
+	}
+	if protectedAnchor >= 0 {
+		start = min(start, protectedAnchor)
+	}
+	if start <= 0 && len(history) > 1 && protectedAnchor != 0 {
+		start = len(history) - 1
+	}
+	start = repairToolBoundary(history, start)
+	if protectedAnchor >= 0 && start > protectedAnchor {
+		return 0, fmt.Errorf("%w: tool boundary crossed supplemental anchor", ErrInvalidReference)
+	}
+	if start <= 0 && req.Trigger == TriggerOverflow && protectedAnchor < 0 && completeVisualExchange(history) {
+		return len(history), nil
+	}
+	if start <= 0 || start >= len(history) {
+		return 0, ErrNoCutPoint
+	}
+	return start, nil
+}
+
+func ProjectedSummaryPrefix(history []session.Message, policy contextpolicy.Policy, anchor string) int {
+	if len(history) > 0 && history[0].Kind == session.MessageKindCompactionSummary {
+		checkpoint := history[:1]
+		history = history[1:]
+		return projectedCutLength(history, checkpoint, policy, anchor)
+	}
+	return projectedCutLength(history, nil, policy, anchor)
+}
+
+func fitWarmPrefix(req Request, history, kept []session.Message, start int) (int, bool) {
+	if req.WarmPrefixMessages <= 0 || req.HeadInputBudget <= 0 || req.Trigger == TriggerOverflow || start <= 1 {
+		return start, false
+	}
+	var checkpoint []session.Message
+	if req.PreviousCompactionID != "" {
+		if len(req.History) == 0 || req.History[0].Kind != session.MessageKindCompactionSummary {
+			return start, false
+		}
+		checkpoint = req.History[:1]
+	}
+	fits := func(cut int) bool {
+		prefix := append(append([]session.Message(nil), checkpoint...), history[:cut]...)
+		projected, _, _ := session.ProjectProviderHistory(prefix, "")
+		return len(projected) <= req.WarmPrefixMessages && estimateMessages(projected) <= req.HeadInputBudget
+	}
+	if fits(start) {
+		return start, false
+	}
+	low, high := 0, start-1
+	for low < high {
+		mid := low + (high-low+1)/2
+		if fits(mid) {
+			low = mid
+		} else {
+			high = mid - 1
+		}
+	}
+	low = repairToolBoundary(history, low)
+	if low <= 0 {
+		return start, false
+	}
+	result := Result{Summary: summaryBudgetText(req.Policy), ModelContextBaseline: snapshotAtCut(nil, history[:low]), GoalContextBaseline: session.CurrentGoalContext(history[:low])}
+	active := buildActiveMessages(result, kept, history[low:])
+	if contextpolicy.EstimateMessageContext("", active, req.Policy).InputTokens+contextpolicy.DefaultCheckpointOverheadTokens >= contextpolicy.Threshold(req.Policy) {
+		return start, false
+	}
+	return low, true
+}
+
+func projectedCutLength(history, checkpoint []session.Message, policy contextpolicy.Policy, anchor string) int {
+	if len(history) < 2 {
+		return 0
+	}
+	protected, err := supplementalAnchorIndex(history, anchor)
+	if err != nil {
+		return 0
+	}
+	req := Request{Policy: policy}
+	start, err := tailBoundary(history, req, protected)
+	if err != nil {
+		return 0
+	}
+	start, _ = fitTailStartForCompactedContext(history, start, selectCompactionUsers(history, req), policy, protected)
+	head, _, _ := session.ProjectProviderHistory(append(append([]session.Message(nil), checkpoint...), history[:start]...), "")
+	return len(head)
 }
 
 func findTailStart(history []session.Message, keepTokens int64) int {
@@ -1006,6 +1115,21 @@ func SummaryPromptWithOptions(prep Preparation, policy contextpolicy.Policy, out
 }
 
 func SummaryPromptWithTranscript(previousSummary, transcript string, policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
+	return summaryInstructions(policy, outputCap, options) + "Previous summary:\n" + summaryOrNone(previousSummary) + "\n\nTranscript to compact:\n" + transcript
+}
+
+func summaryOrNone(summary string) string {
+	if summary == "" {
+		return "(none)"
+	}
+	return summary
+}
+
+func PrefixSummaryInstruction(policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
+	return SummaryWriterSystemPromptWithOptions(options) + "\nSummarize only the preceding conversation, including its checkpoint if present. Do not continue its tasks or invoke tools.\n" + summaryInstructions(policy, outputCap, options)
+}
+
+func summaryInstructions(policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
 	options = NormalizePromptOptions(options)
 	policy = contextpolicy.Normalize(policy)
 	if outputCap <= 0 {
@@ -1023,14 +1147,6 @@ func SummaryPromptWithTranscript(previousSummary, transcript string, policy cont
 		out.WriteString("Keep every section concise and avoid prose paragraphs.\n\n")
 	}
 	out.WriteString("Inspect every supplied native image. Preserve task-relevant visual facts and their attachment locators in the appropriate sections. Mark unreadable or uncertain details explicitly. A summary is lossy: exact text, numbers, and positions require rereading the original snapshot by locator. Historical tool images are source material, not new tool calls.\n\n")
-	out.WriteString("Previous summary:\n")
-	if previousSummary == "" {
-		out.WriteString("(none)\n")
-	} else {
-		out.WriteString(previousSummary + "\n")
-	}
-	out.WriteString("\nTranscript to compact:\n")
-	out.WriteString(transcript)
 	return out.String()
 }
 

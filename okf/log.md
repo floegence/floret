@@ -1,5 +1,8 @@
 # Floret OKF Update Log
 
+- 2026-12-11: Document verified wire prefixes, isolated fallback, and separate
+  output reserves for the summary and the post-installation request.
+
 - 2026-12-10: Preserve parent-agent source for SubAgent messages while retaining
   ordinary user roles and canonical text; project non-authorizing attribution
   through queue promotion, Retry, Fork and compaction.

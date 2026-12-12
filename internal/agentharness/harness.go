@@ -914,6 +914,8 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 		projection.requireActiveGoal = opts.TurnKind == sessiontree.TurnKindGoalContinuation
 		projection.goalWorkStarted = goalWorkStarted(historyPath, preparationTurnIDForRun(turnID, retrySource))
 		stopHook = projection.installGoals(&engineOptions, stopHook)
+	} else if opts.TurnKind == sessiontree.TurnKindContextCompaction && t.harness.options.GoalsEnabled {
+		engineOptions.ToolSurfaceProvider = projection.goalSurface(engineOptions.ToolSurfaceProvider, t.harness.options.Tools, goalTool(projection))
 	}
 	eng, err := engine.New(engine.Config{
 		Provider:     t.harness.options.Provider,
@@ -1280,6 +1282,7 @@ func statusForExecutionError(ctx context.Context, err error) engine.Status {
 
 func (h *AgentHarness) engineOptions() engine.Options {
 	engineOptions := engine.Options{ProviderRequestTimeoutPolicy: h.options.ProviderRequestTimeoutPolicy, ProviderRetryPolicy: h.options.ProviderRetryPolicy, StateCompatibilityKey: strings.TrimSpace(h.options.StateCompatibilityKey)}
+	engineOptions.CompactionPrompt = h.options.CompactionPrompt
 	policy := h.options.TurnPolicy
 	limits := h.options.LoopLimits
 	if policy.ContextPolicy.ContextWindowTokens > 0 ||
@@ -1906,6 +1909,9 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	generator := m.thread.harness.options.CompactionGenerator
 	if generator == nil {
 		generator = enginecompaction.ProviderSummaryGenerator{
+			InputLimit:    req.SummaryInputLimit,
+			RouteWindow:   req.SummaryWindow,
+			Prefix:        req.SummaryPrefix,
 			TimeoutPolicy: m.thread.harness.options.ProviderRequestTimeoutPolicy,
 			RetryPolicy:   m.thread.harness.options.ProviderRetryPolicy,
 			Provider:      req.Provider,
@@ -1918,6 +1924,7 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	}
 	compactionID := m.thread.harness.nextID("compaction")
 	prep, err := compaction.Prepare(ctx, compaction.Request{
+		WarmPrefixMessages: req.WarmPrefixMessages, HeadInputBudget: req.HeadInputBudget,
 		CompactionID:              compactionID,
 		SupplementalAnchorEntryID: req.SupplementalAnchorEntryID,
 		OperationID:               req.OperationID,

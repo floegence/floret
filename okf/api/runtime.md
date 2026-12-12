@@ -915,8 +915,13 @@ Activity target refs are presentation, never canonical membership.
 
 The [summary generator](../../internal/engine/compaction/provider_summary.go)
 uses one ordered text/image sequence, UTF-8 fragments, atomic image source labels,
-complete rendered budgets and frozen retry/refit handles. Summary requests have
-no tools or provider continuation. All input must be covered before checkpoint
+complete rendered budgets and frozen retry/refit handles. The
+[engine](../../internal/engine/summary_prefix.go) can reuse the measured business
+prefix through the canonical cut, including local tool schemas, but never a
+tool executor or provider continuation. An incompatible surface, opaque replay
+that cannot be reproduced, or insufficient space selects isolated batches.
+The writer reserves total output and safety margin against the whole route
+window, distinct from the reduced cut-planning budget. All input must be covered before checkpoint
 installation. Summaries retain relevant visual facts with locators and uncertainty;
 checkpoints direct exact-detail questions back to original snapshots. Old
 checkpoints are not rewritten or retroactively supplied with visual facts.

@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/providerattempt"
 	"github.com/floegence/floret/v7/internal/providerretry"
+	"github.com/floegence/floret/v7/internal/requestmeasure"
 	"github.com/floegence/floret/v7/internal/session"
 	sessioncompaction "github.com/floegence/floret/v7/internal/session/compaction"
 	"github.com/floegence/floret/v7/internal/session/contextpolicy"
@@ -22,6 +24,9 @@ const (
 )
 
 type ProviderSummaryGenerator struct {
+	InputLimit    int64
+	RouteWindow   int64
+	Prefix        func(context.Context, int, provider.Request) (provider.Request, requestmeasure.Prefix, string, error)
 	TimeoutPolicy providerattempt.RequestTimeoutPolicy
 	RetryPolicy   providerretry.Policy
 	Provider      provider.Provider
@@ -53,14 +58,35 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 		return "", details, errors.New("provider summary generator requires provider")
 	}
 	policy := contextpolicy.Normalize(g.Policy)
+	if g.RouteWindow > 0 {
+		policy.ContextWindowTokens = g.RouteWindow
+	}
+	cap, reserve := contextpolicy.SummaryOutputBudget(policy, g.serverControlled())
+	if reserve <= 0 {
+		return "", details, errors.New("server-managed summary output has no known upper bound")
+	}
+	details.RouteWindow, details.OutputReserve = policy.ContextWindowTokens, reserve
+	details.OutputControl = "unknown"
+	if controller, ok := g.Provider.(provider.OutputController); ok {
+		details.OutputControl = controller.OutputTokenControl()
+	}
+	details.RequestShape = "isolated"
+	if g.Prefix != nil {
+		summary, reason, err := g.sharedSummary(ctx, prep, policy, cap, &details)
+		if err != nil {
+			return "", details, err
+		}
+		if reason == "" {
+			details.RequestShape = "shared_prefix"
+			details.Batches++
+			return summary, details, nil
+		}
+		details.IsolationReason = reason
+	}
 	messages := sessioncompaction.SummaryTranscriptMessages(prep.CompactedHead)
 	previous := prep.Request.PreviousSummary
 	cursor := transcriptCursor{}
 	for cursor.message < len(messages) {
-		cap := policy.ReservedSummaryTokens
-		if policy.ModelMaxOutputTokens > 0 {
-			cap = min(cap, policy.ModelMaxOutputTokens)
-		}
 		batch, err := g.selectSummaryBatch(ctx, prep, messages, cursor, previous, policy, cap, 0)
 		if err != nil {
 			return "", details, err
@@ -80,7 +106,7 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 			capacityErr := err
 			if err != nil {
 				details.OverflowRetries++
-			} else if !summaryRequestFits(inputTokens, policy, cap) {
+			} else if !g.fits(inputTokens, policy, cap) {
 				release()
 				if prepared != nil {
 					if err := prepared.Close(); err != nil {
@@ -122,22 +148,87 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 	return previous, details, nil
 }
 
+var errSummaryTool = errors.New("summary requested a tool instead of a text checkpoint")
+
+func (g ProviderSummaryGenerator) serverControlled() bool {
+	controller, ok := g.Provider.(provider.OutputController)
+	return ok && controller.OutputTokenControl() == "server"
+}
+
+func (g ProviderSummaryGenerator) outputReserve(policy contextpolicy.Policy, cap int64) int64 {
+	if g.serverControlled() {
+		return policy.ModelMaxOutputTokens
+	}
+	return cap
+}
+
+func (g ProviderSummaryGenerator) sharedSummary(ctx context.Context, prep sessioncompaction.Preparation, policy contextpolicy.Policy, cap int64, details *sessioncompaction.SummaryGenerationDetails) (string, string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req := g.summaryRequest(prep, "", nil, policy, cap)
+	req.Messages = []session.Message{{Role: session.User, Content: sessioncompaction.PrefixSummaryInstruction(policy, cap, g.PromptOptions)}}
+	req.LogicalRequestID = req.RunID + ":prefix"
+	req.Attempt, req.AttemptEpoch, req.AttemptID = 1, 1, req.LogicalRequestID+":generation:0:attempt:1"
+	req, prefix, reason, err := g.Prefix(ctx, prep.PrefixMessageCount, req)
+	if provider.IsCapacityOverflow(err) {
+		return "", "prefix_capacity", nil
+	}
+	if err != nil || reason != "" {
+		return "", reason, err
+	}
+	frozen, input, err := g.prepareSummaryRequest(ctx, req)
+	if provider.IsCapacityOverflow(err) {
+		return "", "summary_capacity", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if frozen == nil {
+		return "", "no_frozen_request", nil
+	}
+	measured, ok := frozen.(requestmeasure.Prepared)
+	if !ok || !prefix.Valid() || measured.InputMeasurementPrefix().ItemCount != prefix.ItemCount+1 {
+		return "", "summary_wire_changed", frozen.Close()
+	}
+	if _, ok := measured.MeasurementSuffix(prefix); !ok {
+		return "", "summary_wire_changed", frozen.Close()
+	}
+	if !g.fits(input, policy, cap) {
+		return "", "summary_capacity", frozen.Close()
+	}
+	text, err := g.generateBatch(ctx, req, frozen, input, details)
+	if errors.Is(err, errSummaryTool) {
+		return "", "summary_tool_call", nil
+	}
+	if provider.IsCapacityOverflow(err) {
+		details.OverflowRetries++
+		return "", "provider_capacity", nil
+	}
+	return text, "", err
+}
+
 // Reserve the reduced-output handle before streaming the single-use source.
 // Retries replay consumed handles; regeneration uses only the frozen refit.
 func (g ProviderSummaryGenerator) generateBatch(ctx context.Context, req provider.Request, frozen provider.PreparedRequest, inputTokens int64, details *sessioncompaction.SummaryGenerationDetails) (summary string, err error) {
 	if frozen != nil {
-		defer func() { err = errors.Join(err, frozen.Close()) }()
+		defer func() {
+			if closeErr := frozen.Close(); closeErr != nil {
+				err = closeErr
+			}
+		}()
 	}
 	var refitted provider.PreparedRequest
 	if frozen != nil {
 		defer func() {
 			if refitted != nil {
-				err = errors.Join(err, refitted.Close())
+				if closeErr := refitted.Close(); closeErr != nil {
+					err = closeErr
+				}
 			}
 		}()
 		controller, controlled := g.Provider.(provider.OutputController)
 		serverControlled := controlled && controller.OutputTokenControl() == "server"
-		if limiter, ok := frozen.(provider.PreparedRequestOutputLimiter); ok && !serverControlled {
+		if limiter, ok := frozen.(provider.PreparedRequestOutputLimiter); ok && !serverControlled && req.Reasoning.BudgetTokens < retrySummaryCap(req.MaxOutputTokens) {
 			refitted, err = limiter.WithMaxOutputTokens(ctx, retrySummaryCap(req.MaxOutputTokens))
 			if err != nil {
 				return "", err
@@ -150,7 +241,7 @@ func (g ProviderSummaryGenerator) generateBatch(ctx context.Context, req provide
 	for generation := 0; generation < 2; generation++ {
 		cap := req.MaxOutputTokens
 		details.PromptInputTokens = inputTokens
-		details.RequestBudgetTokens = inputTokens + cap
+		details.RequestBudgetTokens = inputTokens + g.outputReserve(req.ContextPolicy, cap)
 		details.PeakRequestBudgetTokens = max(details.PeakRequestBudgetTokens, details.RequestBudgetTokens)
 		type summaryOutput struct {
 			text      string
@@ -189,10 +280,22 @@ func (g ProviderSummaryGenerator) generateBatch(ctx context.Context, req provide
 					return summaryOutput{}, providerretry.WithAdvice(errors.New("summary request lacks frozen replay"), providerretry.Advice{Category: providerretry.Permanent})
 				}
 			}
-			text, truncated, err := g.streamSummary(attemptCtx, attempt, current)
+			var usage provider.Usage
+			text, truncated, err := g.streamSummary(attemptCtx, attempt, current, &usage)
+			if usage.Source == provider.UsageNative {
+				details.InputReported = details.InputReported || usage.InputTokensReported || usage.InputTokens > 0
+				details.OutputReported = details.OutputReported || usage.OutputTokensReported || usage.OutputTokens > 0
+				details.NativeInputTokens += max(usage.WindowInputTokens, usage.InputTokens)
+				details.NativeOutputTokens += usage.OutputTokens
+				if !usage.OutputIncludesReasoning {
+					details.NativeOutputTokens += usage.ReasoningTokens
+				}
+				details.NativeCacheReadTokens += usage.CacheReadTokens
+				details.NativeCacheWriteTokens += usage.CacheWriteTokens
+			}
 			if current != nil {
 				if closeErr := current.Close(); closeErr != nil {
-					return summaryOutput{}, providerretry.WithAdvice(errors.Join(err, closeErr), providerretry.Advice{Category: providerretry.Permanent})
+					return summaryOutput{}, providerretry.WithAdvice(closeErr, providerretry.Advice{Category: providerretry.Permanent})
 				}
 			}
 			if errors.Is(err, provider.ErrStreamMissingTerminal) {
@@ -260,6 +363,10 @@ func summaryRequestFits(input int64, policy contextpolicy.Policy, cap int64) boo
 	return input >= 0 && cap < policy.ContextWindowTokens && input <= policy.ContextWindowTokens-cap-margin
 }
 
+func (g ProviderSummaryGenerator) fits(input int64, policy contextpolicy.Policy, cap int64) bool {
+	return (g.InputLimit <= 0 || input <= g.InputLimit) && summaryRequestFits(input, policy, g.outputReserve(policy, cap))
+}
+
 // Select the largest ordered prefix that fits. Oversized individual messages
 // are fragmented at UTF-8 boundaries; concatenating fragment bodies is lossless.
 func (g ProviderSummaryGenerator) selectSummaryBatch(ctx context.Context, prep sessioncompaction.Preparation, messages []sessioncompaction.SummaryTranscriptMessage, cursor transcriptCursor, previous string, policy contextpolicy.Policy, cap int64, byteLimit int) (summaryBatch, error) {
@@ -274,7 +381,7 @@ func (g ProviderSummaryGenerator) selectSummaryBatch(ctx context.Context, prep s
 			return false, err
 		}
 		estimate, err := provider.GenericRequestEstimate(g.summaryRequest(prep, previous, batch.messages, policy, cap))
-		return summaryRequestFits(estimate.EstimatedInputTokens, policy, cap), err
+		return g.fits(estimate.EstimatedInputTokens, policy, cap), err
 	}
 	var accepted summaryBatch
 	for partLimit := 1; ; partLimit += partLimit {
@@ -390,6 +497,9 @@ func utf8Prefix(text string, size int) int {
 
 func (g ProviderSummaryGenerator) prepareSummaryRequest(ctx context.Context, req provider.Request) (provider.PreparedRequest, int64, error) {
 	var estimate provider.TokenEstimate
+	if g.serverControlled() {
+		req.MaxOutputTokens = 0
+	}
 	if preparer, ok := g.Provider.(provider.RequestPreparer); ok {
 		prepared, err := preparer.PrepareRequest(ctx, req)
 		if err != nil {
@@ -401,6 +511,19 @@ func (g ProviderSummaryGenerator) prepareSummaryRequest(ctx context.Context, req
 		estimate = prepared.TokenEstimate()
 		if estimate.EstimatedInputTokens <= 0 {
 			return nil, 0, errors.Join(errors.New("invalid prepared summary token estimate"), prepared.Close())
+		}
+		if counter, ok := prepared.(interface {
+			CountPreparedInput(context.Context) (int64, bool)
+		}); ok {
+			check, stop := context.WithTimeout(ctx, 5*time.Second)
+			count, available := counter.CountPreparedInput(check)
+			stop()
+			if err := ctx.Err(); err != nil {
+				return nil, 0, errors.Join(err, prepared.Close())
+			}
+			if available && count > 0 {
+				return prepared, count, nil
+			}
 		}
 		return prepared, estimate.EstimatedInputTokens, nil
 	}
@@ -419,7 +542,7 @@ func (g ProviderSummaryGenerator) prepareSummaryRequest(ctx context.Context, req
 	return nil, estimate.EstimatedInputTokens, nil
 }
 
-func (g ProviderSummaryGenerator) streamSummary(ctx context.Context, req provider.Request, prepared provider.PreparedRequest) (summary string, truncated bool, err error) {
+func (g ProviderSummaryGenerator) streamSummary(ctx context.Context, req provider.Request, prepared provider.PreparedRequest, usage ...*provider.Usage) (summary string, truncated bool, err error) {
 	attempt := providerattempt.StartAttempt(ctx, g.TimeoutPolicy, req)
 	defer attempt.Close()
 	defer func() { err = attempt.Error(err) }()
@@ -428,6 +551,9 @@ func (g ProviderSummaryGenerator) streamSummary(ctx context.Context, req provide
 	if prepared != nil {
 		stream, err = prepared.Stream(ctx)
 	} else {
+		if g.serverControlled() {
+			req.MaxOutputTokens = 0
+		}
 		stream, err = g.Provider.Stream(ctx, req)
 	}
 	if err != nil {
@@ -449,15 +575,27 @@ func (g ProviderSummaryGenerator) streamSummary(ctx context.Context, req provide
 			return "", false, provider.ErrStreamMissingTerminal
 		}
 		attempt.Observe(event)
+		if len(usage) != 0 && (event.Type == provider.UsageEvent || event.Usage.Available || event.Usage.Source != "" || event.Usage.InputTokensReported) {
+			*usage[0] = event.Usage.Normalized()
+		}
 		switch event.Type {
+		case provider.ToolCallStart, provider.ToolCallDelta, provider.ToolCallEnd, provider.ToolCalls, provider.HostedToolCall, provider.HostedToolResult:
+			return "", false, providerretry.WithAdvice(errSummaryTool, providerretry.Advice{Category: providerretry.Permanent})
 		case provider.Delta:
 			text.WriteString(event.Text)
 		case provider.Done, provider.Truncated:
+			finish, _ := provider.NormalizeFinishReason(event.Reason, len(event.ToolCalls) > 0, event.Type == provider.Truncated, text.Len() > 0)
+			if finish == provider.FinishToolCalls {
+				return "", false, errSummaryTool
+			}
+			if finish != provider.FinishStop && finish != provider.FinishLength {
+				return "", false, errors.New("incomplete summary terminal outcome")
+			}
 			summary := strings.TrimSpace(text.String())
 			if summary == "" {
 				return "", false, errors.New("provider returned empty compaction summary")
 			}
-			return summary, event.Type == provider.Truncated, nil
+			return summary, finish == provider.FinishLength, nil
 		case provider.Empty:
 			return "", false, errors.New("provider returned empty compaction summary")
 		case provider.Error:

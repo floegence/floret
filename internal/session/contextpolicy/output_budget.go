@@ -10,6 +10,17 @@ type RequestBudget struct {
 // SafetyMargin is shared by ordinary and summary requests.
 func SafetyMargin(window int64) int64 { return max(0, min(window/100, 4096)) }
 
+func SummaryOutputBudget(policy Policy, serverControlled bool) (target, reserve int64) {
+	target = policy.ReservedSummaryTokens
+	if policy.ModelMaxOutputTokens > 0 {
+		target = min(target, policy.ModelMaxOutputTokens)
+	}
+	if serverControlled {
+		return target, policy.ModelMaxOutputTokens
+	}
+	return target, target
+}
+
 func ResolveRequestBudget(policy Policy, input int64, minimumOutput ...int64) RequestBudget {
 	p := Normalize(policy)
 	b := RequestBudget{OutputTokens: p.MaxOutputTokens}

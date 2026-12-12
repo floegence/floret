@@ -52,11 +52,23 @@ budgets, live replacement and historical preparation contracts.
 Set ContextPolicy.ModelMaxOutputTokens to the model output capability to enable
 request-fitted budgets. MaxOutputTokens remains an explicit per-request ceiling.
 Automatic output is min(model capability, effective window - projected input -
-min(window / 100, 4096)); automatic compaction starts at 90% of that window.
+min(window / 100, 4096)); 90% is the upper watermark. A legal history prefix
+that is about to exhaust the summary writer's output space can trigger earlier.
 An explicit ceiling is never silently reduced and may require earlier compaction.
 The margin is inside the default 10% compaction buffer, not another output reserve.
 Policies omitting ModelMaxOutputTokens retain their published v7 output-reservation semantics.
 Automatic summary and title requests also respect the opted-in model capability.
+
+Compaction reuses the business system, local tool schemas and original history
+roles only when frozen protocol fingerprints prove that the selected head was
+sent on the same route. The final user instruction follows that head, not the
+retained tail. A checkpoint replaces the covered history only after complete
+generation and validation of the next business request. Hosted tools, ephemeral
+overlays, unprovable wire history and oversized heads use isolated, ordered
+batches instead. No summary dispatches tools or advances provider state. Every
+batch reserves its output and safety margin in the full effective route window;
+server-controlled output needs a known upper bound. Cache eligibility is not a
+measurement of a provider cache hit.
 
 Gateways declare provider.OutputControlClient or provider.OutputControlServer.
 Client-controlled prepared requests implement PreparedRequestOutputLimiter to

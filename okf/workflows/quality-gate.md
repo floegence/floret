@@ -56,7 +56,9 @@ Before committing a release candidate, run
 `scripts/check_candidate_release_adoption.sh` from a clean worktree. It packages
 committed `HEAD` into a local immutable module proxy and rejects workspace or
 replacement wiring. It intentionally refuses dirty trees so its result cannot
-be mistaken for validation of uncommitted source.
+be mistaken for validation of uncommitted source. For development-only downstream
+experiments, `--working-tree` packages a separate, tree-identified candidate;
+this does not qualify a release or replace the committed-source gate.
 
 This repository gate validates a blank downstream consumer, not Redeven.
 Redeven must pin the published tag and run its own notice, module-boundary, and
