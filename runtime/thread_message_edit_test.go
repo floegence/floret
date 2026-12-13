@@ -302,6 +302,8 @@ func TestMemberMessageEditRevisionValidationRejectsCorruptSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	sourceID, _ := seedMemberMessageEditHistory(t, host, created.ThreadID)
+	counted := &messageEditPathCountingRepo{BackendKernel: host.store.repo.(*internalstorage.BackendKernel)}
+	host.store.repo = counted
 	editor := service.(ThreadMessageEditor)
 	target, err := editor.LatestEditableMessage(t.Context(), created.ThreadID)
 	if err != nil || target.ItemID != sourceID {
@@ -314,14 +316,13 @@ func TestMemberMessageEditRevisionValidationRejectsCorruptSource(t *testing.T) {
 	if status, _ := waitForThreadTurnTerminal(t, host.store.repo, created.ThreadID, ack.TurnID, sessiontree.TurnCompleted); status != sessiontree.TurnCompleted {
 		t.Fatalf("edit turn status=%s", status)
 	}
-	actor := service.(*threadRuntimeService).runtime(created.ThreadID)
-	if err := actor.apply(t.Context(), func() error { return nil }); err != nil {
-		t.Fatal(err)
+	waitThreadExecutionDone(t, service.(*threadRuntimeService), created.ThreadID)
+	lookup := LookupMessageEditInput{ThreadID: created.ThreadID, RequestKey: "edit"}
+	if _, found, err := editor.LookupMessageEdit(t.Context(), lookup); err != nil || !found {
+		t.Fatalf("valid revision not found before corruption: found=%t err=%v", found, err)
 	}
 	corruptMemberEntryBody(t, messageEditMemberBackend(t, host), created.ThreadID, sourceID)
-	counted := &messageEditPathCountingRepo{BackendKernel: host.store.repo.(*internalstorage.BackendKernel)}
-	host.store.repo = counted
-	if _, found, err := editor.LookupMessageEdit(t.Context(), LookupMessageEditInput{ThreadID: created.ThreadID, RequestKey: "edit"}); err == nil || found {
+	if _, found, err := editor.LookupMessageEdit(t.Context(), lookup); err == nil || found {
 		t.Fatalf("corrupt revision source was accepted: found=%t err=%v", found, err)
 	}
 	if got := len(gateway.Requests()); got != 1 || counted.pathReads.Load() != 0 {
