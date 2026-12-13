@@ -106,6 +106,10 @@ func NewOpenAICompatible(options OpenAICompatibleOptions) (Gateway, error) {
 		return nil, fmt.Errorf("openai-compatible gateway: %w", err)
 	}
 	model, _ := catalog.FindModel(identity.Provider, identity.Model)
+	if capabilities.ReasoningCapability.Kind == config.ReasoningKindEffort && (model.Reasoning.WireShape == "" || model.Reasoning.WireShape == "openai_chat_reasoning_effort") {
+		model.Reasoning = configbridge.ReasoningCapability(capabilities.ReasoningCapability)
+		model.Reasoning.WireShape = "openai_chat_reasoning_effort"
+	}
 	return &officialGateway{
 		identity: identity, capabilities: capabilities,
 		transport: adapters.OpenAICompatibleProvider{

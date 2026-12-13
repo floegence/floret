@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.161.0
+
+- Add `config.ReasoningLevelPersistent` for models advertising `persistent`.
+  Honor explicit effort capabilities in the generic OpenAI chat transport.
+  Ignore unknown inventory effort names without losing other serving facts or
+  accepting unknown selections. Malformed and conflicting facts still fail.
+
 ## v7.160.0
 
 - Require Go 1.27.5 and use the patched `golang.org/x/net` release for the HTTP and JSON security fixes.

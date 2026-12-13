@@ -18,6 +18,8 @@ func TestReasoningCapabilityValidation(t *testing.T) {
 		{name: "explicit on", capability: ReasoningCapability{Kind: ReasoningKindToggle, SupportedLevels: []ReasoningLevel{ReasoningLevelOn}, DisableSupported: true}},
 		{name: "effort", capability: ReasoningCapability{Kind: ReasoningKindEffort, SupportedLevels: []ReasoningLevel{ReasoningLevelLow, ReasoningLevelHigh}, DefaultLevel: ReasoningLevelHigh}},
 		{name: "explicit gateway ultra effort", capability: ReasoningCapability{Kind: ReasoningKindEffort, SupportedLevels: []ReasoningLevel{ReasoningLevelUltra}}},
+		{name: "explicit persistent effort", capability: ReasoningCapability{Kind: ReasoningKindEffort, SupportedLevels: []ReasoningLevel{ReasoningLevelPersistent}, DefaultLevel: ReasoningLevelPersistent}},
+		{name: "unknown effort", capability: ReasoningCapability{Kind: ReasoningKindEffort, SupportedLevels: []ReasoningLevel{"future"}}, wantError: "unsupported reasoning level"},
 		{name: "unknown kind", capability: ReasoningCapability{Kind: "typo"}, wantError: "unsupported reasoning capability kind"},
 		{name: "negative minimum", capability: ReasoningCapability{Kind: ReasoningKindBudget, Budget: ReasoningBudget{MinTokens: -1}}, wantError: "cannot be negative"},
 		{name: "negative maximum", capability: ReasoningCapability{Kind: ReasoningKindBudget, Budget: ReasoningBudget{MaxTokens: -1}}, wantError: "cannot be negative"},

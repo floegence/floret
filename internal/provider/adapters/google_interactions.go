@@ -759,7 +759,7 @@ func (p GoogleInteractionsProvider) applyGoogleReasoning(out *googleGenerationCo
 	switch selection.Level {
 	case provider.ReasoningLevelMinimal, provider.ReasoningLevelLow, provider.ReasoningLevelMedium, provider.ReasoningLevelHigh, provider.ReasoningLevelXHigh:
 		out.ThinkingLevel = string(selection.Level)
-	case provider.ReasoningLevelMax, provider.ReasoningLevelUltra:
+	case provider.ReasoningLevelMax, provider.ReasoningLevelUltra, provider.ReasoningLevelPersistent:
 		return fmt.Errorf("Google Interactions does not support reasoning level %q", selection.Level)
 	default:
 		return fmt.Errorf("unsupported Google Interactions reasoning level %q", selection.Level)

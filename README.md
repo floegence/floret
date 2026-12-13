@@ -11,9 +11,10 @@ diagnostics. It must not persist or rebuild a second queryable Agent lifecycle.
 
 Hosts can use `provider.ParseOpenAIModelMetadata` to read explicit serving facts
 from OpenAI-compatible model inventories. Missing limits and capabilities remain
-unknown; conflicting declarations fail. `config.ReasoningLevelUltra` is available
-only when the selected gateway explicitly advertises that effort. Discovery,
-selection, protocol routing and user overrides remain host-owned.
+unknown; conflicting declarations fail. New effort names do not block discovery
+or become selectable. `config.ReasoningLevelUltra` and `config.ReasoningLevelPersistent`
+are available only when explicitly advertised. Discovery, selection, protocol
+routing and user overrides remain host-owned.
 
 Tool repetition is evaluated in model call order across local and hosted
 activity. Only consecutive calls with identical complete arguments count;

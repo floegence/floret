@@ -223,6 +223,7 @@ const ReasoningLevelMedium github.com/floegence/floret/v7/config.ReasoningLevel 
 const ReasoningLevelMinimal github.com/floegence/floret/v7/config.ReasoningLevel = "minimal"
 const ReasoningLevelOff github.com/floegence/floret/v7/config.ReasoningLevel = "off"
 const ReasoningLevelOn github.com/floegence/floret/v7/config.ReasoningLevel = "on"
+const ReasoningLevelPersistent github.com/floegence/floret/v7/config.ReasoningLevel = "persistent"
 const ReasoningLevelUltra github.com/floegence/floret/v7/config.ReasoningLevel = "ultra"
 const ReasoningLevelXHigh github.com/floegence/floret/v7/config.ReasoningLevel = "xhigh"
 type ReasoningSelection struct

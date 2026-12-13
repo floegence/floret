@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/floegence/floret/v7/config"
 )
@@ -96,11 +97,19 @@ func ParseOpenAIModelMetadata(raw json.RawMessage) (OpenAIModelMetadata, error) 
 		}
 		out.SupportsTools = &tools
 	}
-	levels := slices.Clone(in.Levels)
+	hasEfforts := len(in.Levels) > 0 || len(in.SupportedLevels) > 0
+	levels, valid := openAIInventoryEfforts(in.Levels)
+	if !valid {
+		return fail("invalid reasoning effort")
+	}
 	if in.SupportedLevels != nil {
-		declared := make([]config.ReasoningLevel, 0, len(in.SupportedLevels))
-		for _, item := range in.SupportedLevels {
-			declared = append(declared, item.Effort)
+		declared := make([]config.ReasoningLevel, len(in.SupportedLevels))
+		for index, item := range in.SupportedLevels {
+			declared[index] = item.Effort
+		}
+		declared, valid = openAIInventoryEfforts(declared)
+		if !valid {
+			return fail("invalid reasoning effort")
 		}
 		if in.Levels != nil {
 			a, b := slices.Clone(levels), slices.Clone(declared)
@@ -113,21 +122,32 @@ func ParseOpenAIModelMetadata(raw json.RawMessage) (OpenAIModelMetadata, error) 
 		levels = declared
 	}
 	if in.Reasoning != nil && !*in.Reasoning {
-		if len(levels) > 0 {
+		if hasEfforts {
 			return fail("conflicting reasoning capability")
 		}
 		out.Reasoning.Kind = config.ReasoningKindNone
-	} else if len(levels) > 0 {
+	} else if hasEfforts {
 		out.Reasoning.Kind = config.ReasoningKindEffort
-		for _, level := range levels {
-			if string(level) != strings.ToLower(strings.TrimSpace(string(level))) || !config.ValidateReasoningLevel(level) || level == "" || level == config.ReasoningLevelDefault || level == config.ReasoningLevelOn || slices.Contains(out.Reasoning.SupportedLevels, level) {
-				return fail("invalid reasoning effort")
-			}
-			out.Reasoning.SupportedLevels = append(out.Reasoning.SupportedLevels, level)
-			if level == config.ReasoningLevelOff {
-				out.Reasoning.DisableSupported = true
-			}
-		}
+		out.Reasoning.SupportedLevels = levels
+		out.Reasoning.DisableSupported = slices.Contains(levels, config.ReasoningLevelOff)
 	}
 	return out, nil
+}
+
+func openAIInventoryEfforts(declared []config.ReasoningLevel) ([]config.ReasoningLevel, bool) {
+	seen := make(map[config.ReasoningLevel]bool, len(declared))
+	var levels []config.ReasoningLevel
+	for _, level := range declared {
+		if level == "" || level == config.ReasoningLevelDefault || level == config.ReasoningLevelOn || seen[level] {
+			return nil, false
+		}
+		if string(level) != strings.ToLower(string(level)) || strings.IndexFunc(string(level), unicode.IsSpace) >= 0 || strings.IndexFunc(string(level), unicode.IsControl) >= 0 {
+			return nil, false
+		}
+		seen[level] = true
+		if config.ValidateReasoningLevel(level) {
+			levels = append(levels, level)
+		}
+	}
+	return levels, true
 }

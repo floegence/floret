@@ -9,16 +9,17 @@ import (
 type ReasoningLevel string
 
 const (
-	ReasoningLevelDefault ReasoningLevel = "default"
-	ReasoningLevelOff     ReasoningLevel = "off"
-	ReasoningLevelOn      ReasoningLevel = "on"
-	ReasoningLevelMinimal ReasoningLevel = "minimal"
-	ReasoningLevelLow     ReasoningLevel = "low"
-	ReasoningLevelMedium  ReasoningLevel = "medium"
-	ReasoningLevelHigh    ReasoningLevel = "high"
-	ReasoningLevelXHigh   ReasoningLevel = "xhigh"
-	ReasoningLevelMax     ReasoningLevel = "max"
-	ReasoningLevelUltra   ReasoningLevel = "ultra"
+	ReasoningLevelDefault    ReasoningLevel = "default"
+	ReasoningLevelOff        ReasoningLevel = "off"
+	ReasoningLevelOn         ReasoningLevel = "on"
+	ReasoningLevelMinimal    ReasoningLevel = "minimal"
+	ReasoningLevelLow        ReasoningLevel = "low"
+	ReasoningLevelMedium     ReasoningLevel = "medium"
+	ReasoningLevelHigh       ReasoningLevel = "high"
+	ReasoningLevelXHigh      ReasoningLevel = "xhigh"
+	ReasoningLevelMax        ReasoningLevel = "max"
+	ReasoningLevelUltra      ReasoningLevel = "ultra"
+	ReasoningLevelPersistent ReasoningLevel = "persistent"
 )
 
 const (

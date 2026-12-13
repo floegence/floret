@@ -16,6 +16,7 @@ func TestCurrentChatModelsThroughPublicGateway(t *testing.T) {
 		level           config.ReasoningLevel
 	}{
 		{"chatglm", "glm-5.2", config.ReasoningLevelOff},
+		{"openai-compatible", "gateway/agent", config.ReasoningLevelPersistent},
 	} {
 		t.Run(tc.provider+"/"+tc.model, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,6 +72,17 @@ func TestCurrentChatModelsThroughPublicGateway(t *testing.T) {
 			}
 			if answer != "Verified" || !done {
 				t.Fatalf("incomplete provider output: %q done=%v", answer, done)
+			}
+			if tc.level == config.ReasoningLevelPersistent {
+				for _, unadvertised := range []config.ReasoningLevel{config.ReasoningLevelUltra, "future"} {
+					if _, err := gateway.Stream(t.Context(), provider.Request{
+						RunID: "catalog-run", PromptScopeID: "catalog-scope",
+						Reasoning: config.ReasoningSelection{Level: unadvertised},
+						Messages:  []provider.Message{{Role: provider.RoleUser, Text: "Verify the model"}},
+					}); err == nil {
+						t.Fatalf("accepted unadvertised effort %q", unadvertised)
+					}
+				}
 			}
 		})
 	}

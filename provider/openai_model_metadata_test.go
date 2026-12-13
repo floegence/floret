@@ -41,8 +41,43 @@ func TestParseOpenAIModelMetadataPreservesUnknownAndExplicitAbsence(t *testing.T
 	}
 }
 
+func TestOpenAIInventoryAcceptsOnlyRecognizedEfforts(t *testing.T) {
+	for _, test := range []struct {
+		raw  string
+		want []config.ReasoningLevel
+	}{
+		{`{"id":"a","reasoning_levels":["low","ultra","persistent"]}`, []config.ReasoningLevel{"low", "ultra", "persistent"}},
+		{`{"id":"a","reasoning_levels":["future","high","persistent"]}`, []config.ReasoningLevel{"high", "persistent"}},
+		{`{"id":"a","supported_reasoning_levels":[{"effort":"future"},{"effort":"off"}]}`, []config.ReasoningLevel{"off"}},
+		{`{"id":"a","reasoning_levels":["low","future","high"],"supported_reasoning_levels":[{"effort":"high"},{"effort":"low"}]}`, []config.ReasoningLevel{"high", "low"}},
+		{`{"id":"a","reasoning_levels":["future"]}`, nil},
+	} {
+		t.Run(test.raw, func(t *testing.T) {
+			model, err := provider.ParseOpenAIModelMetadata(json.RawMessage(test.raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			capability := model.Reasoning
+			if model.ID != "a" || capability.Kind != config.ReasoningKindEffort || !slices.Equal(capability.SupportedLevels, test.want) || capability.DisableSupported != slices.Contains(test.want, config.ReasoningLevelOff) || capability.SupportsLevel("future") || capability.DefaultLevel != "" {
+				t.Fatalf("unexpected model: %+v", model)
+			}
+			if err := capability.Validate(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestParseOpenAIModelMetadataRejectsConflictingOrInvalidFacts(t *testing.T) {
-	for _, raw := range []string{`null`, `{}`, `{"id":"a","context_window":-1}`, `{"id":"a","context_window":100,"context_length":200}`, `{"id":"a","tool_call":false,"supported_parameters":["tools"]}`, `{"id":"a","reasoning":false,"reasoning_levels":["high"]}`, `{"id":"a","reasoning_levels":["invented"]}`, `{"id":"a","reasoning_levels":["high"],"supported_reasoning_levels":[{"effort":"low"}]}`, `{"id":"a","max_output_tokens":"100"}`} {
+	for _, raw := range []string{
+		`null`, `{}`, `{"id":"a","context_window":-1}`, `{"id":"a","context_window":100,"context_length":200}`,
+		`{"id":"a","tool_call":false,"supported_parameters":["tools"]}`, `{"id":"a","max_output_tokens":"100"}`,
+		`{"id":"a","reasoning":false,"reasoning_levels":["high"]}`, `{"id":"a","reasoning":false,"supported_reasoning_levels":[{"effort":"future"}]}`,
+		`{"id":"a","reasoning_levels":["high","future"],"supported_reasoning_levels":[{"effort":"low"}]}`,
+		`{"id":"a","reasoning_levels":["high","high"]}`, `{"id":"a","reasoning_levels":["future","future"]}`,
+		`{"id":"a","reasoning_levels":["on"]}`, `{"id":"a","reasoning_levels":["default"]}`, `{"id":"a","reasoning_levels":["HIGH"]}`,
+		`{"id":"a","reasoning_levels":[" low"]}`, `{"id":"a","reasoning_levels":["not valid"]}`, `{"id":"a","supported_reasoning_levels":[{}]}`,
+	} {
 		t.Run(raw, func(t *testing.T) {
 			if _, err := provider.ParseOpenAIModelMetadata(json.RawMessage(raw)); err == nil {
 				t.Fatal("invalid facts accepted")

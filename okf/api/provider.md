@@ -724,6 +724,11 @@ valid. Zero limits and nil facts are unknown. `context_window`/`context_length`
 must agree; `max_input_tokens` stays independent. Explicit input modalities,
 `tool_call`/`supported_parameters` and effort declarations are validated before
 publication. A reasoning boolean alone never invents controls.
-`config.ReasoningLevelUltra` is valid only when advertised by the selected
-capability, and is never mapped to another effort. Hosts own endpoint discovery,
-reviewed-default merging, user overrides, and display of unknown capabilities.
+Inventory parsing compares the recognized efforts in both declaration formats.
+Unknown names are omitted, not mapped to a different effort. A nonempty list of
+only unknown names still declares effort support with no selectable levels, so
+hosts can distinguish it from missing metadata. Malformed, duplicate and
+contradictory declarations remain errors. `config.ReasoningLevelUltra` and
+`config.ReasoningLevelPersistent` require explicit model support. The generic
+OpenAI chat transport sends the declared selection unchanged. Hosts own endpoint
+discovery, reviewed-default merging, user overrides, and display of unknown capabilities.

@@ -1,5 +1,8 @@
 # Floret OKF Update Log
 
+- 2026-12-13: Document advertised `persistent` effort and forward-compatible
+  [OpenAI inventory parsing](api/provider.md#compatible-gateway-inventories).
+
 - 2026-12-11: Document verified wire prefixes, isolated fallback, and separate
   output reserves for the summary and the post-installation request.
 
