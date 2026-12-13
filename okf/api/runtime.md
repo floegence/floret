@@ -918,10 +918,15 @@ uses one ordered text/image sequence, UTF-8 fragments, atomic image source label
 complete rendered budgets and frozen retry/refit handles. The
 [engine](../../internal/engine/summary_prefix.go) can reuse the measured business
 prefix through the canonical cut, including local tool schemas, but never a
-tool executor or provider continuation. An incompatible surface, opaque replay
+tool executor or provider continuation. Both cut planning and reconstruction
+require the latest request's exact committed response, not a dispatch intent.
+Ordered image labels follow the shared prefix in the final instruction. An incompatible surface, opaque replay
 that cannot be reproduced, or insufficient space selects isolated batches.
 The writer reserves total output and safety margin against the whole route
-window, distinct from the reduced cut-planning budget. All input must be covered before checkpoint
+window, distinct from the reduced cut-planning budget. The optional early probe
+uses the same bounded prepared-input count, releases its own context, and never
+rewrites business pressure. Explicit abnormal stop reasons invalidate the entire
+candidate, including earlier batches. All input must be covered before checkpoint
 installation. Summaries retain relevant visual facts with locators and uncertainty;
 checkpoints direct exact-detail questions back to original snapshots. Old
 checkpoints are not rewritten or retroactively supplied with visual facts.

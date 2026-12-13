@@ -54,15 +54,19 @@ Set ContextPolicy.ModelMaxOutputTokens to the model output capability to enable
 request-fitted budgets. MaxOutputTokens remains an explicit per-request ceiling.
 Automatic output is min(model capability, effective window - projected input -
 min(window / 100, 4096)); 90% is the upper watermark. A legal history prefix
-that is about to exhaust the summary writer's output space can trigger earlier.
+that is about to exhaust the summary writer's output space can trigger earlier
+with reason `summary_headroom`, without changing the ordinary threshold or its
+measured input. An incompatible reasoning budget or an impossible server output
+reserve disables this optimization; it never relaxes the writer's send limit.
 An explicit ceiling is never silently reduced and may require earlier compaction.
 The margin is inside the default 10% compaction buffer, not another output reserve.
 Policies omitting ModelMaxOutputTokens retain their published v7 output-reservation semantics.
 Automatic summary and title requests also respect the opted-in model capability.
 
 Compaction reuses the business system, local tool schemas and original history
-roles only when frozen protocol fingerprints prove that the selected head was
-sent on the same route. The final user instruction follows that head, not the
+roles only when a committed response matches the latest physical attempt and
+frozen protocol fingerprints prove that the selected head was sent on the same
+route. This is not evidence of a cache hit. The final user instruction follows that head, not the
 retained tail. A checkpoint replaces the covered history only after complete
 generation and validation of the next business request. Hosted tools, ephemeral
 overlays, unprovable wire history and oversized heads use isolated, ordered
@@ -1026,11 +1030,14 @@ without rewriting historical messages or request fingerprints.
 ## Visual Compaction And Historical Images
 
 Compaction sends canonical user images and confirmed tool-result images to the
-selected summary model as native image attachments, beside source labels. One
+selected summary model as native image attachments. Isolated requests pair each
+image with its source label. Shared requests keep the original prefix immutable
+and list the covered images' labels in input order in the final instruction. One
 ordered batch cursor covers full text, UTF-8 fragments and indivisible images.
 The complete prepared request, including resolved image cost, must fit; an image
 that cannot fit fails explicitly. Transport retries replay frozen input and
-output refits never reopen attachments. No partial summary is installed.
+output refits never reopen attachments. An explicit unknown, paused, refused or
+otherwise unsuccessful terminal cannot validate partial text as a checkpoint.
 
 `runtime.MessageAttachment.Locator()` returns a stable `media:v1:<sha256>` identifier
 of the complete descriptor, including optional text statistics. It is independent

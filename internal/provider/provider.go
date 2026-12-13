@@ -8,6 +8,7 @@ import (
 	"github.com/floegence/floret/v7/internal/requestmeasure"
 	"github.com/floegence/floret/v7/internal/usageaccounting"
 	"strings"
+	"time"
 
 	"github.com/floegence/floret/v7/internal/citation"
 	"github.com/floegence/floret/v7/internal/provider/cache"
@@ -19,6 +20,19 @@ import (
 var ErrContextOverflow = errors.New("provider context overflow")
 var ErrStreamMissingTerminal = errors.New("provider stream closed without terminal event")
 var ErrStreamNotClosedAfterTerminal = errors.New("provider stream did not close after terminal event")
+
+func CountPreparedInput(ctx context.Context, prepared PreparedRequest) (int64, bool, error) {
+	counter, ok := prepared.(interface {
+		CountPreparedInput(context.Context) (int64, bool)
+	})
+	if !ok {
+		return 0, false, ctx.Err()
+	}
+	check, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	count, available := counter.CountPreparedInput(check)
+	return count, available && check.Err() == nil && count >= 0, ctx.Err()
+}
 
 type Request struct {
 	// DisableProviderState fences auxiliary generations from native continuation.

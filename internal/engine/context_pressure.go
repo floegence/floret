@@ -28,19 +28,11 @@ func verifyCompactionPressure(ctx context.Context, req *provider.Request) error 
 	if budget.Invalid || !budget.CompactionNeeded {
 		return nil
 	}
-	c, ok := req.Prepared.(interface {
-		CountPreparedInput(context.Context) (int64, bool)
-	})
-	if !ok {
-		return nil
-	}
-	check, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	n, available := c.CountPreparedInput(check)
-	if err := ctx.Err(); err != nil {
+	n, available, err := provider.CountPreparedInput(ctx, req.Prepared)
+	if err != nil {
 		return err
 	}
-	if check.Err() != nil || !available || n < 0 {
+	if !available {
 		return nil
 	}
 	budget = contextpolicy.ResolveRequestBudget(req.ContextPolicy, n, max(1, req.Reasoning.BudgetTokens+1))

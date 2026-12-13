@@ -1,5 +1,8 @@
 # Floret OKF Update Log
 
+- 2026-12-13: Clarify independent summary pressure, committed attempt evidence,
+  ordered visual sources and incomplete terminal rejection in [runtime](api/runtime.md).
+
 - 2026-12-13: Document advertised `persistent` effort and forward-compatible
   [OpenAI inventory parsing](api/provider.md#compatible-gateway-inventories).
 

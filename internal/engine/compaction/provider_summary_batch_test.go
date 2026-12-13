@@ -137,7 +137,7 @@ func TestProviderSummaryFitsGrowingPrefixesAndContinuesAtExactCursor(t *testing.
 	var requests []provider.Request
 	generator := ProviderSummaryGenerator{Policy: policy, ProviderName: "openai", Model: "gpt-4o"}
 	generator.Provider = summaryProviderFunc(func(_ context.Context, request provider.Request) (<-chan provider.StreamEvent, error) {
-		if !summaryRequestFits(summaryTestRequestEstimate(t, request), policy, request.MaxOutputTokens) {
+		if summaryTestRequestEstimate(t, request)+request.MaxOutputTokens+contextpolicy.SafetyMargin(policy.ContextWindowTokens) > policy.ContextWindowTokens {
 			t.Fatal("selected prefix exceeds the input budget")
 		}
 		requests = append(requests, request)
@@ -305,6 +305,39 @@ func TestProviderSummaryRejectsMissingTerminalAndEmptyOutput(t *testing.T) {
 			}
 			if missingTerminal && !errors.Is(err, provider.ErrStreamMissingTerminal) {
 				t.Fatalf("classification=%v", err)
+			}
+		})
+	}
+}
+
+func TestSummaryRequiresSuccessfulTerminalForEveryBatch(t *testing.T) {
+	for _, reason := range []string{"end_turn", "stop", "model_context_window_exceeded", "pause_turn", "refusal", "unknown", "new_reason", "error", "content_filter", "cancelled"} {
+		t.Run(reason, func(t *testing.T) {
+			calls := 0
+			wire := summaryProviderFunc(func(context.Context, provider.Request) (<-chan provider.StreamEvent, error) {
+				calls++
+				terminal := "end_turn"
+				if calls == 2 {
+					terminal = reason
+				}
+				events := make(chan provider.StreamEvent, 2)
+				events <- provider.StreamEvent{Type: provider.Delta, Text: "candidate"}
+				events <- provider.StreamEvent{Type: provider.Done, Reason: terminal}
+				close(events)
+				return events, nil
+			})
+			policy := contextpolicy.Policy{ContextWindowTokens: 4000, ReservedSummaryTokens: 100}
+			generator := ProviderSummaryGenerator{Provider: wire, Policy: policy}
+			prep, err := sessioncompaction.Prepare(t.Context(), sessioncompaction.Request{Policy: policy, History: []session.Message{
+				{EntryID: "source", Role: session.User, Content: strings.Repeat("old fact ", 4000)},
+				{EntryID: "tail", Role: session.Assistant, Content: "tail"},
+			}}, generator)
+			if reason == "end_turn" || reason == "stop" {
+				if err != nil || calls < 2 || prep.Result.Summary != "candidate" {
+					t.Fatalf("positive control: calls=%d summary=%q err=%v", calls, prep.Result.Summary, err)
+				}
+			} else if calls != 2 || err == nil || prep.Result.Summary != "" || len(prep.ActiveMessages) != 0 {
+				t.Fatalf("incomplete batch: calls=%d summary=%q err=%v", calls, prep.Result.Summary, err)
 			}
 		})
 	}

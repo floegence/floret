@@ -87,3 +87,52 @@ func LatestProviderRequest(ctx context.Context, store Store, scope string) (Prov
 	}
 	return requests[len(requests)-1], true, nil
 }
+
+func (store *MemoryStore) LatestProviderResponse(ctx context.Context, scope string) (ProviderResponseRecord, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return ProviderResponseRecord{}, false, err
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	for index := len(store.responses) - 1; index >= 0; index-- {
+		if store.responses[index].PromptScopeID == scope {
+			return cloneProviderResponseRecord(store.responses[index]), true, nil
+		}
+	}
+	return ProviderResponseRecord{}, false, nil
+}
+
+func (store *executionStore) LatestProviderResponse(ctx context.Context, scope string) (ProviderResponseRecord, bool, error) {
+	return latestProviderResponse(ctx, store.Store, scope)
+}
+
+func (store *PreparedStore) LatestProviderResponse(ctx context.Context, scope string) (ProviderResponseRecord, bool, error) {
+	return latestProviderResponse(ctx, store.base, scope)
+}
+
+func latestProviderResponse(ctx context.Context, store Store, scope string) (ProviderResponseRecord, bool, error) {
+	if reader, ok := store.(interface {
+		LatestProviderResponse(context.Context, string) (ProviderResponseRecord, bool, error)
+	}); ok {
+		return reader.LatestProviderResponse(ctx, scope)
+	}
+	responses, err := store.ProviderResponses(ctx, scope)
+	if err != nil || len(responses) == 0 {
+		return ProviderResponseRecord{}, false, err
+	}
+	return responses[len(responses)-1], true, nil
+}
+
+func LatestCommittedRequest(ctx context.Context, store Store, scope string) (ProviderRequestRecord, bool, error) {
+	request, found, err := LatestProviderRequest(ctx, store, scope)
+	if err != nil || !found || request.HasEphemeralOverlay || request.AttemptID == "" || request.AttemptEpoch <= 0 {
+		return ProviderRequestRecord{}, false, err
+	}
+	response, found, err := latestProviderResponse(ctx, store, scope)
+	if err != nil || !found || !response.MeasurementCommitted || response.PromptScopeID != scope || request.PromptScopeID != scope ||
+		response.RequestID != request.ID || response.AttemptID != request.AttemptID || response.AttemptEpoch != request.AttemptEpoch ||
+		response.RunID != request.RunID || response.ThreadID != request.ThreadID || response.TurnID != request.TurnID {
+		return ProviderRequestRecord{}, false, err
+	}
+	return request, true, nil
+}

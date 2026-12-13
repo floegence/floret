@@ -78,8 +78,12 @@ func TestLatestRequestPreservesPendingOrderRestartAndBoundedReads(t *testing.T) 
 		t.Fatal(err)
 	}
 	assertLatest("1095", 2)
-	if err := kernel.AppendProviderResponse(t.Context(), cache.ProviderResponseRecord{PromptScopeID: "thread"}); err != nil {
+	if err := kernel.AppendProviderResponse(t.Context(), cache.ProviderResponseRecord{PromptScopeID: "thread", RequestID: "confirmed"}); err != nil {
 		t.Fatal(err)
+	}
+	backend.gets, backend.scans = 0, 0
+	if response, found, err := kernel.LatestProviderResponse(t.Context(), "thread"); err != nil || !found || response.RequestID != "confirmed" || backend.scans != 0 || backend.gets > 2 {
+		t.Fatalf("latest response: %+v found=%v err=%v reads=%d scans=%d", response, found, err, backend.gets, backend.scans)
 	}
 	assertLatest("1095", 2)
 	if err := kernel.AppendProviderRequest(t.Context(), cache.ProviderRequestRecord{ID: "last", PromptScopeID: "thread"}); err != nil {

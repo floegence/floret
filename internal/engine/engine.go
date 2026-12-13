@@ -3045,15 +3045,20 @@ func (e *Engine) prepareOrdinaryRequest(ctx context.Context, opts Options, step 
 		}
 		return provider.Request{}, history, compacted, err
 	}
-	if err := e.reserveSummaryOutput(ctx, opts, history, &req); err != nil {
+	early, err := e.summaryHeadroomReached(ctx, opts, history, req)
+	if err != nil {
 		return provider.Request{}, history, false, errors.Join(err, closePreparedRequest(req))
 	}
-	soft := req.ContextPressure.CompactionNeeded && !req.ContextPressure.HardLimitExceeded
+	soft := (early || req.ContextPressure.CompactionNeeded) && !req.ContextPressure.HardLimitExceeded
 	if !req.ContextPressure.HardLimitExceeded && (!soft || tracker.softNoopFingerprint != "" && tracker.softNoopFingerprint == softNoopIdentity(req)) {
 		return req, history, compacted, nil
 	}
 	if soft {
-		next, replacement, compactErr := e.compactForPressure(ctx, opts, step, history, tracker, 1, false, compaction.TriggerPreRequest, compaction.ReasonThreshold, req.ContextPressure, compactionRequestSnapshot(req, tracker), metrics, failures)
+		reason := compaction.ReasonThreshold
+		if early {
+			reason = compaction.ReasonSummaryHeadroom
+		}
+		next, replacement, compactErr := e.compactForPressure(ctx, opts, step, history, tracker, 1, false, compaction.TriggerPreRequest, reason, req.ContextPressure, compactionRequestSnapshot(req, tracker), metrics, failures)
 		if errors.Is(compactErr, ErrCompactionNoop) {
 			tracker.softNoopFingerprint = softNoopIdentity(req)
 			return req, history, false, nil
@@ -3458,6 +3463,7 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 	var active []session.Message
 	var req provider.Request
 	var validation compactedRequestValidation
+	softPressure := trigger == compaction.TriggerPreRequest && (reason == compaction.ReasonThreshold || reason == compaction.ReasonSummaryHeadroom) && !beforePressure.HardLimitExceeded
 	for compactAttempt := 1; compactAttempt <= maxCompactionConvergenceAttempts; compactAttempt++ {
 		attemptStarted := time.Now()
 		details := cloneStringMap(baseDetails)
@@ -3470,28 +3476,18 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			"recent_user_tokens":              policy.RecentUserTokens,
 		}
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptStart, ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, attemptDebug, nil, time.Time{})
-		warm, headBudget := 0, int64(0)
-		if compactAttempt == 1 && len(opts.SupplementalContext) == 0 && len(opts.HostedToolDefinitions) == 0 && reason != compaction.ReasonContextLineage && e.prompt != nil {
-			last, found, readErr := cache.LatestProviderRequest(ctx, e.prompt, opts.PromptScopeID)
-			if readErr != nil {
-				err = withFailureOrigin(readErr, FailureOriginStorage)
-				break
-			}
-			if found && !last.HasEphemeralOverlay && last.CompactionGeneration == previous.Generation && last.Provider == opts.ProviderName && last.Model == opts.Model && last.MeasurementPrefix.Valid() && last.TurnSurface.StateCompatibilityKey == opts.StateCompatibilityKey {
-				warm = last.CanonicalMessageCount
-				ctl, ok := e.provider.(provider.OutputController)
-				target, output := contextpolicy.SummaryOutputBudget(policy, ok && ctl.OutputTokenControl() == "server")
-				limit := opts.ContextPolicy.ContextWindowTokens - output - contextpolicy.SafetyMargin(opts.ContextPolicy.ContextWindowTokens)
-				if opts.MaxInputTokens > 0 {
-					limit = min(limit, opts.MaxInputTokens)
-				}
-				headBudget = limit - fixedInputTokens(last.RequestEstimate) - contextpolicy.EstimateTextTokens(compaction.PrefixSummaryInstruction(policy, target, opts.CompactionPrompt))
-			}
+		plan, planErr := e.planSummaryPrefix(ctx, opts, step, history, reason, policy)
+		if planErr != nil {
+			err = planErr
+			break
+		}
+		if compactAttempt > 1 {
+			plan.headBudget = 0
 		}
 		result, active, err = manager.Compact(ctx, CompactionRequest{
-			WarmPrefixMessages: warm, HeadInputBudget: headBudget, SummaryInputLimit: opts.MaxInputTokens,
+			WarmPrefixMessages: plan.previous.CanonicalMessageCount, HeadInputBudget: plan.headBudget, SummaryInputLimit: opts.MaxInputTokens,
 			SummaryWindow:             opts.ContextPolicy.ContextWindowTokens,
-			SummaryPrefix:             e.summaryPrefix(opts, step, history, reason),
+			SummaryPrefix:             plan.request,
 			RunID:                     opts.RunID,
 			ThreadID:                  opts.ThreadID,
 			TurnID:                    opts.TurnID,
@@ -3523,7 +3519,7 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 				status = ContextCompactDebugStatusCancelled
 			}
 			e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptComplete, status, trigger, reason, beforePressure, usage, lifecycle, withCompactionNextAction(attemptDebug, compactionErrorNextAction(ctx, trigger, reason, nextAction, err)), err, attemptStarted)
-			if manualCompactionNoopError(err, trigger, reason) || (trigger == compaction.TriggerPreRequest && reason == compaction.ReasonThreshold && !beforePressure.HardLimitExceeded && errors.Is(err, compaction.ErrNoCutPoint)) {
+			if manualCompactionNoopError(err, trigger, reason) || (softPressure && errors.Is(err, compaction.ErrNoCutPoint)) {
 				e.emitCompactionNoop(opts, step, operationID, trigger, "no_compactable_context", beforePressure, usage, lifecycle)
 				return append([]session.Message(nil), history...), provider.Request{}, compaction.Result{}, ErrCompactionNoop
 			}
@@ -3547,7 +3543,7 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 		attemptDoneDebug["tokens_after_estimate"] = result.TokensAfterEstimate
 		attemptDoneDebug["context_after"] = result.UsageAfter
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptComplete, ContextCompactDebugStatusOK, trigger, reason, beforePressure, usage, lifecycle, attemptDoneDebug, nil, attemptStarted)
-		if manualCompactionResultHasInsufficientSavings(result, trigger, reason) || (trigger == compaction.TriggerPreRequest && reason == compaction.ReasonThreshold && !beforePressure.HardLimitExceeded && result.TokensBefore > 0 && result.TokensAfterEstimate >= result.TokensBefore) {
+		if manualCompactionResultHasInsufficientSavings(result, trigger, reason) || (softPressure && result.TokensBefore > 0 && result.TokensAfterEstimate >= result.TokensBefore) {
 			noopMeta := withCompactionNextAction(cloneAnyMap(attemptDoneDebug), strings.TrimSpace(nextAction))
 			noopMeta["noop_reason"] = "insufficient_savings"
 			e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageRequestValidation, ContextCompactDebugStatusOK, trigger, reason, beforePressure, usage, lifecycle, noopMeta, nil, time.Time{})

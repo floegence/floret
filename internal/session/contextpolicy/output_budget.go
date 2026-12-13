@@ -21,6 +21,18 @@ func SummaryOutputBudget(policy Policy, serverControlled bool) (target, reserve 
 	return target, target
 }
 
+func SummaryInputLimit(policy Policy, reserve, routeLimit int64) int64 {
+	window := policy.ContextWindowTokens
+	if reserve <= 0 || reserve >= window {
+		return 0
+	}
+	limit := max(0, window-SafetyMargin(window)-reserve)
+	if routeLimit > 0 {
+		limit = min(limit, routeLimit)
+	}
+	return limit
+}
+
 func ResolveRequestBudget(policy Policy, input int64, minimumOutput ...int64) RequestBudget {
 	p := Normalize(policy)
 	b := RequestBudget{OutputTokens: p.MaxOutputTokens}

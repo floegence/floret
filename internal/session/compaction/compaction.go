@@ -71,6 +71,7 @@ type Reason string
 
 const (
 	ReasonThreshold          Reason = "threshold"
+	ReasonSummaryHeadroom    Reason = "summary_headroom"
 	ReasonProviderOverflow   Reason = "provider_overflow"
 	ReasonFollowUpPressure   Reason = "follow_up_pressure"
 	ReasonManual             Reason = "manual"

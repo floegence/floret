@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/internal/provider"
@@ -98,7 +97,7 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 			req.AttemptEpoch = details.Attempts + 1
 			req.AttemptID = fmt.Sprintf("%s:generation:0:attempt:%d", req.LogicalRequestID, req.AttemptEpoch)
 			preparationCtx, release := context.WithCancel(ctx)
-			prepared, inputTokens, err := g.prepareSummaryRequest(preparationCtx, req)
+			prepared, inputTokens, err := g.PrepareSummaryRequest(preparationCtx, req)
 			if err != nil && !provider.IsCapacityOverflow(err) {
 				release()
 				return "", details, err
@@ -176,7 +175,7 @@ func (g ProviderSummaryGenerator) sharedSummary(ctx context.Context, prep sessio
 	if err != nil || reason != "" {
 		return "", reason, err
 	}
-	frozen, input, err := g.prepareSummaryRequest(ctx, req)
+	frozen, input, err := g.PrepareSummaryRequest(ctx, req)
 	if provider.IsCapacityOverflow(err) {
 		return "", "summary_capacity", nil
 	}
@@ -358,13 +357,8 @@ func (g ProviderSummaryGenerator) summaryRequest(prep sessioncompaction.Preparat
 	}
 }
 
-func summaryRequestFits(input int64, policy contextpolicy.Policy, cap int64) bool {
-	margin := contextpolicy.SafetyMargin(policy.ContextWindowTokens)
-	return input >= 0 && cap < policy.ContextWindowTokens && input <= policy.ContextWindowTokens-cap-margin
-}
-
 func (g ProviderSummaryGenerator) fits(input int64, policy contextpolicy.Policy, cap int64) bool {
-	return (g.InputLimit <= 0 || input <= g.InputLimit) && summaryRequestFits(input, policy, g.outputReserve(policy, cap))
+	return input > 0 && input <= contextpolicy.SummaryInputLimit(policy, g.outputReserve(policy, cap), g.InputLimit)
 }
 
 // Select the largest ordered prefix that fits. Oversized individual messages
@@ -495,7 +489,7 @@ func utf8Prefix(text string, size int) int {
 	return size
 }
 
-func (g ProviderSummaryGenerator) prepareSummaryRequest(ctx context.Context, req provider.Request) (provider.PreparedRequest, int64, error) {
+func (g ProviderSummaryGenerator) PrepareSummaryRequest(ctx context.Context, req provider.Request) (provider.PreparedRequest, int64, error) {
 	var estimate provider.TokenEstimate
 	if g.serverControlled() {
 		req.MaxOutputTokens = 0
@@ -512,18 +506,12 @@ func (g ProviderSummaryGenerator) prepareSummaryRequest(ctx context.Context, req
 		if estimate.EstimatedInputTokens <= 0 {
 			return nil, 0, errors.Join(errors.New("invalid prepared summary token estimate"), prepared.Close())
 		}
-		if counter, ok := prepared.(interface {
-			CountPreparedInput(context.Context) (int64, bool)
-		}); ok {
-			check, stop := context.WithTimeout(ctx, 5*time.Second)
-			count, available := counter.CountPreparedInput(check)
-			stop()
-			if err := ctx.Err(); err != nil {
-				return nil, 0, errors.Join(err, prepared.Close())
-			}
-			if available && count > 0 {
-				return prepared, count, nil
-			}
+		count, available, err := provider.CountPreparedInput(ctx, prepared)
+		if err != nil {
+			return nil, 0, errors.Join(err, prepared.Close())
+		}
+		if available && count > 0 {
+			return prepared, count, nil
 		}
 		return prepared, estimate.EstimatedInputTokens, nil
 	}
@@ -584,12 +572,12 @@ func (g ProviderSummaryGenerator) streamSummary(ctx context.Context, req provide
 		case provider.Delta:
 			text.WriteString(event.Text)
 		case provider.Done, provider.Truncated:
-			finish, _ := provider.NormalizeFinishReason(event.Reason, len(event.ToolCalls) > 0, event.Type == provider.Truncated, text.Len() > 0)
+			finish, inferred := provider.NormalizeFinishReason(event.Reason, len(event.ToolCalls) > 0, event.Type == provider.Truncated, text.Len() > 0)
 			if finish == provider.FinishToolCalls {
 				return "", false, errSummaryTool
 			}
-			if finish != provider.FinishStop && finish != provider.FinishLength {
-				return "", false, errors.New("incomplete summary terminal outcome")
+			if (inferred && event.Reason != "") || (finish != provider.FinishStop && finish != provider.FinishLength) {
+				return "", false, providerretry.WithAdvice(errors.New("incomplete summary terminal outcome"), providerretry.Advice{Category: providerretry.Permanent})
 			}
 			summary := strings.TrimSpace(text.String())
 			if summary == "" {

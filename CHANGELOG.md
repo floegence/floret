@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.161.1
+
+- Separate summary headroom from ordinary admission. Count frozen inputs with
+  bounded lifetimes and respect reasoning and server-controlled output limits.
+- Require a matching committed attempt for prefix reuse, preserve ordered image
+  locators, and reject incomplete summaries before installing a checkpoint.
+
 ## v7.161.0
 
 - Add `config.ReasoningLevelPersistent` for models advertising `persistent`.
