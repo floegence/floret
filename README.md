@@ -533,6 +533,11 @@ queue, import, and `Subscribe` methods all operate on stable thread and request
 identities. Child agents are ordinary child threads with explicit parent
 identity, so they use the same current-view and command contracts.
 
+The optional [`runtime.ThreadSampler`](okf/api/runtime.md#thread-sampling)
+issues one tool-free model request over the committed thread context. Supply a
+freshly authorized Agent, exact completed TurnID and RunID, an instruction and
+an output budget. The caller owns the transient text and separate provider usage.
+
 The optional `runtime.ThreadToolResultReader.LookupToolResult` reads confirmed
 local tool arguments and output from the active journal path using exact thread,
 turn, run, and tool-call identity. Hosts authorize and interpret that private

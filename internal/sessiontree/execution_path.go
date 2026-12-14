@@ -12,6 +12,7 @@ import (
 )
 
 type ExecutionPath struct {
+	LeafID      string
 	Preparation []Entry
 	Messages    []session.Message
 	Sources     int
@@ -23,6 +24,7 @@ var ErrExecutionContextSnapshot = errors.New("execution context snapshot unavail
 func (repo *BackendRepo) ReadExecutionPath(ctx context.Context, threadID string) (ExecutionPath, error) {
 	var path ExecutionPath
 	err := repo.canonicalThreadView(ctx, threadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+		path.LeafID = meta.LeafID
 		journal := member.From(tx)
 		if journal == nil {
 			return ErrUnsupportedStoreCapability

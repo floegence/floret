@@ -357,6 +357,25 @@ across restart; cancellation resolves outstanding input without another dispatch
 A failed batch exposes no orphan input request. Hosts must not build a second
 wait owner. See the [tool input contract](tools.md#tool-requested-user-input).
 
+## Thread sampling
+
+The v7.162 API adds `ThreadSampler` as an optional capability on the existing
+service. A host authorizes the caller and destination provider for the complete
+thread before each `Sample(ctx, agent, input)`. Supply an Agent with the desired
+static system prompt, gateway and timeout policy. The sampler uses short-request
+reasoning, a positive output budget and one attempt. Its final user-role
+instruction is transient. It reads the same canonical context as execution,
+including compaction and managed facts. It does not collect dynamic facts,
+expose tool definitions, resume native provider state or run the Agent factory.
+
+`ThreadSampleInput` requires an idle, completed source with matching TurnID and
+RunID. Pending controls and queued work return `ErrThreadBusy`. A mismatched
+execution or changed leaf returns `ErrStaleAuthority`. Cancellation and Host
+shutdown stop the request. Tool, empty, oversized (over 64 KiB), truncated and
+failed responses yield no text. The host owns `ThreadSampleResult` and its
+independent provider usage. Sampling creates no journal entries, title updates,
+continuation state or subscriptions. Normal sends remain available during I/O.
+
 ## Title snapshots
 
 `ThreadSummary.Title`, `TitleStatus`, and `TitleGeneration` form one canonical

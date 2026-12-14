@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-14: Describe the read-only [thread sampling contract](api/runtime.md#thread-sampling) and its source checks.
+
 - 2026-12-13: Document bounded Activity restoration for complete [thread views](api/runtime.md#views-and-subscriptions).
 
 - 2026-12-13: Clarify independent summary pressure, committed attempt evidence,

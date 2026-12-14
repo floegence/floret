@@ -1,0 +1,166 @@
+package runtime
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/floegence/floret/v7/provider"
+	"github.com/floegence/floret/v7/storage"
+)
+
+type sampleGateway struct {
+	automaticTitleGateway
+	requests chan provider.Request
+	events   chan provider.Event
+}
+
+func (g *sampleGateway) Stream(ctx context.Context, req provider.Request) (<-chan provider.Event, error) {
+	select {
+	case g.requests <- req:
+		return g.events, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func sampleFixture(t *testing.T, source storage.Source) (ThreadService, ThreadSampleInput, *Agent, *sampleGateway) {
+	t.Helper()
+	ctx := t.Context()
+	host, err := Open(ctx, Options{Storage: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := host.Shutdown(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	main, err := testAgent(&automaticTitleGateway{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return main, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	thread, err := service.Create(ctx, CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.Send(ctx, SendInput{ThreadID: thread.ThreadID, RequestKey: "first", Input: UserInput{Text: "draft a message", ModelContextSnapshot: &ModelContextSnapshot{Sections: []ModelContextSection{{Key: "example", Title: "Example", Text: "frozen fact"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := waitThreadView(t, service, thread.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle && v.LastOutcome != nil })
+	if view.Failure != nil {
+		t.Fatal(view.Failure)
+	}
+	g := &sampleGateway{requests: make(chan provider.Request, 2), events: make(chan provider.Event, 8)}
+	agent, err := testAgent(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return service, ThreadSampleInput{ThreadID: view.ThreadID, ExpectedTurnID: view.TurnID, ExpectedRunID: view.RunID, Instruction: "one suggestion", MaxOutputTokens: 128}, agent, g
+}
+
+func TestThreadSampleIsolated(t *testing.T) {
+	for name, source := range map[string]storage.Source{"indexed": storage.ThreadMemory(), "memory": storage.Memory()} {
+		t.Run(name, func(t *testing.T) {
+			svc, input, agent, g := sampleFixture(t, source)
+			ctx := t.Context()
+			before, err := svc.View(ctx, input.ThreadID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.events <- provider.Event{Type: provider.EventReasoning, Text: "private"}
+			g.events <- provider.Event{Type: provider.EventDelta, Text: "refine the draft"}
+			g.events <- provider.Event{Type: provider.EventUsage, Usage: provider.Usage{InputTokens: 91, CacheReadTokens: 32, OutputTokens: 7, Available: true}}
+			g.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+			got, err := svc.(ThreadSampler).Sample(ctx, agent, input)
+			if err != nil || got.SourceTurnID != input.ExpectedTurnID || got.SourceRunID != input.ExpectedRunID || got.Text != "refine the draft" || got.Usage.OutputTokens != 7 || got.Usage.CacheReadTokens != 32 {
+				t.Fatalf("result %+v: %v", got, err)
+			}
+			req := <-g.requests
+			if req.RunID == input.ExpectedRunID || req.AttemptID == "" || req.ThreadID != input.ThreadID || len(req.Tools)+len(req.HostedTools) != 0 || req.PreviousState != nil || req.ReusePolicy == nil || req.ReusePolicy.ProviderStateAllowed || req.MaxOutputTokens != 128 {
+				t.Fatalf("request %+v", req)
+			}
+			var all strings.Builder
+			for _, m := range req.Messages {
+				all.WriteString(m.Text)
+			}
+			if !strings.Contains(all.String(), "frozen fact") || !strings.Contains(all.String(), "draft a message") || !strings.HasSuffix(all.String(), "assistant responseone suggestion") {
+				t.Fatal(all.String())
+			}
+			after, err := svc.View(ctx, input.ThreadID)
+			if err != nil || !reflect.DeepEqual(before, after) {
+				t.Fatalf("sampling changed the source: %v", err)
+			}
+			wrong := input
+			wrong.ExpectedRunID = "different"
+			if _, err := svc.(ThreadSampler).Sample(ctx, agent, wrong); !errors.Is(err, ErrStaleAuthority) || len(g.requests) != 0 {
+				t.Fatalf("accepted stale source: %v", err)
+			}
+		})
+	}
+}
+
+func TestThreadSampleRejectsPartialOutput(t *testing.T) {
+	for _, event := range []provider.Event{
+		{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "call", Name: "do_work", Args: "{}"}}},
+		{Type: provider.EventTruncated},
+		{Type: provider.EventDone, Reason: "length"},
+		{Type: provider.EventError, Err: errors.New("failed")},
+		{Type: provider.EventDelta, Text: strings.Repeat("a", 65537)},
+		{Type: provider.EventReasoning},
+	} {
+		t.Run(string(event.Type), func(t *testing.T) {
+			svc, input, agent, g := sampleFixture(t, storage.ThreadMemory())
+			g.events <- provider.Event{Type: provider.EventDelta, Text: "partial"}
+			g.events <- event
+			close(g.events)
+			if result, err := svc.(ThreadSampler).Sample(t.Context(), agent, input); err == nil || result.Text != "" || len(g.requests) != 1 {
+				t.Fatalf("result %+v: %v", result, err)
+			}
+		})
+	}
+}
+
+func TestThreadSampleCancellationAndConcurrentSend(t *testing.T) {
+	for _, mode := range []string{"cancel", "send"} {
+		t.Run(mode, func(t *testing.T) {
+			svc, input, agent, g := sampleFixture(t, storage.ThreadMemory())
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { _, err := svc.(ThreadSampler).Sample(ctx, agent, input); done <- err }()
+			select {
+			case <-g.requests:
+			case err := <-done:
+				t.Fatal(err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if mode == "cancel" {
+				cancel()
+				if err := <-done; !errors.Is(err, context.Canceled) {
+					t.Fatal(err)
+				}
+				return
+			}
+			_, err := svc.Send(ctx, SendInput{ThreadID: input.ThreadID, RequestKey: "second", Input: UserInput{Text: "something else"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitThreadView(t, svc, input.ThreadID, func(v ThreadView) bool { return v.TurnID != input.ExpectedTurnID && v.Activity == ThreadActivityIdle })
+			g.events <- provider.Event{Type: provider.EventDelta, Text: "obsolete"}
+			g.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+			if err := <-done; !errors.Is(err, ErrStaleAuthority) {
+				t.Fatalf("stale result: %v", err)
+			}
+		})
+	}
+}

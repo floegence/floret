@@ -2274,6 +2274,18 @@ field ThreadRuntimeFacts.Cancellation *github.com/floegence/floret/v7/runtime.Th
 field ThreadRuntimeFacts.RunProgress *github.com/floegence/floret/v7/runtime.ThreadRunProgress tag="json:\"run_progress,omitempty\""
 field ThreadRuntimeFacts.QueueCount int tag="json:\"queue_count\""
 method ThreadRuntimeFacts.CanResume func(threadID github.com/floegence/floret/v7/identity.ThreadID, turnID github.com/floegence/floret/v7/identity.TurnID, runID github.com/floegence/floret/v7/identity.RunID) bool
+type ThreadSampleInput struct
+field ThreadSampleInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID
+field ThreadSampleInput.ExpectedTurnID github.com/floegence/floret/v7/identity.TurnID
+field ThreadSampleInput.ExpectedRunID github.com/floegence/floret/v7/identity.RunID
+field ThreadSampleInput.Instruction string
+field ThreadSampleInput.MaxOutputTokens int64
+type ThreadSampleResult struct
+field ThreadSampleResult.SourceTurnID github.com/floegence/floret/v7/identity.TurnID
+field ThreadSampleResult.SourceRunID github.com/floegence/floret/v7/identity.RunID
+field ThreadSampleResult.Text string
+field ThreadSampleResult.Usage github.com/floegence/floret/v7/provider.Usage
+type ThreadSampler interface interface{Sample(context.Context, *github.com/floegence/floret/v7/runtime.Agent, github.com/floegence/floret/v7/runtime.ThreadSampleInput) (github.com/floegence/floret/v7/runtime.ThreadSampleResult, error)}
 type ThreadSchedulingReader interface interface{SchedulingState(context.Context, github.com/floegence/floret/v7/identity.ThreadID) (github.com/floegence/floret/v7/runtime.ThreadSchedulingState, error)}
 type ThreadSchedulingState struct
 field ThreadSchedulingState.TurnID github.com/floegence/floret/v7/identity.TurnID

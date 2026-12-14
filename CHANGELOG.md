@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.162.0
+
+- Add the optional `runtime.ThreadSampler` for a single cancellable, tool-free
+  request against a completed execution. Check the source again before delivery
+  and keep auxiliary text, usage and model state outside conversation history.
+
 ## v7.161.2
 
 - Use indexed message and tool lookups and reuse turn locators within a journal
