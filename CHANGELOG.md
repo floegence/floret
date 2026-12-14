@@ -8,6 +8,8 @@
   mutation to avoid repeated scans while appending long conversations.
 - Restore Activity fields in bounded batches for complete thread views. Preserve
   active-path checks, ordered results and exact continuation of large fields.
+- Finish rollback on the shared SQLite catalog connection before another
+  transaction can reuse it after a cancelled history read.
 
 ## v7.161.1
 

@@ -77,7 +77,7 @@ func (backend *Backend) catalogTransaction(ctx context.Context, readOnly bool, u
 		return err
 	}
 	defer release()
-	tx, err := backend.Catalog.owner.BeginTx(ctx, &sql.TxOptions{ReadOnly: readOnly})
+	tx, err := backend.Catalog.beginOwnedTransaction(ctx, readOnly)
 	if errors.Is(err, sql.ErrConnDone) {
 		return spi.ErrClosed
 	}

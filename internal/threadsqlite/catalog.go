@@ -265,6 +265,13 @@ func (catalog *Catalog) acquire(ctx context.Context) error {
 
 func (catalog *Catalog) release() { <-catalog.gate }
 
+func (catalog *Catalog) beginOwnedTransaction(ctx context.Context, readOnly bool) (*sql.Tx, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return catalog.owner.BeginTx(context.WithoutCancel(ctx), &sql.TxOptions{ReadOnly: readOnly})
+}
+
 func (catalog *Catalog) acquireOwner(ctx context.Context, readOnly bool) (func(), error) {
 	if readOnly {
 		return catalog.release, catalog.acquire(ctx)
@@ -375,7 +382,7 @@ func (catalog *Catalog) publish(ctx context.Context, files *Files, operation str
 		return err
 	}
 	defer release()
-	tx, err := catalog.owner.BeginTx(ctx, nil)
+	tx, err := catalog.beginOwnedTransaction(ctx, false)
 	if err != nil {
 		return err
 	}
@@ -428,6 +435,9 @@ func (catalog *Catalog) publish(ctx context.Context, files *Files, operation str
 		if count != 1 {
 			return spi.ErrConflict
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

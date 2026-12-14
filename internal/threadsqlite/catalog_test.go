@@ -2,15 +2,62 @@ package threadsqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/floegence/floret/v7/storage/spi"
 )
+
+func TestCancelledCatalogReadReleasesOwnerBeforeNextTransaction(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := CreateMemberCatalog(t.Context(), filepath.Join(root, "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer catalog.Close()
+	backend := &Backend{ThreadViews: ThreadViews{Catalog: catalog}}
+	writeCtx, cancelWrite := context.WithCancel(t.Context())
+	defer cancelWrite()
+	err = backend.catalogTransaction(writeCtx, false, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(writeCtx, `INSERT INTO floret_thread_routes VALUES ('cancelled',NULL)`)
+		cancelWrite()
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled write: %v", err)
+	}
+	for attempt := range 256 {
+		ctx, cancel := context.WithCancel(t.Context())
+		err := backend.catalogTransaction(ctx, true, func(tx *sql.Tx) error {
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM floret_thread_routes`).Scan(&count); err != nil {
+				return err
+			}
+			if count != 0 {
+				t.Fatal("cancelled write survived rollback")
+			}
+			cancel()
+			runtime.Gosched()
+			return nil
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("read %d: %v", attempt, err)
+		}
+		if err := backend.catalogTransaction(t.Context(), false, func(*sql.Tx) error { return nil }); err != nil {
+			t.Fatalf("write after cancelled read %d: %v", attempt, err)
+		}
+	}
+}
 
 func TestQueuedThreadReadCannotOpenDeletedGeneration(t *testing.T) {
 	files := fixtureFiles(t, 1, 0)
