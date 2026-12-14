@@ -223,16 +223,30 @@ func (service *threadRuntimeService) completeViewResult(ctx context.Context, vie
 	if err != nil {
 		return ThreadView{}, err
 	}
+	var page []sessiontree.CanonicalBodyChunk
+	threadID := view.ThreadID.String()
 	for index, item := range view.Items {
-		item, err = service.completeItemActivity(ctx, view.ThreadID.String(), item)
-		if err != nil {
-			return ThreadView{}, fmt.Errorf("complete activity for item %s: %w", item.ID, err)
+		if item.activityOmitted {
+			if err := ctx.Err(); err != nil {
+				return ThreadView{}, err
+			}
+			if len(page) == 0 {
+				page, err = service.activityPage(ctx, threadID, view.Items[index:])
+				if err != nil {
+					return ThreadView{}, fmt.Errorf("read activity page at item %s: %w", item.ID, err)
+				}
+			}
+			count := min(len(page), len(item.activityEntryIDs))
+			view.Items[index], err = service.completeActivityFromPage(ctx, threadID, item, page[:count])
+			if err != nil {
+				return ThreadView{}, fmt.Errorf("complete activity for item %s: %w", item.ID, err)
+			}
+			page = page[count:]
 		}
-		view.Items[index] = item
 		if !item.textOmitted {
 			continue
 		}
-		text, err := service.readItemText(ctx, view.ThreadID.String(), item, -1)
+		text, err := service.readItemText(ctx, threadID, view.Items[index], -1)
 		if err != nil {
 			return ThreadView{}, fmt.Errorf("complete text for item %s: %w", item.ID, err)
 		}
@@ -241,6 +255,40 @@ func (service *threadRuntimeService) completeViewResult(ctx context.Context, vie
 		view.Items[index].liveBody = nil
 	}
 	return view, nil
+}
+
+func (service *threadRuntimeService) activityPage(ctx context.Context, threadID string, items []ThreadItem) ([]sessiontree.CanonicalBodyChunk, error) {
+	reader, ok := service.host.store.repo.(sessiontree.CanonicalBodyPageReader)
+	if !ok {
+		return nil, nil
+	}
+	ids := make([]string, 0, sessiontree.CanonicalBodyPageLimit)
+	for _, item := range items {
+		if !item.activityOmitted {
+			continue
+		}
+		if item.Activity == nil || len(item.activityEntryIDs) == 0 {
+			return nil, ErrAuthorityCorrupt
+		}
+		count := min(cap(ids)-len(ids), len(item.activityEntryIDs))
+		ids = append(ids, item.activityEntryIDs[:count]...)
+		if len(ids) == cap(ids) {
+			break
+		}
+	}
+	page, err := reader.ReadCanonicalBodyPage(ctx, threadID, ids, "activity_json")
+	if err != nil {
+		return nil, runtimeHostError(err)
+	}
+	if len(page) != len(ids) {
+		return nil, ErrAuthorityCorrupt
+	}
+	for index, part := range page {
+		if part.ThreadID != threadID || part.EntryID != ids[index] || part.Field != "activity_json" || part.Offset != 0 {
+			return nil, ErrAuthorityCorrupt
+		}
+	}
+	return page, nil
 }
 
 func (actor *threadRuntimeState) windowItem(ctx context.Context, item ThreadItem, limit int) (ThreadItem, error) {
@@ -291,6 +339,10 @@ func (service *threadRuntimeService) completeItemActivity(ctx context.Context, t
 	if !item.activityOmitted {
 		return item, nil
 	}
+	return service.completeActivityFromPage(ctx, threadID, item, nil)
+}
+
+func (service *threadRuntimeService) completeActivityFromPage(ctx context.Context, threadID string, item ThreadItem, page []sessiontree.CanonicalBodyChunk) (ThreadItem, error) {
 	if item.Activity == nil || len(item.activityEntryIDs) == 0 {
 		return ThreadItem{}, ErrAuthorityCorrupt
 	}
@@ -302,9 +354,15 @@ func (service *threadRuntimeService) completeItemActivity(ctx context.Context, t
 	for index, entryID := range item.activityEntryIDs {
 		var raw strings.Builder
 		for offset := 0; ; {
-			part, err := reader.ReadCanonicalBody(ctx, threadID, entryID, "activity_json", offset, 16<<10)
-			if err != nil {
-				return ThreadItem{}, runtimeHostError(err)
+			var part sessiontree.CanonicalBodyChunk
+			if offset == 0 && index < len(page) {
+				part = page[index]
+			} else {
+				var err error
+				part, err = reader.ReadCanonicalBody(ctx, threadID, entryID, "activity_json", offset, 16<<10)
+				if err != nil {
+					return ThreadItem{}, runtimeHostError(err)
+				}
 			}
 			if part.Bytes == 0 {
 				break

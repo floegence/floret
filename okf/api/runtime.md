@@ -493,6 +493,12 @@ Streaming consumers use the optional [native update contract](thread-updates.md)
 to avoid materializing complete history on ordinary text growth. Both APIs share
 the actor, version and publication owner.
 
+An explicit complete view restores omitted Activity fields in bounded pages
+of at most 64 first chunks (1 MiB of source text). Each source still requires
+active-path authorization. Longer fields continue at exact UTF-8 offsets;
+missing or invalid sources fail the whole view. This bounds read scratch, not
+the complete result. Prefer window reads for ordinary history navigation.
+
 Validated tool calls enter the current view with their Activity presentation
 before dispatch. Provider argument streams do not create running tool items.
 The existing actor applies the Engine's changed Activity facts for pending,

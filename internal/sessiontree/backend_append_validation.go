@@ -96,7 +96,8 @@ func visitCanonicalPathMetadataAfter(ctx context.Context, tx spi.ReadTx, threadI
 	return nil
 }
 
-func validateCanonicalAppendedEntry(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, entry Entry) error {
+func (mutation *canonicalJournalMutation) validateCanonicalAppendedEntry(meta ThreadMeta, entry Entry) error {
+	ctx, tx := mutation.ctx, mutation.tx
 	if err := ValidateEntryIntegrity(entry); err != nil {
 		return err
 	}
@@ -143,7 +144,7 @@ func validateCanonicalAppendedEntry(ctx context.Context, tx spi.ReadTx, meta Thr
 				return err
 			}
 		} else {
-			turn, err := readTurnEntryLocator(tx, meta.ID, entry.TurnID)
+			turn, err := mutation.appendTurnLocator(entry.TurnID)
 			if err != nil {
 				return err
 			}

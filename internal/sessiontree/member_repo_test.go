@@ -40,6 +40,41 @@ func newTestMemberRepo(t *testing.T) (*BackendRepo, string) {
 	return repo, path
 }
 
+func TestMemberBatchTurnLocatorObservesMarkersAndRollback(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	entries := []Entry{
+		{ID: "start", TurnID: "turn", RunID: "run", Type: EntryTurnMarker, TurnStatus: TurnStarted},
+		{ID: "cancel", TurnID: "turn", RunID: "run", Type: EntryCancelRequested, Payload: []byte("{}")},
+		{ID: "done", TurnID: "turn", RunID: "run", Type: EntryTurnMarker, TurnStatus: TurnAborted},
+		{ID: "late", TurnID: "turn", RunID: "run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "late"}},
+	}
+	if saved, err := repo.AppendRuntimeFacts(ctx, "thread", entries); saved != nil || !errors.Is(err, ErrStaleAuthority) {
+		t.Fatalf("post-terminal append: saved=%d err=%v", len(saved), err)
+	}
+	if meta, err := repo.Thread(ctx, "thread"); err != nil || meta.LeafID != "" {
+		t.Fatalf("failed batch changed leaf: %q, %v", meta.LeafID, err)
+	}
+	entries[3] = Entry{ID: "next", TurnID: "other", RunID: "other-run", Type: EntryTurnMarker, TurnStatus: TurnStarted}
+	if _, err := repo.AppendRuntimeFacts(ctx, "thread", entries); err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.canonicalJournalUpdate(ctx, "thread", func(mutation *canonicalJournalMutation) error {
+		for _, id := range []string{"turn", "other", "turn"} {
+			got, err := mutation.appendTurnLocator(id)
+			if err != nil || id == "turn" && (got.Cancellation != "cancel" || got.Terminal != "done") || id == "other" && (got.Started != "next" || got.Cancellation != "" || got.Terminal != "") {
+				return fmt.Errorf("turn %s: %+v, %v", id, got, err)
+			}
+		}
+		return nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMemberExecutionInventoryFollowsPublishedOwnership(t *testing.T) {
 	ctx := t.Context()
 	repo, path := newTestMemberRepo(t)

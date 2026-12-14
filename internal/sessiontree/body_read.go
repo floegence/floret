@@ -26,6 +26,12 @@ type CanonicalBodyReader interface {
 	ReadCanonicalBody(context.Context, string, string, string, int, int) (CanonicalBodyChunk, error)
 }
 
+const CanonicalBodyPageLimit = canonicalBodyPageBytes / canonicalBodyBlockBytes
+
+type CanonicalBodyPageReader interface {
+	ReadCanonicalBodyPage(context.Context, string, []string, string) ([]CanonicalBodyChunk, error)
+}
+
 func (r *MemoryRepo) ReadCanonicalBody(ctx context.Context, threadID, entryID, field string, offset, limit int) (CanonicalBodyChunk, error) {
 	if ctx == nil {
 		return CanonicalBodyChunk{}, spi.ErrInvalidArgument

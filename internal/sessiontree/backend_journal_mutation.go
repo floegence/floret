@@ -24,6 +24,8 @@ type canonicalJournalMutation struct {
 	parentID      string
 	workWindow    *workAdmissionWindow
 	validatedWork bool
+	locatorTurn   string
+	locator       turnEntryLocator
 }
 
 func (repo *BackendRepo) canonicalJournalUpdate(ctx context.Context, threadID string, mutate func(*canonicalJournalMutation) error, legacy func(*MemoryRepo) error) error {
@@ -160,7 +162,7 @@ func (mutation *canonicalJournalMutation) appendFact(entry Entry, options Append
 	if options.Now.IsZero() && entry.CreatedAt.IsZero() {
 		options.Now = mutation.repo.now()
 	}
-	saved, meta, err := appendCanonicalEntry(mutation.ctx, mutation.tx, previous, entry, options, settlement)
+	saved, meta, err := mutation.appendCanonicalEntry(entry, options, settlement)
 	if err != nil {
 		return Entry{}, fmt.Errorf("append %s: %w", entry.Type, err)
 	}

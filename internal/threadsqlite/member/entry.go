@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"strings"
 
 	"github.com/floegence/floret/v7/storage/spi"
 )
@@ -108,6 +109,27 @@ func (journal *Journal) AppendEntry(event EntryEvent) (int64, error) {
 		err = journal.recordBranchLinks(event.Number, branchPosition{parent.Int64, event.Depth - 1})
 	}
 	return seq, err
+}
+
+func (journal *Journal) PrefetchEntries(ids []string) error {
+	if !journal.readOnly || len(ids) == 0 || len(ids) > 64 {
+		return spi.ErrInvalidArgument
+	}
+	args := make([]any, len(ids))
+	for index, id := range ids {
+		args[index] = id
+	}
+	rows, err := journal.tx.QueryContext(journal.ctx, journal.entrySelect()+`item.event_id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if _, err := journal.scanEntry(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func (journal *Journal) Entry(id string) (EntryEvent, error) {

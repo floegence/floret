@@ -68,6 +68,7 @@ func writeLongThreadFixture(t *testing.T, directory string, scale int, singleTur
 	if singleTurn {
 		turns = 1
 	}
+	started := time.Now()
 	for turnIndex := range turns {
 		turnSerial++
 		turnID, runID := fmt.Sprintf("turn-%06d", turnSerial), fmt.Sprintf("run-%06d", turnSerial)
@@ -132,6 +133,8 @@ func writeLongThreadFixture(t *testing.T, directory string, scale int, singleTur
 		manifest.Turns++
 	}
 	manifest.Tools = toolSerial
+	t.Logf("append %d items: %s", manifest.Items, time.Since(started))
+	started = time.Now()
 	// Hash canonical facts through real bounded storage reads. Do not keep a
 	// second transcript in the generator or use Path followed by slicing.
 	digest := sha256.New()
@@ -154,6 +157,8 @@ func writeLongThreadFixture(t *testing.T, directory string, scale int, singleTur
 		}
 	}
 	manifest.JournalSHA256 = hex.EncodeToString(digest.Sum(nil))
+	t.Logf("verify canonical journal: %s", time.Since(started))
+	started = time.Now()
 	// Explicit complete-projection qualification is outside all performance
 	// intervals. Its digest lets consumers independently verify the copied store.
 	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) {
@@ -163,6 +168,8 @@ func writeLongThreadFixture(t *testing.T, directory string, scale int, singleTur
 		t.Fatal(err)
 	}
 	view, err := public.View(t.Context(), identity.ThreadID(id))
+	t.Logf("complete public projection: %s", time.Since(started))
+	started = time.Now()
 	if err != nil || len(view.Items) != manifest.Items || len(view.Turns) != manifest.Turns {
 		t.Fatalf("fixture projection: items=%d turns=%d err=%v", len(view.Items), len(view.Turns), err)
 	}
@@ -175,6 +182,7 @@ func writeLongThreadFixture(t *testing.T, directory string, scale int, singleTur
 		t.Fatal(err)
 	}
 	manifest.DatabaseSHA256 = fixtureStoreDigest(t, path)
+	t.Logf("hash projection and closed store: %s", time.Since(started))
 	raw, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatal(err)

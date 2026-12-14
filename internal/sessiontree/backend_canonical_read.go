@@ -588,32 +588,67 @@ func (repo *BackendRepo) ReadCanonicalBody(ctx context.Context, threadID, entryI
 	if ctx == nil || offset < 0 || limit < utf8.UTFMax || limit > canonicalBodyBlockBytes {
 		return CanonicalBodyChunk{}, spi.ErrInvalidArgument
 	}
-	var result CanonicalBodyChunk
-	err := repo.canonicalThreadView(ctx, threadID, func(tx spi.ReadTx, meta ThreadMeta) error {
-		if journal := member.From(tx); journal != nil {
-			if _, err := activeEntryLocator(ctx, tx, meta, entryID); err != nil {
+	chunks, err := repo.readCanonicalBodies(ctx, threadID, []string{entryID}, field, offset, limit)
+	if err != nil {
+		return CanonicalBodyChunk{}, err
+	}
+	return chunks[0], nil
+}
+
+func (repo *BackendRepo) ReadCanonicalBodyPage(ctx context.Context, threadID string, entryIDs []string, field string) ([]CanonicalBodyChunk, error) {
+	if len(entryIDs) == 0 || len(entryIDs) > CanonicalBodyPageLimit {
+		return nil, spi.ErrInvalidArgument
+	}
+	return repo.readCanonicalBodies(ctx, threadID, entryIDs, field, 0, canonicalBodyBlockBytes)
+}
+
+func (repo *BackendRepo) readCanonicalBodies(ctx context.Context, threadID string, entryIDs []string, field string, offset, limit int) ([]CanonicalBodyChunk, error) {
+	result := make([]CanonicalBodyChunk, len(entryIDs))
+	read := func(reader func(string) (CanonicalBodyChunk, error)) error {
+		for index, id := range entryIDs {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			fieldValue, err := locateMemberField(journal, entryID, field)
+			chunk, err := reader(id)
 			if err != nil {
 				return err
 			}
-			result, err = fieldValue.chunk(journal, offset, limit)
-			return err
+			result[index] = chunk
 		}
-		entry, err := activeLocatedEntry(ctx, tx, meta, entryID)
-		if err != nil {
-			return err
+		return nil
+	}
+	err := repo.canonicalThreadView(ctx, threadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if journal := member.From(tx); journal != nil {
+			if len(entryIDs) > 1 {
+				if err := journal.PrefetchEntries(entryIDs); err != nil {
+					return err
+				}
+			}
+			return read(func(id string) (CanonicalBodyChunk, error) {
+				if _, err := activeEntryLocator(ctx, tx, meta, id); err != nil {
+					return CanonicalBodyChunk{}, err
+				}
+				fieldValue, err := locateMemberField(journal, id, field)
+				if err != nil {
+					return CanonicalBodyChunk{}, err
+				}
+				return fieldValue.chunk(journal, offset, limit)
+			})
 		}
-		result, err = readCanonicalEntryBody(ctx, entry, field, offset, limit, func(read func(spi.ReadTx) error) error { return read(tx) })
-		return err
+		return read(func(id string) (CanonicalBodyChunk, error) {
+			entry, err := activeLocatedEntry(ctx, tx, meta, id)
+			if err != nil {
+				return CanonicalBodyChunk{}, err
+			}
+			return readCanonicalEntryBody(ctx, entry, field, offset, limit, func(read func(spi.ReadTx) error) error { return read(tx) })
+		})
 	}, func(memory *MemoryRepo) error {
-		var err error
-		result, err = memory.ReadCanonicalBody(ctx, threadID, entryID, field, offset, limit)
-		return err
+		return read(func(id string) (CanonicalBodyChunk, error) {
+			return memory.ReadCanonicalBody(ctx, threadID, id, field, offset, limit)
+		})
 	})
 	if err != nil {
-		return CanonicalBodyChunk{}, err
+		return nil, err
 	}
 	return result, nil
 }

@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-13: Document bounded Activity restoration for complete [thread views](api/runtime.md#views-and-subscriptions).
+
 - 2026-12-13: Clarify independent summary pressure, committed attempt evidence,
   ordered visual sources and incomplete terminal rejection in [runtime](api/runtime.md).
 

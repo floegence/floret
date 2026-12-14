@@ -162,7 +162,7 @@ func (journal *Journal) QueryItems(kind, id string, visit func(ReadItem) error) 
 	filter := ""
 	args := []any{kind}
 	if id != "" {
-		filter = ` AND i.item_id=?`
+		filter = ` AND i.node_kind='item' AND i.item_id=?`
 		args = append(args, id)
 	}
 	events := journal.database + "history_events"

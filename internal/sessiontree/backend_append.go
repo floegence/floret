@@ -31,7 +31,19 @@ func (repo *BackendRepo) Append(ctx context.Context, entry Entry, opts AppendOpt
 	return cloneEntry(result), nil
 }
 
-func appendCanonicalEntry(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry, opts AppendOptions, settlement bool) (Entry, ThreadMeta, error) {
+func (mutation *canonicalJournalMutation) appendTurnLocator(turnID string) (turnEntryLocator, error) {
+	if turnID != "" && turnID == mutation.locatorTurn {
+		return mutation.locator, nil
+	}
+	locator, err := readTurnEntryLocator(mutation.tx, mutation.meta.ID, turnID)
+	if err == nil {
+		mutation.locatorTurn, mutation.locator = turnID, locator
+	}
+	return locator, err
+}
+
+func (mutation *canonicalJournalMutation) appendCanonicalEntry(entry Entry, opts AppendOptions, settlement bool) (Entry, ThreadMeta, error) {
+	ctx, tx, meta := mutation.ctx, mutation.tx, mutation.meta
 	fail := func(err error) (Entry, ThreadMeta, error) { return Entry{}, meta, err }
 	if err := ctx.Err(); err != nil {
 		return fail(err)
@@ -42,7 +54,7 @@ func appendCanonicalEntry(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, 
 	if entry.ThreadID != meta.ID {
 		return fail(ErrThreadNotFound)
 	}
-	turn, err := readTurnEntryLocator(tx, meta.ID, strings.TrimSpace(entry.TurnID))
+	turn, err := mutation.appendTurnLocator(strings.TrimSpace(entry.TurnID))
 	if err != nil {
 		return fail(err)
 	}
@@ -171,7 +183,10 @@ func appendCanonicalEntry(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, 
 		}
 	}
 	meta.LeafID, meta.UpdatedAt = entry.ID, entry.CreatedAt
-	if err := validateCanonicalAppendedEntry(ctx, tx, meta, entry); err != nil {
+	if entry.Type == EntryTurnMarker || entry.Type == EntryCancelRequested {
+		mutation.locatorTurn = ""
+	}
+	if err := mutation.validateCanonicalAppendedEntry(meta, entry); err != nil {
 		return fail(fmt.Errorf("validate appended entry: %w", errors.Join(ErrAuthorityCorrupt, err)))
 	}
 	if err := putBackendDomainRecordContext(ctx, tx, backendDomainV32Format, backendDomainKey(backendDomainRecordThread, meta.ID), backendDomainRecordThread, meta.ID, "", 0, meta); err != nil {

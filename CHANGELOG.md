@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.161.2
+
+- Use indexed message and tool lookups and reuse turn locators within a journal
+  mutation to avoid repeated scans while appending long conversations.
+- Restore Activity fields in bounded batches for complete thread views. Preserve
+  active-path checks, ordered results and exact continuation of large fields.
+
 ## v7.161.1
 
 - Separate summary headroom from ordinary admission. Count frozen inputs with

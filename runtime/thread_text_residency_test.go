@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -13,9 +15,82 @@ import (
 	"github.com/floegence/floret/v7/internal/citation"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
+	"github.com/floegence/floret/v7/observation"
 	"github.com/floegence/floret/v7/storage"
 	"github.com/floegence/floret/v7/threadquery"
+	"github.com/floegence/floret/v7/tools"
 )
+
+type activityPageCountingRepo struct {
+	*textRangeCountingRepo
+	pages   []int
+	singles int
+	corrupt bool
+}
+
+func (repo *activityPageCountingRepo) ReadCanonicalBodyPage(ctx context.Context, thread string, ids []string, field string) ([]sessiontree.CanonicalBodyChunk, error) {
+	repo.pages = append(repo.pages, len(ids))
+	page, err := repo.Repo.(sessiontree.CanonicalBodyPageReader).ReadCanonicalBodyPage(ctx, thread, ids, field)
+	if repo.corrupt && err == nil {
+		page[0].EntryID = "wrong"
+	}
+	return page, err
+}
+
+func (repo *activityPageCountingRepo) ReadCanonicalBody(ctx context.Context, thread, entry, field string, offset, limit int) (sessiontree.CanonicalBodyChunk, error) {
+	repo.singles++
+	return repo.textRangeCountingRepo.ReadCanonicalBody(ctx, thread, entry, field, offset, limit)
+}
+
+func TestCompleteViewBatchesActivityWithoutChangingResults(t *testing.T) {
+	ctx := t.Context()
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(t.TempDir() + "/catalog.sqlite"), DeferExecution: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = host.Shutdown(context.Background()) })
+	repo := host.store.repo
+	if _, err := repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	large := &tools.ActivityPresentation{Label: "Inspect", Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{
+		Operation: "read", Status: "success", RowsProvided: true, Rows: []tools.StructuredActivityRow{{Title: "Source", Content: strings.Repeat("🌸界", 7000), Format: tools.StructuredActivityRowFormatCode}},
+	}}
+	for index, activity := range []*tools.ActivityPresentation{nil, longThreadFixtureActivity(0), large} {
+		call := fmt.Sprint(index)
+		_, err := repo.(sessiontree.RuntimeJournalRepo).AppendRuntimeFacts(ctx, "thread", []sessiontree.Entry{
+			{ID: "call" + call, TurnID: "turn", RunID: "run", Type: sessiontree.EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: call, ToolName: "inspect", ToolArgs: "{}"}},
+			{ID: call, TurnID: "turn", RunID: "run", Type: sessiontree.EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: call, ToolName: "inspect", Content: "done", Activity: activity}},
+		})
+		if err != nil {
+			t.Fatalf("source %d: %v", index, err)
+		}
+	}
+	view := ThreadView{ThreadID: "thread"}
+	for index := range sessiontree.CanonicalBodyPageLimit + 2 {
+		ids := []string{"1"}
+		if index == 0 {
+			ids = []string{"0", "2"}
+		}
+		view.Items = append(view.Items, ThreadItem{ID: fmt.Sprint(index), Activity: &observation.ActivityItem{ToolName: "inspect", Status: observation.ActivityStatusSuccess}, activityOmitted: true, activityEntryIDs: ids})
+	}
+	plain := &textRangeCountingRepo{Repo: repo}
+	service := &threadRuntimeService{host: &Host{store: &runtimeStore{repo: plain}}}
+	want, err := service.completeViewResult(ctx, cloneThreadRuntimeView(view), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counted := &activityPageCountingRepo{textRangeCountingRepo: plain}
+	service.host.store.repo = counted
+	got, err := service.completeViewResult(ctx, cloneThreadRuntimeView(view), nil)
+	if err != nil || !reflect.DeepEqual(want, got) || !reflect.DeepEqual(counted.pages, []int{sessiontree.CanonicalBodyPageLimit, 3}) || counted.singles < 1 || counted.singles > 4 {
+		t.Fatalf("complete view changed or reread sources: pages=%v single reads=%d err=%v", counted.pages, counted.singles, err)
+	}
+	counted.corrupt = true
+	if partial, err := service.completeViewResult(ctx, view, nil); !errors.Is(err, ErrAuthorityCorrupt) || partial.Items != nil {
+		t.Fatalf("mismatched source accepted: %v", err)
+	}
+}
 
 type textRangeCountingRepo struct {
 	sessiontree.Repo

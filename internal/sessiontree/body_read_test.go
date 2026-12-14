@@ -16,6 +16,63 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+func TestCanonicalBodyPageRetainsOrderedActivePathAuthority(t *testing.T) {
+	for _, kind := range []string{"member", "records"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx := t.Context()
+			var repo *BackendRepo
+			if kind == "member" {
+				repo, _ = newTestMemberRepo(t)
+			} else {
+				var err error
+				repo, err = NewBackendRepo(ctx, newMigrationTestBackend(), time.Now)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"root", "left", "right"} {
+				parent, text := "root", id
+				if id == "root" {
+					parent, text = "", strings.Repeat("界🌸", 10000)
+				}
+				entry := Entry{ThreadID: "thread", Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: text}}
+				if _, err := repo.Append(ctx, entry, AppendOptions{ID: id, ParentID: parent}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ids := []string{"right", "root", "right"}
+			page, err := repo.ReadCanonicalBodyPage(ctx, "thread", ids, "content")
+			if err != nil || len(page) != len(ids) {
+				t.Fatalf("page: %d, %v", len(page), err)
+			}
+			for index, id := range ids {
+				want, err := repo.ReadCanonicalBody(ctx, "thread", id, "content", 0, canonicalBodyBlockBytes)
+				if err != nil || page[index] != want || !utf8.ValidString(want.Text) || len(want.Text) > canonicalBodyBlockBytes {
+					t.Fatalf("chunk %d: %v", index, err)
+				}
+			}
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			for _, invalid := range []struct {
+				ctx context.Context
+				ids []string
+				err error
+			}{
+				{ctx, nil, spi.ErrInvalidArgument}, {ctx, make([]string, CanonicalBodyPageLimit+1), spi.ErrInvalidArgument},
+				{ctx, []string{"root", "left"}, ErrEntryNotFound}, {ctx, []string{"right", "missing"}, ErrEntryNotFound},
+				{cancelled, ids, context.Canceled},
+			} {
+				if got, err := repo.ReadCanonicalBodyPage(invalid.ctx, "thread", invalid.ids, "content"); got != nil || !errors.Is(err, invalid.err) {
+					t.Fatalf("expected no partial results and %v, got %d and %v", invalid.err, len(got), err)
+				}
+			}
+		})
+	}
+}
+
 func TestCanonicalBodyReaderStreamsExactBytesWithoutMaterializing(t *testing.T) {
 	for _, size := range []int{40 << 10, 400 << 10, 4 << 20, 40 << 20} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
