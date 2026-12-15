@@ -2030,14 +2030,8 @@ func (service *threadRuntimeService) viewResult(ctx context.Context, threadID id
 	actor := service.runtime(threadID)
 	var view ThreadView
 	if err := actor.apply(ctx, func() error {
-		if actor.state.contextErr != nil {
-			canonical, err := service.loadCanonicalThreadView(ctx, threadID)
-			if err != nil {
-				return err
-			}
-			if err := actor.installCanonicalView(canonical); err != nil {
-				return err
-			}
+		if err := service.recoverThreadProjection(ctx, actor); err != nil {
+			return err
 		}
 		service.flushUpdateLocked(actor)
 		if actor.state.view.ViewVersion > 0 && actor.sourceWindow == nil {
@@ -2127,9 +2121,8 @@ func (service *threadRuntimeService) hydrateThreadView(ctx context.Context, thre
 		actor.state.view = canonical.ThreadView
 		actor.interactionIndex = nil
 		actor.interactionTurnFirst = nil
-		actor.canonical = canonical.projection
 		actor.mutations.order = actor.sourceWindow != nil
-		actor.sourceWindow = nil
+		actor.useFullProjection(canonical.projection)
 		actor.canonical.items.releaseText()
 		actor.retainItems()
 		actor.invalidateItemIndex()
@@ -3481,6 +3474,24 @@ func (service *threadRuntimeService) refreshCanonical(threadID identity.ThreadID
 	return refreshErr
 }
 
+func (actor *threadRuntimeState) useFullProjection(projection *threadCanonicalProjection) {
+	actor.canonical = projection
+	actor.sourceWindow = nil
+	actor.state.messageEditActive = false
+	actor.messageEditItemBase = 0
+}
+
+func (service *threadRuntimeService) recoverThreadProjection(ctx context.Context, actor *threadRuntimeState) error {
+	if actor.state.contextErr == nil {
+		return nil
+	}
+	canonical, err := service.loadCanonicalThreadView(ctx, identity.ThreadID(actor.threadID))
+	if err != nil {
+		return err
+	}
+	return actor.installCanonicalView(canonical)
+}
+
 // installCanonicalView runs under the actor and retains only observations that
 // have not yet reached the canonical journal.
 func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadView) error {
@@ -3490,7 +3501,7 @@ func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadV
 	if !ok {
 		return fmt.Errorf("%w: item identity or canonical order conflict", errCanonicalRefreshDiscarded)
 	}
-	actor.sourceWindow = nil
+	actor.useFullProjection(canonical.projection)
 	actor.state.view.ThreadID = canonical.ThreadID
 	if terminal && canonical.Activity == ThreadActivityIdle && canonical.LastOutcome != nil && actor.state.turnID == canonical.TurnID && actor.state.runID == canonical.RunID {
 		actor.state.view.LastOutcome = canonical.LastOutcome
@@ -3504,7 +3515,6 @@ func (actor *threadRuntimeState) installCanonicalView(canonical canonicalThreadV
 	actor.state.view.Context = canonical.Context
 	actor.markComponents(threadContextChanged | threadGoalChanged | threadParentEventsChanged | threadTurnsChanged | threadInteractionsChanged | threadPreviewsChanged)
 	actor.state.contextErr = nil
-	actor.canonical = canonical.projection
 	if actor.canonical != nil {
 		actor.canonical.items.releaseText()
 	}

@@ -76,7 +76,9 @@ func (service *threadRuntimeService) observeResidentReading(ctx context.Context,
 	case actor.deleted || actor.deleting:
 		return result, ErrThreadDeleted
 	case actor.state.contextErr != nil:
-		return result, errors.Join(ErrThreadUpdateInvalidated, actor.state.contextErr)
+		if err := actor.applyLocked(ctx, func() error { return service.recoverThreadProjection(ctx, actor) }); err != nil {
+			return result, errors.Join(ErrThreadUpdateInvalidated, err)
+		}
 	}
 	service.flushUpdateLocked(actor)
 	facts := actor.runtimeFactsUpdate(actor.state.view.ViewVersion)

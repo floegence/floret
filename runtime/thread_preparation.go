@@ -31,11 +31,7 @@ func (service *threadRuntimeService) prepareThreadRead(ctx context.Context, id i
 			if window && service.memberRecoveryOwner() != nil {
 				return actor.state.contextErr
 			}
-			canonical, err := service.loadCanonicalThreadView(ctx, id)
-			if err != nil {
-				return err
-			}
-			if err := actor.installCanonicalView(canonical); err != nil {
+			if err := service.recoverThreadProjection(ctx, actor); err != nil {
 				return err
 			}
 		}

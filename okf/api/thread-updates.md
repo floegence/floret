@@ -247,6 +247,12 @@ changes. A failed later page or late turn validation preserves the accepted view
 explicit recovery rebuilds the invalidated disposable reducer. Precommit approval
 and control observations do not manufacture canonical presentation changes.
 
+An edited suffix may end in uncommitted drafts. Match a replacement by item
+and execution identity through that suffix; compare order only against committed
+predecessors, never a draft's local position. Installing a complete projection
+ends bounded edit ownership. A fresh authorized reading observation rebuilds a
+failed projection before accepting a new watermark; it never resends a command.
+
 Historical initialization releases oversized change-map capacity before steady
 updates; clearing a large Go map alone leaves iteration proportional to its old
 capacity. The actor scaling benchmark checks the complete append-and-install
@@ -283,8 +289,11 @@ Optional `ThreadFactsSource.SubscribeFacts` uses the same publication owner for
 in-process host resource cleanup. It carries identities, actor versions and
 runtime facts only; no bodies, historical order or presentation components are
 hydrated or retained. Facts observers cannot acquire window interest. Hosts
-authorize every fact before exposing it outside the process. Queue overflow
-and canonical invalidation retain the existing subscription failure rules.
+authorize every fact before exposing it outside the process. A projection
+failure invalidates affected presentation subscriptions once, not facts or
+unrelated readers. The failed actor publishes no partial update. Facts resume
+with the next accepted state. Overflow and workspace deletion still invalidate
+subscriptions at their own boundaries.
 
 Optional ThreadWindowSource registers authorized workspace observation through
 one ThreadUpdateSubscription. SetWindow freshly authorizes each page and queues

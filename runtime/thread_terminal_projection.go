@@ -139,8 +139,7 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 			actor.settleSourceObservations(read.observations)
 			return canonical, nil
 		}
-		actor.sourceWindow = nil
-		actor.canonical = canonical.projection
+		actor.useFullProjection(canonical.projection)
 		actor.state.view.Turns = canonical.Turns
 		actor.replaceItems(canonical.Items)
 		actor.state.view.ParentEvents = canonical.ParentEvents

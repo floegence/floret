@@ -216,6 +216,7 @@ func (runtime *threadRuntimeState) applyLocked(ctx context.Context, mutate func(
 		return ErrThreadDeleted
 	}
 	base := runtime.state.view.ViewVersion
+	projectionFailed := runtime.state.contextErr != nil
 	waitBefore := waitCondition(&runtime.state.view)
 	runtime.mutations = threadMutations{}
 	err := mutate()
@@ -229,7 +230,9 @@ func (runtime *threadRuntimeState) applyLocked(ctx context.Context, mutate func(
 		switch {
 		case runtime.state.contextErr != nil:
 			runtime.stopUpdateTimer()
-			runtime.service.invalidateUpdates()
+			if !projectionFailed {
+				runtime.service.invalidateThreadPresentation(identity.ThreadID(runtime.threadID), runtime.state.contextErr)
+			}
 		case runtime.state.view.ViewVersion > base:
 			if runtime.service.hasObservers() {
 				update := runtime.takeUpdate(base)

@@ -107,11 +107,15 @@ func (service *threadRuntimeService) reportActivePreparationError(id identity.Th
 	}
 	err = fmt.Errorf("prepare active thread %s: %w", id, err)
 	service.host.store.reportBackgroundError(err)
+	service.invalidateThreadPresentation(id, err)
+}
+
+func (service *threadRuntimeService) invalidateThreadPresentation(id identity.ThreadID, err error) {
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	for subscription := range service.updateSubscribers {
 		subscription.mu.Lock()
-		affected := !subscription.windowed || subscription.factsOnly || subscription.authorized[id.String()]
+		affected := !subscription.windowed || subscription.authorized[id.String()]
 		if affected && !subscription.closed {
 			subscription.finishLocked(errors.Join(ErrThreadUpdateInvalidated, err))
 			delete(service.updateSubscribers, subscription)
@@ -214,6 +218,28 @@ func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState
 	return nil
 }
 
+func editedTailPosition(items []ThreadItem, incoming ThreadItem) (int, error) {
+	position := len(items)
+	for index := len(items) - 1; index >= 0; index-- {
+		previous := items[index]
+		if previous.ID == incoming.ID {
+			if position != len(items) || previous.Kind != incoming.Kind || previous.TurnID != incoming.TurnID || previous.RunID != incoming.RunID || previous.CanonicalOrdinal != 0 && previous.CanonicalOrdinal != incoming.CanonicalOrdinal {
+				return 0, ErrAuthorityCorrupt
+			}
+			position = index
+			continue
+		}
+		if previous.CanonicalOrdinal == 0 {
+			continue
+		}
+		if incoming.Ordinal <= previous.Ordinal || incoming.CanonicalOrdinal <= previous.CanonicalOrdinal {
+			return 0, ErrAuthorityCorrupt
+		}
+		break
+	}
+	return position, nil
+}
+
 func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) error {
 	if len(canonical.Items) > 1 {
 		return ErrAuthorityCorrupt
@@ -225,8 +251,11 @@ func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadR
 		if item.ID == "" || item.Ordinal == 0 || item.CanonicalOrdinal == 0 {
 			return ErrAuthorityCorrupt
 		}
-		if len(items) > 0 && items[len(items)-1].ID == item.ID {
-			position := len(items) - 1
+		position, err := editedTailPosition(items, item)
+		if err != nil {
+			return err
+		}
+		if position < len(items) {
 			previous := items[position]
 			items[position] = item
 			if actor.itemIndex != nil && position < actor.indexedItems {
@@ -244,13 +273,6 @@ func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadR
 			actor.markItemSnapshot(item, ThreadItemReplaced)
 			continue
 		}
-		if len(items) > 0 {
-			last := items[len(items)-1]
-			if item.Ordinal <= last.Ordinal || last.CanonicalOrdinal != 0 && item.CanonicalOrdinal <= last.CanonicalOrdinal {
-				return ErrAuthorityCorrupt
-			}
-		}
-		position := len(items)
 		items = append(items, item)
 		if actor.itemIndex != nil && actor.indexedItems == position {
 			actor.itemIndex[item.ID] = position
