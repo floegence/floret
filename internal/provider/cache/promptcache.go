@@ -24,7 +24,8 @@ import (
 
 const (
 	Version                   = "cache.v1"
-	ContextProjectionRevision = "provider-context.v14"
+	ContextProjectionRevision = "provider-context.v15"
+	contextProjectionV14      = "provider-context.v14"
 	contextProjectionV13      = "provider-context.v13"
 	contextProjectionV12      = "provider-context.v12"
 	contextProjectionV11      = "provider-context.v11"
@@ -1045,7 +1046,7 @@ func ValidateCanonicalLineage(ctx context.Context, store Store, promptScopeID st
 		return nil
 	}
 	if previous.ContextProjectionRevision != plan.ContextProjectionRevision {
-		if previous.ContextProjectionRevision == contextProjectionV13 && plan.ContextProjectionRevision == ContextProjectionRevision {
+		if (previous.ContextProjectionRevision == contextProjectionV14 || previous.ContextProjectionRevision == contextProjectionV13) && plan.ContextProjectionRevision == ContextProjectionRevision {
 			plan.CanonicalLineageReset = !MatchesCanonicalHistoryPrefix(previous, history)
 			return nil
 		}

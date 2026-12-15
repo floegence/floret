@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"slices"
 	"time"
@@ -109,14 +110,16 @@ func (path *ExecutionPath) readCompleteMemberHistory(journal *member.Journal, mo
 			return err
 		}
 		entries = append(entries, entry)
-		path.observePreparation(entry)
 	}
 	path.Sources = len(entries)
-	var err error
-	path.Messages, err = BuildContextChecked(entries, ContextOptions{})
+	projection, err := BuildProviderContext(entries)
 	if err != nil {
 		return err
 	}
+	for _, entry := range projection.Entries {
+		path.observePreparation(entry)
+	}
+	path.Messages = projection.Messages()
 	for index, message := range path.Messages {
 		source, ok := deferred[message.EntryID]
 		if !ok {
@@ -147,86 +150,55 @@ func (path *ExecutionPath) readCheckpointMemberHistory(journal *member.Journal, 
 	if err != nil || checkpoint.Type != EntryCompaction || checkpoint.CompactedThroughEntryID == "" || checkpoint.ParentID == "" {
 		return errors.Join(ErrAuthorityCorrupt, err)
 	}
-	for _, event := range modelPath[1:] {
-		if event.Kind == string(EntryCompaction) {
-			return ErrAuthorityCorrupt
-		}
-	}
 	cut, err := journal.Entry(checkpoint.CompactedThroughEntryID)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && cut.Marker == string(TurnStarted) {
+		// A derived result need not have a physical row. A released start
+		// marker may also name an instruction removed by a later projection.
+		return path.readCompleteMemberPath(journal, leaf)
+	}
+	if err != nil {
+		return err
+	}
+	// A retained tail can cross an older checkpoint. Released checkpoints
+	// can also omit derived interruption facts between their two IDs. In
+	// both cases the latest physical tail alone cannot reconstruct history.
+	var tailEvents []member.EntryEvent
+	needsHistory := false
+	err = journal.VisitModelPathRange(checkpoint.ParentID, cut.ID, func(event member.EntryEvent) error {
+		if event.ID == cut.ID {
+			return nil
+		}
+		if len(tailEvents) == 0 && event.ID != checkpoint.FirstKeptEntryID {
+			needsHistory = needsHistory || event.Marker == string(TurnAborted)
+			return nil
+		}
+		needsHistory = needsHistory || event.Kind == string(EntryCompaction)
+		tailEvents = append(tailEvents, event)
+		return nil
+	})
 	if err != nil {
 		return errors.Join(ErrAuthorityCorrupt, err)
 	}
-	if err := requireMemberAncestor(journal, checkpoint.ParentID, cut); err != nil {
-		return err
+	if needsHistory || checkpoint.FirstKeptEntryID != "" && len(tailEvents) == 0 {
+		return path.readCompleteMemberPath(journal, leaf)
 	}
 
-	sourceIDs := make(map[string]bool, len(modelPath))
-	for _, event := range modelPath {
+	sourceIDs := make(map[string]bool, len(modelPath)+len(tailEvents))
+	// A checkpoint bounds the physical read, not Retry semantics. Select the
+	// retained tail and later entries together before reducing either side.
+	window := make([]Entry, 0, len(tailEvents)+len(modelPath))
+	for _, event := range append(tailEvents, modelPath...) {
 		sourceIDs[event.ID] = true
-	}
-	sourceIDs[cut.ID] = true
-	var tailEvents []member.EntryEvent
-	if checkpoint.FirstKeptEntryID != "" {
-		first, err := journal.Entry(checkpoint.FirstKeptEntryID)
-		if err != nil || first.Depth <= cut.Depth || !first.ModelInput {
-			return errors.Join(ErrAuthorityCorrupt, err)
+		if event.ID == checkpoint.ID {
+			window = append(window, checkpoint)
+			continue
 		}
-		if err := requireMemberAncestor(journal, checkpoint.ParentID, first); err != nil {
-			return err
-		}
-		if err := journal.VisitModelPathRange(checkpoint.ParentID, checkpoint.FirstKeptEntryID, func(event member.EntryEvent) error {
-			tailEvents = append(tailEvents, event)
-			return nil
-		}); err != nil {
-			return errors.Join(ErrAuthorityCorrupt, err)
-		}
-		if len(tailEvents) == 0 || tailEvents[0].ID != checkpoint.FirstKeptEntryID {
-			return ErrAuthorityCorrupt
-		}
-	}
-
-	tailEntries := make([]Entry, 0, len(tailEvents))
-	for _, event := range tailEvents {
-		sourceIDs[event.ID] = true
 		entry, err := materializeMemberEntry(journal, event)
 		if err != nil {
 			return err
 		}
-		if entry.Type == EntryCompaction {
-			return ErrAuthorityCorrupt
-		}
-		tailEntries = append(tailEntries, entry)
+		window = append(window, entry)
 	}
-	postEntries := make([]Entry, 0, len(modelPath)-1)
-	for _, event := range modelPath[1:] {
-		entry, err := materializeMemberEntry(journal, event)
-		if err != nil {
-			return err
-		}
-		postEntries = append(postEntries, entry)
-	}
-
-	dependencies, err := retainedSteeringDependencies(journal, checkpoint.ParentID, tailEntries)
-	if err != nil {
-		return err
-	}
-	postDependencies, err := retainedSteeringDependencies(journal, checkpoint.ParentID, postEntries)
-	if err != nil {
-		return err
-	}
-	for _, dependency := range dependencies {
-		sourceIDs[dependency.ID] = true
-	}
-	selected := append(dependencies, tailEntries...)
-	slices.SortFunc(selected, func(first, second Entry) int {
-		if first.PathDepth < second.PathDepth {
-			return -1
-		}
-		if first.PathDepth > second.PathDepth {
-			return 1
-		}
-		return 0
-	})
 	currentRetry, err := currentPathNeedsRetrySourceValidation(journal, leaf)
 	if err != nil {
 		return err
@@ -234,66 +206,46 @@ func (path *ExecutionPath) readCheckpointMemberHistory(journal *member.Journal, 
 	if currentRetry {
 		return path.readCompleteMemberPath(journal, leaf)
 	}
-
-	var projection ContextReducer
-	if err := projection.Append(selected); err != nil {
-		return err
-	}
-	tailMessages := session.CloneMessages(projection.Messages())
-	if checkpoint.FirstKeptEntryID == "" && len(tailMessages) != 0 || checkpoint.FirstKeptEntryID != "" && (len(tailMessages) == 0 || tailMessages[0].EntryID != checkpoint.FirstKeptEntryID) {
-		return ErrAuthorityCorrupt
-	}
-	if err := session.ValidateToolHistory(tailMessages); err != nil {
-		return errors.Join(ErrAuthorityCorrupt, err)
-	}
-	tailIDs := make(map[string]session.Message, len(tailMessages))
-	for _, message := range tailMessages {
-		tailIDs[message.EntryID] = message
-	}
-	keptUsers := make([]session.Message, 0, len(checkpoint.KeptUserEntryIDs))
-	seenKept := make(map[string]bool, len(checkpoint.KeptUserEntryIDs))
-	for _, id := range checkpoint.KeptUserEntryIDs {
-		if seenKept[id] {
-			return ErrAuthorityCorrupt
+	for _, entry := range window {
+		if hasRetrySource(entry) && (!sourceIDs[entry.Metadata[RetrySourceEntryIDMetadataKey]] || entry.ID == checkpoint.FirstKeptEntryID) {
+			return path.readCompleteMemberPath(journal, leaf)
 		}
-		seenKept[id] = true
-		if message, found := tailIDs[id]; found {
-			if message.Role != session.User {
-				return ErrAuthorityCorrupt
-			}
-			continue
-		}
-		message, err := readRetainedUserMessage(journal, checkpoint.ParentID, id, cut.Depth, sourceIDs)
-		if err != nil {
-			return err
-		}
-		keptUsers = append(keptUsers, message)
-		if projection.users == nil {
-			projection.users = make(map[string]session.Message)
-		}
-		projection.users[id] = message
 	}
-	projection.messages, err = checkpointContextMessages(checkpoint, keptUsers, tailMessages)
+	sourceIDs[cut.ID] = true
+	dependencies, err := retainedSteeringDependencies(journal, checkpoint.ParentID, window)
 	if err != nil {
 		return err
 	}
-	postProjectionEntries := make([]Entry, 0, len(postDependencies)+len(postEntries))
-	for _, dependency := range postDependencies {
-		if !sourceIDs[dependency.ID] {
-			postProjectionEntries = append(postProjectionEntries, dependency)
-			sourceIDs[dependency.ID] = true
-		}
+	for _, dependency := range dependencies {
+		sourceIDs[dependency.ID] = true
 	}
-	postProjectionEntries = append(postProjectionEntries, postEntries...)
-	slices.SortFunc(postProjectionEntries, func(first, second Entry) int {
-		if first.PathDepth < second.PathDepth {
-			return -1
+	selected, err := retryProjectedContextPath(append(dependencies, window...))
+	if err != nil {
+		return err
+	}
+	boundary := slices.IndexFunc(selected, func(entry Entry) bool { return entry.ID == checkpoint.ID })
+	if boundary < 0 {
+		// A later retry superseded the physical checkpoint itself.
+		return path.readCompleteMemberPath(journal, leaf)
+	}
+	tailEntries, postEntries := selected[:boundary], selected[boundary+1:]
+	var projection ContextReducer
+	if err := projection.Append(tailEntries); err != nil {
+		return err
+	}
+	tailMessages := projection.Messages()
+	if checkpoint.FirstKeptEntryID == "" && len(tailMessages) != 0 || checkpoint.FirstKeptEntryID != "" && (len(tailMessages) == 0 || tailMessages[0].EntryID != checkpoint.FirstKeptEntryID) {
+		return ErrAuthorityCorrupt
+	}
+	projection.messages, err = checkpointContextMessages(checkpoint, tailMessages, func(id string) (session.Message, error) {
+		if message, ok := projection.users[id]; ok {
+			return message, nil
 		}
-		if first.PathDepth > second.PathDepth {
-			return 1
-		}
-		return 0
+		return readRetainedUserMessage(journal, checkpoint.ParentID, id, cut.Depth, sourceIDs)
 	})
+	if err != nil {
+		return err
+	}
 	preparation := make(map[string]Entry)
 	if revisionEvent, found, err := journal.LatestPathEntryOfKind(checkpoint.ParentID, string(EntryMessageRevision)); err != nil {
 		return err
@@ -317,12 +269,7 @@ func (path *ExecutionPath) readCheckpointMemberHistory(journal *member.Journal, 
 			sourceIDs[goal.ID] = true
 		}
 	}
-	for _, entry := range tailEntries {
-		if isPreparationEntry(entry) {
-			preparation[entry.ID] = entry
-		}
-	}
-	for _, entry := range postProjectionEntries {
+	for _, entry := range selected {
 		if isPreparationEntry(entry) {
 			preparation[entry.ID] = entry
 		}
@@ -343,12 +290,10 @@ func (path *ExecutionPath) readCheckpointMemberHistory(journal *member.Journal, 
 	for _, entry := range preparationEntries {
 		path.observePreparation(entry)
 	}
-	for _, entry := range postProjectionEntries {
-		if err := projection.Append([]Entry{entry}); err != nil {
-			return err
-		}
+	if err := projection.Append(postEntries); err != nil {
+		return err
 	}
-	path.Messages = session.CloneMessages(projection.Messages())
+	path.Messages = projection.Messages()
 	path.Sources = len(sourceIDs)
 	return nil
 }

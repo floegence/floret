@@ -36,7 +36,7 @@ func TestUnconfirmedFinishDoesNotReplaceOriginalRequest(t *testing.T) {
 	}
 	agent := New(Options{Repo: store, Provider: harness.NewScriptedProvider(harness.Step(harness.Text("finished"), harness.Done())), ProviderName: "test", Model: "scripted", TurnPolicy: TurnPolicy{ContextPolicy: contextpolicy.Policy{ContextWindowTokens: 10000, ReservedOutputTokens: 1000}}})
 	thread := &Thread{id: "thread", harness: agent}
-	result, err := thread.runAccepted(ctx, "work", RunOptions{TurnID: "turn", RunID: "run", AdmissionCommitted: true}, nil)
+	result, err := thread.runAccepted(ctx, RunOptions{TurnID: "turn", RunID: "run", AdmissionCommitted: true}, false)
 	if !errors.Is(err, sessiontree.ErrFinishConfirmationPending) || len(store.claims) != 2 {
 		t.Fatalf("unconfirmed completion: claims=%d err=%v", len(store.claims), err)
 	}

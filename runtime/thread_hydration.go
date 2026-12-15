@@ -50,9 +50,6 @@ func (service *threadRuntimeService) loadRetainedThreadView(ctx context.Context,
 		}
 		return err
 	}
-	// RetainAppliedSteering can place a request after an intervening model
-	// context. Preserve the selected order while reading canonical pages once.
-	pendingContext := make(map[string]sessiontree.Entry)
 	consume := func(entries []sessiontree.Entry) error {
 		projection.resetChanges()
 		if err := projection.append(entries); err != nil {
@@ -64,27 +61,15 @@ func (service *threadRuntimeService) loadRetainedThreadView(ctx context.Context,
 					continue
 				}
 				if nextContext >= len(selected) || entry.ID != selected[nextContext] {
-					pendingContext[entry.ID] = entry
-					continue
+					return ErrAuthorityCorrupt
 				}
-				for next := entry; ; {
-					delete(pendingContext, next.ID)
-					nextContext++
-					if err := contextProjection.Append([]sessiontree.Entry{next}); err != nil {
-						return runtimeHostError(err)
-					}
-					// Applied steering projects the request's snapshot under the application ID.
-					if next.Message.ModelContextSnapshot != nil || next.ModelContextBaseline != nil || next.Type == sessiontree.EntrySteeringApplied {
-						contextSources = append(contextSources, sessiontree.Entry{ID: next.ID, PathDepth: next.PathDepth, TurnID: next.TurnID, RunID: next.RunID, CreatedAt: next.CreatedAt})
-					}
-					if nextContext == len(selected) {
-						break
-					}
-					var found bool
-					next, found = pendingContext[selected[nextContext]]
-					if !found {
-						break
-					}
+				nextContext++
+				if err := contextProjection.Append([]sessiontree.Entry{entry}); err != nil {
+					return runtimeHostError(err)
+				}
+				// Applied steering projects the snapshot under its application ID.
+				if entry.Message.ModelContextSnapshot != nil || entry.ModelContextBaseline != nil || entry.Type == sessiontree.EntrySteeringApplied {
+					contextSources = append(contextSources, sessiontree.Entry{ID: entry.ID, PathDepth: entry.PathDepth, TurnID: entry.TurnID, RunID: entry.RunID, CreatedAt: entry.CreatedAt})
 				}
 			}
 		}

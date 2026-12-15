@@ -63,7 +63,7 @@ func TestAcceptedFinalBoundaryReadsOnlyCurrentTurnAcrossRuns(t *testing.T) {
 			}
 			h := New(Options{Repo: repo, Provider: harness.NewScriptedProvider(harness.Step(harness.Text("finished"), harness.Done())), ProviderName: "test", Model: "scripted", Sink: repo, TurnPolicy: TurnPolicy{ContextPolicy: contextpolicy.Policy{ContextWindowTokens: 10000, ReservedOutputTokens: 1000}}})
 			thread := &Thread{id: "thread", harness: h}
-			result, err := thread.runAccepted(t.Context(), "work", RunOptions{TurnID: "turn", RunID: runID, AdmissionCommitted: true}, nil)
+			result, err := thread.runAccepted(t.Context(), RunOptions{TurnID: "turn", RunID: runID, AdmissionCommitted: true}, false)
 			if err != nil || result.Status != engine.Completed || result.Output != "finished" {
 				t.Fatalf("completion=%+v err=%v", result, err)
 			}

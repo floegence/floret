@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Select the same provider history for Retry, ordinary execution, restart, Fork
+  and compaction. Retrying a failed Resume preserves the original instruction
+  once, including when automatic compaction runs before the next request.
+  Preserve released checkpoint boundaries and applied steering across savepoints.
+
 ## v7.164.0
 
 - Use one capacity-checked compaction generator for canonical history and expose

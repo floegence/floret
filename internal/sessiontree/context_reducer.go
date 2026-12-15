@@ -1,9 +1,45 @@
 package sessiontree
 
 import (
-	"github.com/floegence/floret/v7/internal/session"
 	"strings"
+
+	"github.com/floegence/floret/v7/internal/session"
 )
+
+// ProviderContext is the selected journal and its model messages at one leaf.
+// Execution preparation and compaction must use the same selection, including
+// when Retry discards a checkpoint or retains a correction beyond its anchor.
+type ProviderContext struct {
+	Entries []Entry
+	ContextReducer
+}
+
+func BuildProviderContext(path []Entry) (ProviderContext, error) {
+	selected, err := retryProjectedContextPath(path)
+	if err != nil {
+		return ProviderContext{}, err
+	}
+	projection := ProviderContext{Entries: selected}
+	if err := projection.Append(selected); err != nil {
+		return ProviderContext{}, err
+	}
+	return projection, nil
+}
+
+func (projection ProviderContext) PreviousCompaction() Entry {
+	for i := len(projection.Entries) - 1; i >= 0; i-- {
+		if projection.Entries[i].Type == EntryCompaction {
+			return projection.Entries[i]
+		}
+	}
+	return Entry{}
+}
+
+func (projection *ContextReducer) checkpoint(entry Entry, boundaries []resumeBoundary) ([]session.Message, error) {
+	return projectCheckpointWithSource(projection.messages, entry, boundaries, func(id string) (session.Message, error) {
+		return projection.users[id], nil
+	})
+}
 
 // ContextReducer validates a forward-only canonical projection. It releases
 // compacted message bodies after each checkpoint; only user sources needed by
@@ -15,6 +51,15 @@ type ContextReducer struct {
 	users    map[string]session.Message
 	steering steeringProjection
 	controls ControlResultProjection
+	// Projections through v14 rendered Resume retries as extra instructions.
+	// Released checkpoints can name those exact IDs on either side of a cut.
+	// Keep only their positions between messages while reading that history.
+	resumeBoundaries []resumeBoundary
+}
+
+type resumeBoundary struct {
+	id     string
+	before int // number of model messages preceding this marker
 }
 
 func (projection *ContextReducer) Append(entries []Entry) error {
@@ -28,11 +73,15 @@ func (projection *ContextReducer) Append(entries []Entry) error {
 			return err
 		}
 		if entry.Type == EntryCompaction {
-			projection.messages, err = projectCheckpointWithSource(projection.messages, entry, func(id string) (session.Message, bool, error) {
-				source, found := projection.users[id]
-				return source, found, nil
-			})
-		} else if redundant == "" {
+			if err := projection.restoreCheckpoint(entry); err != nil {
+				return err
+			}
+			continue
+		}
+		if isResumeStart(entry) && entry.Metadata[RetrySourceEntryIDMetadataKey] != "" {
+			projection.resumeBoundaries = append(projection.resumeBoundaries, resumeBoundary{entry.ID, len(projection.messages)})
+		}
+		if redundant == "" {
 			before := len(projection.messages)
 			projection.messages, err = appendProviderVisible(projection.messages, entry)
 			if err == nil {
@@ -52,6 +101,28 @@ func (projection *ContextReducer) Append(entries []Entry) error {
 			return err
 		}
 	}
+	return nil
+}
+
+func (projection *ContextReducer) restoreCheckpoint(entry Entry) error {
+	next, err := projection.checkpoint(entry, projection.resumeBoundaries)
+	if err != nil {
+		return err
+	}
+	// The new summary replaces the head. Only anchors in the retained tail
+	// can be referenced by a later checkpoint.
+	first := len(projection.messages) - (len(next) - 1)
+	for len(projection.resumeBoundaries) > 0 {
+		marker := projection.resumeBoundaries[0]
+		if marker.before > first || marker.id == entry.FirstKeptEntryID {
+			break
+		}
+		projection.resumeBoundaries = projection.resumeBoundaries[1:]
+	}
+	for i := range projection.resumeBoundaries {
+		projection.resumeBoundaries[i].before += 1 - first
+	}
+	projection.messages = next
 	return nil
 }
 

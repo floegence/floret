@@ -71,8 +71,7 @@ func TestSteeringProjectionForkAndRetry(t *testing.T) {
 	if len(history) != 2 || !matches(history[1]) {
 		t.Fatalf("fork history=%#v", history)
 	}
-	prefix, _ := repo.Path(t.Context(), "thread", accepted.UserMessage.ID)
-	retryPath := RetainAppliedSteering(prefix, path, "turn")
+	retryPath := append(path, Entry{ID: "retry", Type: EntryTurnMarker, TurnStatus: TurnStarted, TurnID: "retry", RunID: "retry-run", Metadata: map[string]string{RetrySourceTurnIDMetadataKey: "turn", RetrySourceEntryIDMetadataKey: accepted.UserMessage.ID}})
 	history, err = BuildContextChecked(retryPath, ContextOptions{})
 	if err != nil {
 		t.Fatal(err)

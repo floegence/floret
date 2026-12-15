@@ -673,16 +673,18 @@ context after retained partial assistant output. It states that output may be
 incomplete and tool results remain authoritative; it makes no unsupported claim
 about background processes. The same projection serves continuation, restart,
 Fork, Retry and compaction. Retrying from an earlier savepoint excludes discarded
-output and its terminal fact. Projection revisions v12-v14 establish rendered
-cache boundaries for interruption context, retained-output shapes and parent-agent
-message attribution. A parent-validated SubAgent `Send` or `Steer` remains a
-canonical `user` message with its original text and a source marker. Provider
-projection adds a non-authorizing parent-agent cue to a detached message copy;
-the user-visible transcript is unchanged. Queues, retries, Forks and compaction
-use the same projection. Matching v13 prefixes retain compatible native history;
-new attribution text resets incompatible provider state. Canonical bytes and
-released checkpoint boundaries remain unchanged. This requires no domain schema
-migration and adds no UI message or second transcript.
+output and its terminal fact. An explicit Resume contributes one model instruction.
+Retry reuses that instruction, including after a failed summary or restart.
+Projection revisions v12-v14 establish rendered cache boundaries for interruption
+context, retained-output shapes and parent-agent message attribution. A
+parent-validated SubAgent `Send` or `Steer` remains a canonical `user` message
+with its original text and a source marker. Provider projection adds a
+non-authorizing parent-agent cue to a detached copy of the message.
+The user-visible transcript is unchanged. Queues, retries, Forks and compaction
+use the same projection. Projection v15 retains compatible native history for
+matching v13 and v14 prefixes and resets it when the projected history changes.
+Canonical bytes and released checkpoint boundaries remain unchanged. This
+requires no domain schema migration and adds no UI message or second transcript.
 
 `ThreadResumer.Resume` starts an explicit conversation continuation from current
 history for an exact stopped Thread/Turn/Run. Use `ThreadRuntimeFacts.CanResume`

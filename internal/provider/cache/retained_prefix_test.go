@@ -96,3 +96,31 @@ func TestParentMessageProjectionRevisionRetainsOnlyUnchangedHistory(t *testing.T
 		})
 	}
 }
+
+func TestResumeProjectionUpgradeKeepsOnlyMatchingPrefixes(t *testing.T) {
+	original := session.Message{Role: session.User, Kind: session.MessageKindTurnResume, EntryID: "resume", Content: "resume"}
+	duplicate := original
+	duplicate.EntryID = "retry"
+	for _, changed := range []bool{false, true} {
+		store := NewMemoryStore()
+		old := lineagePlan("test", "model", "ns", "old")
+		old.ContextProjectionRevision = contextProjectionV14
+		history := []session.Message{original}
+		if changed {
+			history = append(history, duplicate)
+		}
+		if err := ValidateCanonicalLineage(t.Context(), store, "scope", &old, "", nil, nil, nil, history, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordRequest(t.Context(), store, PromptScopeRef{PromptScopeID: "scope", RunID: "previous"}, 1, "test", "model", CachePolicy{}, old); err != nil {
+			t.Fatal(err)
+		}
+		next := lineagePlan("test", "model", "ns", "new")
+		if err := ValidateCanonicalLineage(t.Context(), store, "scope", &next, "", nil, nil, nil, []session.Message{original}, nil); err != nil {
+			t.Fatal(err)
+		}
+		if next.CanonicalLineageReset != changed {
+			t.Fatalf("v14 history changed=%t reset=%t", changed, next.CanonicalLineageReset)
+		}
+	}
+}

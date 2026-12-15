@@ -69,16 +69,7 @@ func TestParentAgentMessageProjectionSurvivesSteeringRetryAndFork(t *testing.T) 
 			}
 			assertParentAgentMessages(t, path)
 
-			missionEnd := -1
-			for index, entry := range path {
-				if entry.ID == accepted.UserMessage.ID {
-					missionEnd = index + 1
-				}
-			}
-			if missionEnd < 0 {
-				t.Fatal("delegated mission is absent from the active path")
-			}
-			retryPath := RetainAppliedSteering(path[:missionEnd], path[missionEnd:], "turn")
+			retryPath := append(path, Entry{ID: "retry", Type: EntryTurnMarker, TurnStatus: TurnStarted, TurnID: "retry", RunID: "retry-run", Metadata: map[string]string{RetrySourceTurnIDMetadataKey: "turn", RetrySourceEntryIDMetadataKey: accepted.UserMessage.ID}})
 			assertParentAgentMessages(t, retryPath)
 
 			fork, err := repo.Fork(t.Context(), ForkOptions{SourceThreadID: "thread", NewThreadID: "fork"})

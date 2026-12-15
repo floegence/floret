@@ -317,7 +317,7 @@ func RetrySourceHasRetryEligibleDurableInput(path []Entry, sourceTurnID, sourceE
 func RetryPathHasRetryEligibleDurableInput(path []Entry) (bool, error) {
 	for index := len(path) - 1; index >= 0; index-- {
 		entry := path[index]
-		if entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] == TurnKindGoalContinuation {
+		if entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && conversationContinuation(entry.Metadata[TurnKindMetadataKey]) {
 			return true, nil
 		}
 		if !isCanonicalUserEntry(entry) {
@@ -336,7 +336,7 @@ func validateRetrySourcePathIndex(path []Entry, index int, sourceTurnID, sourceE
 	if entry.ID != sourceEntryID || strings.TrimSpace(entry.TurnID) != sourceTurnID {
 		return ErrInvalidThreadAuthority
 	}
-	if isCanonicalUserEntry(entry) || entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] == TurnKindGoalContinuation {
+	if isCanonicalUserEntry(entry) || entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && conversationContinuation(entry.Metadata[TurnKindMetadataKey]) {
 		return nil
 	}
 	if retryCheckpointBoundary(path, index, sourceTurnID) {

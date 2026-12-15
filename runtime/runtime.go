@@ -1613,7 +1613,7 @@ func (h *providerHost) ExecuteAcceptedTurn(ctx context.Context, accepted accepte
 	result, runErr := thread.ExecuteAccepted(operationCtx, agentharness.AcceptedTurn{
 		ThreadID: string(accepted.ThreadID), TurnID: string(accepted.TurnID), RunID: string(accepted.RunID),
 		UserEntryID: accepted.UserEntryID, BaseLeafID: accepted.BaseLeafID, Replayed: accepted.Replayed,
-	}, input.Text, agentharness.RunOptions{
+	}, agentharness.RunOptions{
 		PreviousAttemptEpoch: accepted.previousAttemptEpoch,
 		Steering:             h.steering,
 		TurnKind:             string(req.TurnKind),

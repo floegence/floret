@@ -641,10 +641,10 @@ func (t *Thread) resumeWaitingTurn(ctx context.Context, turnID, waitingRunID str
 	}
 	// ThreadRuntime admits the continuation marker before publishing its Run.
 	// Preparation and Stop therefore share the same canonical identity.
-	return t.runAccepted(ctx, "", opts, nil)
+	return t.runAccepted(ctx, opts, false)
 }
 
-func (t *Thread) ExecuteAccepted(ctx context.Context, accepted AcceptedTurn, input string, opts RunOptions) (TurnResult, error) {
+func (t *Thread) ExecuteAccepted(ctx context.Context, accepted AcceptedTurn, opts RunOptions) (TurnResult, error) {
 	if accepted.ThreadID != t.id || strings.TrimSpace(accepted.TurnID) == "" || strings.TrimSpace(accepted.RunID) == "" {
 		return TurnResult{}, sessiontree.ErrAuthorityCorrupt
 	}
@@ -669,16 +669,15 @@ func (t *Thread) ExecuteAccepted(ctx context.Context, accepted AcceptedTurn, inp
 	if opts.TurnKind != canonical.TurnStarted.Metadata[sessiontree.TurnKindMetadataKey] {
 		return TurnResult{}, sessiontree.ErrAuthorityCorrupt
 	}
-	if opts.TurnKind != "" && canonical.TurnStarted.Metadata[sessiontree.RetrySourceEntryIDMetadataKey] == "" {
-		opts.LogicalRequestID = canonical.TurnStarted.RequestKey
-		return t.runAccepted(ctx, "", opts, nil)
+	retry, err := sessiontree.CanonicalTurnRetrySourceForStartedEntry(canonical.TurnStarted)
+	if err != nil {
+		return TurnResult{}, err
 	}
-	if sourceEntryID := strings.TrimSpace(canonical.TurnStarted.Metadata[sessiontree.RetrySourceEntryIDMetadataKey]); sourceEntryID != "" {
-		source, sourceErr := t.harness.options.Repo.Entry(ctx, t.id, sourceEntryID)
-		if sourceErr != nil {
-			return TurnResult{}, sourceErr
+	if retry != nil || opts.TurnKind != "" {
+		if retry == nil {
+			opts.LogicalRequestID = canonical.TurnStarted.RequestKey
 		}
-		return t.runAccepted(ctx, "", opts, &source)
+		return t.runAccepted(ctx, opts, retry != nil)
 	}
 	message := canonical.UserMessage.Message
 	automaticTitleExecution, titleErr := t.startAutomaticTitle(ctx, accepted.TurnID, accepted.RunID, canonical.UserMessage.ID, message)
@@ -688,7 +687,7 @@ func (t *Thread) ExecuteAccepted(ctx context.Context, accepted AcceptedTurn, inp
 		cancelPersist()
 		return result, runErr
 	}
-	result, runErr := t.runAccepted(ctx, input, opts, nil)
+	result, runErr := t.runAccepted(ctx, opts, false)
 	automaticTitleExecution.FinishMain(automaticTitleWorkerMustJoin(result, runErr))
 	return result, runErr
 }
@@ -748,7 +747,32 @@ func automaticTitleWorkerMustJoin(result TurnResult, runErr error) bool {
 	return runErr != nil || result.Status == engine.Cancelled || result.Status == engine.Failed
 }
 
-func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions, retrySource *sessiontree.Entry) (TurnResult, error) {
+// Typed turns need lifecycle facts in addition to model inputs. A current
+// Retry also verifies its complete source. Both reads select the same history.
+func (t *Thread) executionPath(ctx context.Context, complete bool) (sessiontree.ExecutionPath, error) {
+	repo := t.harness.options.Repo
+	if reader, ok := repo.(interface {
+		SupportsReadingPages() bool
+		ReadExecutionPath(context.Context, string) (sessiontree.ExecutionPath, error)
+	}); ok && reader.SupportsReadingPages() && !complete {
+		return reader.ReadExecutionPath(ctx, t.id)
+	}
+	entries, err := repo.Path(ctx, t.id, "")
+	if err != nil {
+		return sessiontree.ExecutionPath{}, err
+	}
+	projection, err := sessiontree.BuildProviderContext(entries)
+	if err != nil {
+		return sessiontree.ExecutionPath{}, err
+	}
+	snapshot, err := t.harness.threadDetailContext(entries, threadDetailRetainedFrom(entries), threadDetailActivityContext{}, time.Time{})
+	if err != nil {
+		return sessiontree.ExecutionPath{}, errors.Join(sessiontree.ErrExecutionContextSnapshot, err)
+	}
+	return sessiontree.ExecutionPath{Preparation: projection.Entries, Messages: projection.Messages(), Sources: len(entries), Context: snapshot}, nil
+}
+
+func (t *Thread) runAccepted(ctx context.Context, opts RunOptions, retry bool) (TurnResult, error) {
 	turnID := opts.TurnID
 	runID := strings.TrimSpace(opts.RunID)
 	if runID == "" {
@@ -778,65 +802,27 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 		defer cancelPersist()
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "provider_state_load_error", engine.FailureOriginStorage)
 	}
-	var activePath []sessiontree.Entry
-	var history []session.Message
-	var canonicalContext ThreadContextSnapshot
-	reader, indexed := t.harness.options.Repo.(interface {
-		SupportsReadingPages() bool
-		ReadExecutionPath(context.Context, string) (sessiontree.ExecutionPath, error)
-	})
 	preparedAt := time.Now()
-	var sources int
-	failureCode := "snapshot_error"
-	if indexed && reader.SupportsReadingPages() && retrySource == nil && opts.TurnKind == "" {
-		var path sessiontree.ExecutionPath
-		path, err = reader.ReadExecutionPath(ctx, t.id)
-		if errors.Is(err, sessiontree.ErrExecutionContextSnapshot) {
-			failureCode = "context_snapshot_error"
-		}
-		activePath, canonicalContext, history = path.Preparation, path.Context, path.Messages
-		sources = path.Sources
-	} else {
-		activePath, err = t.harness.options.Repo.Path(ctx, t.id, "")
-		sources = len(activePath)
-		if err == nil {
-			history, err = sessiontree.BuildContextChecked(activePath, sessiontree.ContextOptions{})
-		}
-		if err == nil {
-			canonicalContext, err = t.harness.threadDetailContext(activePath, threadDetailRetainedFrom(activePath), threadDetailActivityContext{}, time.Time{})
-			failureCode = "context_snapshot_error"
-		}
-	}
+	path, err := t.executionPath(ctx, retry || opts.TurnKind != "")
 	if err != nil {
 		persistCtx, cancelPersist := turnFinalizationContext(ctx)
 		defer cancelPersist()
+		failureCode := "snapshot_error"
+		if errors.Is(err, sessiontree.ErrExecutionContextSnapshot) {
+			failureCode = "context_snapshot_error"
+		}
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, failureCode, engine.FailureOriginStorage)
 	}
-	slog.DebugContext(ctx, "floret execution history prepared", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "compatibility_ms", stateStarted.Sub(lookupStarted).Milliseconds(), "provider_state_ms", preparedAt.Sub(stateStarted).Milliseconds(), "history_ms", time.Since(preparedAt).Milliseconds(), "entry_count", sources, "message_count", len(history))
-	historyPath := activePath
-	if retrySource != nil {
-		historyPath, err = t.harness.options.Repo.Path(ctx, t.id, retrySource.ID)
-		if err != nil {
-			persistCtx, cancelPersist := turnFinalizationContext(ctx)
-			defer cancelPersist()
-			return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "retry_source_path_error", engine.FailureOriginStorage)
-		}
-		historyPath = sessiontree.RetainAppliedSteering(historyPath, activePath, retrySource.TurnID)
-		history, err = sessiontree.BuildContextChecked(historyPath, sessiontree.ContextOptions{})
-		if err != nil {
-			persistCtx, cancelPersist := turnFinalizationContext(ctx)
-			defer cancelPersist()
-			return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "context_projection_error", engine.FailureOriginStorage)
-		}
-	}
+	preparation, canonicalContext, history := path.Preparation, path.Context, path.Messages
+	slog.DebugContext(ctx, "floret execution history prepared", "thread_id", t.id, "turn_id", turnID, "run_id", runID, "compatibility_ms", stateStarted.Sub(lookupStarted).Milliseconds(), "provider_state_ms", preparedAt.Sub(stateStarted).Milliseconds(), "history_ms", time.Since(preparedAt).Milliseconds(), "entry_count", path.Sources, "message_count", len(history))
 	engineOptions := t.harness.engineOptions()
 	engineOptions.RunID = runID
-	for _, entry := range historyPath {
+	for _, entry := range preparation {
 		if entry.Type == sessiontree.EntryMessageRevision {
 			engineOptions.MessageRevisionID = entry.ID
 		}
 	}
-	if retrySource != nil && len(history) > 0 {
+	if retry && len(history) > 0 {
 		// A durable save point may follow non-message context observations.
 		// The provider prefix boundary is the final projected message at that
 		// checked journal checkpoint, not the observation entry itself.
@@ -912,7 +898,7 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 	goalsInstalled := (t.harness.options.GoalsEnabled || opts.TurnKind == sessiontree.TurnKindGoalContinuation) && opts.TurnKind != sessiontree.TurnKindContextCompaction
 	if goalsInstalled {
 		projection.requireActiveGoal = opts.TurnKind == sessiontree.TurnKindGoalContinuation
-		projection.goalWorkStarted = goalWorkStarted(historyPath, preparationTurnIDForRun(turnID, retrySource))
+		projection.goalWorkStarted = goalWorkStarted(preparation, turnID)
 		stopHook = projection.installGoals(&engineOptions, stopHook)
 	} else if opts.TurnKind == sessiontree.TurnKindContextCompaction && t.harness.options.GoalsEnabled {
 		engineOptions.ToolSurfaceProvider = projection.goalSurface(engineOptions.ToolSurfaceProvider, t.harness.options.Tools, goalTool(projection))
@@ -944,8 +930,7 @@ func (t *Thread) runAccepted(ctx context.Context, input string, opts RunOptions,
 		SupplementalContext:  engine.CloneTurnSupplementalContext(opts.SupplementalContext),
 	}
 	var result engine.Result
-	preparationTurnID := preparationTurnIDForRun(turnID, retrySource)
-	if opts.TurnKind == sessiontree.TurnKindContextCompaction || opts.TurnKind == sessiontree.TurnKindGoalContinuation && !goalCompactionPrepared(historyPath, preparationTurnID) {
+	if opts.TurnKind == sessiontree.TurnKindContextCompaction || opts.TurnKind == sessiontree.TurnKindGoalContinuation && !goalCompactionPrepared(preparation, turnID) {
 		compact := eng.CompactContext(ctx, runInput, engine.ManualCompactionRequest{RequestID: opts.LogicalRequestID, Source: "thread_runtime"})
 		result = engine.Result{Status: compact.Status, Err: compact.Err, Metrics: compact.Metrics, Messages: compact.Messages, ProviderState: compact.ProviderState, ProviderStateFresh: compact.ProviderState != nil}
 		result.FailureOrigin = compact.FailureOrigin
@@ -1892,14 +1877,14 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	if err != nil {
 		return compaction.Result{}, nil, engine.WithFailureOrigin(err, engine.FailureOriginStorage)
 	}
-	canonical, err := sessiontree.BuildCompactionContext(path)
+	canonical, err := sessiontree.BuildProviderContext(path)
 	if err != nil {
 		return compaction.Result{}, nil, err
 	}
-	if !reflect.DeepEqual(canonical.History, req.History) {
+	if !reflect.DeepEqual(canonical.Messages(), req.History) {
 		return compaction.Result{}, nil, errors.New("active context differs from canonical provider projection")
 	}
-	previous := canonical.Previous
+	previous := canonical.PreviousCompaction()
 	if strings.TrimSpace(previous.CompactionID) != strings.TrimSpace(req.PreviousCompactionID) ||
 		previous.CompactionGeneration != req.PreviousGeneration ||
 		strings.TrimSpace(previous.CompactionWindowID) != strings.TrimSpace(req.PreviousWindowID) ||
@@ -2589,13 +2574,6 @@ func goalCompactionPrepared(path []sessiontree.Entry, turnID string) bool {
 		}
 	}
 	return false
-}
-
-func preparationTurnIDForRun(turnID string, source *sessiontree.Entry) string {
-	if source != nil {
-		return source.TurnID
-	}
-	return turnID
 }
 
 func goalWorkStarted(path []sessiontree.Entry, turnID string) bool {

@@ -2253,11 +2253,8 @@ func BuildContext(path []Entry, opts ContextOptions) []session.Message {
 }
 
 func BuildContextChecked(path []Entry, opts ContextOptions) ([]session.Message, error) {
-	contextPath, err := retryProjectedContextPath(path)
-	if err != nil {
-		return nil, err
-	}
-	return buildContextMessages(contextPath)
+	projection, err := BuildProviderContext(path)
+	return projection.Messages(), err
 }
 
 func BuildContextProjection(path []Entry, opts ContextProjectionOptions) ContextProjection {
@@ -2269,15 +2266,11 @@ func BuildContextProjectionChecked(path []Entry, opts ContextProjectionOptions) 
 	if opts.Purpose == "" {
 		opts.Purpose = ProjectionProviderRequest
 	}
-	contextPath, err := retryProjectedContextPath(path)
+	projection, err := BuildProviderContext(path)
 	if err != nil {
 		return ContextProjection{}, err
 	}
-	messages, err := buildContextMessages(contextPath)
-	if err != nil {
-		return ContextProjection{}, err
-	}
-	return ContextProjection{Messages: messages, Segments: projectedSegments(contextPath, messages, opts.Purpose)}, nil
+	return ContextProjection{Messages: projection.Messages(), Segments: projectedSegments(projection.Entries, projection.Messages(), opts.Purpose)}, nil
 }
 
 func retryProjectedContextPath(path []Entry) ([]Entry, error) {
@@ -2310,9 +2303,15 @@ func retryProjectedContextPath(path []Entry) ([]Entry, error) {
 				if source.projectedLength <= 0 || source.projectedLength > len(projected) || projected[source.projectedLength-1].ID != retrySource.EntryID {
 					return nil, ErrAuthorityCorrupt
 				}
-				retained := retainedAppliedSteering(projected[:source.projectedLength], projected[source.projectedLength:], retrySource.TurnID)
-				clear(projected[source.projectedLength:])
-				projected = append(projected[:source.projectedLength], retained...)
+				projected, err = selectRetryHistory(projected, source.projectedLength, retrySource.TurnID)
+				if err != nil {
+					return nil, err
+				}
+				// A retained fact can itself be a released savepoint parent.
+				for i := source.projectedLength; i < len(projected); i++ {
+					id := projected[i].ID
+					positions[id] = contextPosition{pathIndex: positions[id].pathIndex, projectedLength: i + 1}
+				}
 			}
 		}
 		projected = append(projected, entry)
@@ -2321,132 +2320,167 @@ func retryProjectedContextPath(path []Entry) ([]Entry, error) {
 	return projected, nil
 }
 
-func buildContextMessages(path []Entry) ([]session.Message, error) {
-	var projection ContextReducer
-	if err := projection.Append(path); err != nil {
-		return nil, err
+// Keep a chronological subsequence. An applied correction can have its request
+// before the checkpoint and its resolution after it. The reducer validates the
+// pair at the application point, including requests already in the prefix.
+func selectRetryHistory(projected []Entry, prefix int, turnID string) ([]Entry, error) {
+	suffix := projected[prefix:]
+	applied := make(map[string]bool)
+	for _, entry := range suffix {
+		if entry.Type == EntrySteeringApplied && entry.TurnID == turnID {
+			resolution, err := DecodeSteeringResolution(entry)
+			if err != nil {
+				return nil, err
+			}
+			applied[resolution.SteeringID] = true
+		}
 	}
-	return projection.Messages(), nil
+	kept := projected[:prefix]
+	for _, entry := range suffix {
+		switch entry.Type {
+		case EntryParentEvent:
+			// Parent event receipts belong to the thread across attempts.
+		case EntrySteeringRequested:
+			if !applied[entry.ID] {
+				continue
+			}
+		case EntryModelContext, EntryParentEventsAdmitted, EntrySteeringApplied:
+			if entry.TurnID != turnID {
+				continue
+			}
+		default:
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	clear(projected[len(kept):])
+	return kept, nil
 }
 
 // projectCheckpoint resolves message identities, including derived messages,
 // rather than guessing from physical journal adjacency.
 func projectCheckpoint(history []session.Message, entry Entry, path []Entry) ([]session.Message, error) {
-	return projectCheckpointWithSource(history, entry, func(id string) (session.Message, bool, error) {
-		source, err := ProjectProviderEntries(path)
-		if err != nil {
-			return session.Message{}, false, err
-		}
-		for _, message := range source {
-			if message.EntryID == id && message.Role == session.User {
-				return message, true, nil
+	return projectCheckpointWithSource(history, entry, nil, func(id string) (session.Message, error) {
+		for _, message := range history {
+			if message.EntryID == id {
+				return message, nil
 			}
 		}
-		return session.Message{}, false, nil
+		source, err := ProjectProviderEntries(path)
+		if err != nil {
+			return session.Message{}, err
+		}
+		for _, message := range source {
+			if message.EntryID == id {
+				return message, nil
+			}
+		}
+		return session.Message{}, ErrAuthorityCorrupt
 	})
 }
 
-func projectCheckpointWithSource(history []session.Message, entry Entry, userSource func(string) (session.Message, bool, error)) ([]session.Message, error) {
-	eligible := make([]session.Message, 0, len(history))
-	for _, message := range history {
-		if message.Kind != session.MessageKindCompactionSummary && message.Role != "" {
-			eligible = append(eligible, message)
-		}
+// checkpointSplit returns the number of visible messages covered by the head.
+// Both IDs must describe the same cut, including at released projection changes.
+func checkpointSplit(history []session.Message, entry Entry, boundaries []resumeBoundary) (int, error) {
+	cut, first := -1, -1
+	if entry.FirstKeptEntryID == "" {
+		first = len(history)
 	}
-	cut, first := -1, len(eligible)
-	for i, message := range eligible {
+	for i, message := range history {
+		if message.Kind == session.MessageKindCompactionSummary || message.Role == "" {
+			continue
+		}
 		if message.EntryID == entry.CompactedThroughEntryID {
 			if cut >= 0 {
-				return nil, fmt.Errorf("%w: duplicate cut", ErrAuthorityCorrupt)
+				return 0, fmt.Errorf("%w: duplicate cut", ErrAuthorityCorrupt)
 			}
-			cut = i
+			cut = i + 1
 		}
 		if entry.FirstKeptEntryID != "" && message.EntryID == entry.FirstKeptEntryID {
-			if first != len(eligible) {
-				return nil, fmt.Errorf("%w: duplicate first kept", ErrAuthorityCorrupt)
+			if first >= 0 {
+				return 0, fmt.Errorf("%w: duplicate first kept", ErrAuthorityCorrupt)
 			}
 			first = i
 		}
 	}
-	missingFirst := entry.FirstKeptEntryID != "" && first == len(eligible)
-	// Released checkpoints predate derived interruption facts. Their exact cut
-	// and first-kept sources remain authoritative; retain only newly projected
-	// terminal facts in that gap instead of rewriting historical checkpoints.
-	if cut >= 0 && first > cut+1 {
-		derivedOnly := true
-		for _, message := range eligible[cut+1 : first] {
-			if message.Kind != session.MessageKindTurnInterruption {
-				derivedOnly = false
-				break
+	// Consecutive retired instructions occupy the same position today. A
+	// released boundary naming one must respect the original adjacent IDs.
+	for i, marker := range boundaries {
+		at := marker.before
+		if marker.id == entry.CompactedThroughEntryID {
+			next := ""
+			if i+1 < len(boundaries) && boundaries[i+1].before == marker.before {
+				next = boundaries[i+1].id
+			} else if at < len(history) {
+				next = history[at].EntryID
 			}
+			if next != entry.FirstKeptEntryID {
+				return 0, ErrAuthorityCorrupt
+			}
+			return at, nil
 		}
-		if derivedOnly {
-			first = cut + 1
+		if marker.id == entry.FirstKeptEntryID && cut == at && (i == 0 || boundaries[i-1].before != marker.before) {
+			return cut, nil
 		}
 	}
-	if cut < 0 || missingFirst || first != cut+1 {
-		return nil, fmt.Errorf("%w: compaction %q has missing or conflicting canonical boundaries", ErrAuthorityCorrupt, entry.ID)
+	if cut < 0 || first < cut || first > len(history) || entry.CompactedThroughEntryID == entry.FirstKeptEntryID {
+		return 0, fmt.Errorf("%w: compaction %q has missing or conflicting canonical boundaries", ErrAuthorityCorrupt, entry.ID)
 	}
-	var baseline *session.ModelContextSnapshot
-	for _, message := range history {
-		if message.ModelContextSnapshot != nil {
-			baseline = session.CloneModelContext(message.ModelContextSnapshot)
-		}
-		if message.EntryID == entry.CompactedThroughEntryID {
-			break
+	// Older checkpoints predate derived interruption facts. Keep those facts
+	// in the tail while rejecting any gap containing other model messages.
+	for _, message := range history[cut:first] {
+		if message.Kind != session.MessageKindTurnInterruption {
+			return 0, fmt.Errorf("%w: compaction %q skips a canonical message", ErrAuthorityCorrupt, entry.ID)
 		}
 	}
-	goal := session.CurrentGoalContext(eligible[:cut+1])
-	if len(eligible) == 1 {
-		goal = session.CurrentGoalContext(history)
-	}
-	if !reflect.DeepEqual(baseline, entry.ModelContextBaseline) || goal != entry.GoalContextBaseline {
-		return nil, fmt.Errorf("%w: compaction %q has inconsistent context baseline", ErrAuthorityCorrupt, entry.ID)
-	}
-	tail := session.CloneMessages(eligible[first:])
-	var kept []session.Message
-	seen := map[string]bool{}
-	for _, id := range entry.KeptUserEntryIDs {
-		if seen[id] {
-			return nil, fmt.Errorf("%w: duplicate retained user", ErrAuthorityCorrupt)
-		}
-		seen[id] = true
-		found := false
-		for i, message := range eligible {
-			if message.EntryID != id {
-				continue
-			}
-			if message.Role != session.User {
-				return nil, fmt.Errorf("%w: retained user has invalid role", ErrAuthorityCorrupt)
-			}
-			found = true
-			if i < first {
-				kept = append(kept, session.CloneMessage(message))
-			}
-		}
-		if !found {
-			source, ok, sourceErr := userSource(id)
-			if sourceErr != nil {
-				return nil, sourceErr
-			}
-			if ok {
-				kept = append(kept, session.CloneMessage(source))
-				found = true
-			}
-		}
-		if !found {
-			return nil, fmt.Errorf("%w: compaction %q retained user %q is missing", ErrAuthorityCorrupt, entry.ID, id)
-		}
-	}
-	return checkpointContextMessages(entry, kept, tail)
+	return cut, nil
 }
 
-func checkpointContextMessages(entry Entry, kept, tail []session.Message) ([]session.Message, error) {
+func projectCheckpointWithSource(history []session.Message, entry Entry, boundaries []resumeBoundary, userSource func(string) (session.Message, error)) ([]session.Message, error) {
+	first, err := checkpointSplit(history, entry, boundaries)
+	if err != nil {
+		return nil, err
+	}
+	head := history[:first]
+	var baseline *session.ModelContextSnapshot
+	for _, message := range head {
+		if message.ModelContextSnapshot != nil {
+			baseline = message.ModelContextSnapshot
+		}
+	}
+	// The generator carries the prior Goal baseline when compacting the
+	// entire context. A partial cut uses the new head after the summary.
+	if entry.FirstKeptEntryID != "" && len(head) > 0 && head[0].Kind == session.MessageKindCompactionSummary {
+		head = head[1:]
+	}
+	if !reflect.DeepEqual(baseline, entry.ModelContextBaseline) || session.CurrentGoalContext(head) != entry.GoalContextBaseline {
+		return nil, fmt.Errorf("%w: compaction %q has inconsistent context baseline", ErrAuthorityCorrupt, entry.ID)
+	}
+	return checkpointContextMessages(entry, history[first:], userSource)
+}
+
+func checkpointContextMessages(entry Entry, tail []session.Message, userSource func(string) (session.Message, error)) ([]session.Message, error) {
 	if err := session.ValidateToolHistory(tail); err != nil {
 		return nil, fmt.Errorf("%w: compaction %q retained history: %v", ErrAuthorityCorrupt, entry.ID, err)
 	}
 	if entry.Summary == "" {
 		return nil, fmt.Errorf("%w: compaction %q has an empty summary", ErrAuthorityCorrupt, entry.ID)
+	}
+	kept := make([]session.Message, 0, len(entry.KeptUserEntryIDs))
+	seen := make(map[string]bool, len(entry.KeptUserEntryIDs))
+	for _, id := range entry.KeptUserEntryIDs {
+		if seen[id] {
+			return nil, fmt.Errorf("%w: duplicate retained user", ErrAuthorityCorrupt)
+		}
+		seen[id] = true
+		message, err := userSource(id)
+		if err != nil {
+			return nil, err
+		}
+		if message.EntryID != id || message.Role != session.User {
+			return nil, fmt.Errorf("%w: compaction %q retained user %q is missing or invalid", ErrAuthorityCorrupt, entry.ID, id)
+		}
+		kept = append(kept, message)
 	}
 	summary := compaction.BuildCheckpointMessage(entry.Summary, kept, tail)
 	summary.EntryID, summary.ParentEntryID = entry.ID, entry.ParentID
@@ -2548,6 +2582,10 @@ func decodeInteractionResolution(entry Entry) (interactionResolutionProjection, 
 	return resolution, nil
 }
 
+func isResumeStart(entry Entry) bool {
+	return entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] == TurnKindResume
+}
+
 func appendProviderVisible(messages []session.Message, entry Entry) ([]session.Message, error) {
 	switch entry.Type {
 	case EntryReferenceHistory:
@@ -2557,7 +2595,9 @@ func appendProviderVisible(messages []session.Message, entry Entry) ([]session.M
 		}
 		messages = append(messages, message)
 	case EntryTurnMarker:
-		if entry.TurnStatus == TurnStarted && entry.Metadata[TurnKindMetadataKey] == TurnKindResume {
+		// A Retry inherits the source turn kind for execution. Only an explicit
+		// Resume admits a new instruction, already present at a retry boundary.
+		if isResumeStart(entry) && entry.Metadata[RetrySourceEntryIDMetadataKey] == "" {
 			messages = append(messages, session.Message{Role: session.User, Kind: session.MessageKindTurnResume, Content: `{"type":"turn_resume","message":"The user explicitly resumed the stopped task. Continue from the recorded history and confirmed tool results. Do not assume partial output is complete or replay uncertain effects."}`, EntryID: entry.ID, ParentEntryID: entry.ParentID})
 		}
 		if entry.TurnStatus == TurnAborted {

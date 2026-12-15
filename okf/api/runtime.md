@@ -286,9 +286,12 @@ This requires no domain schema migration and adds no UI message or second transc
 Projection v13 distinguishes both released v12 retained-output shapes by the
 complete frozen history prefix. An exact match retains compatible provider
 state; only an exact pre-range projection match permits resetting native state.
-Projection v14 accepts an exact v13 history prefix or resets incompatible native
-state when parent attribution changes the rendered history. No journal or request
-is rewritten.
+Projection v15 emits one model instruction for each explicit Resume. A Retry
+inherits its turn kind and selects the original instruction. Exact v13 and v14
+prefixes retain native state. A changed prefix starts a new render lineage.
+Released checkpoints can name a Resume retry marker at a cut. The reader
+validates its position on the selected path without emitting a second instruction
+or rewriting the journal.
 
 ## Queued message controls
 
@@ -427,6 +430,16 @@ New retries name the savepoint marker, not its parent, which may belong to a
 different turn. Released same-turn parent references remain readable. Logical
 format 19 fences older writers; this upgrade does not rewrite existing retries.
 Retry reports admission errors before publishing an active execution.
+
+[Provider context](../../internal/sessiontree/context_reducer.go) selects one
+chronological path for execution, compaction and installation. An applied
+correction retains its request even when the savepoint lies between request
+and application. Superseded output and checkpoints stay outside the selection.
+The [indexed reader](../../internal/sessiontree/execution_path.go) applies the
+same selection across the retained tail and newer entries. A Retry that reaches
+outside this window or supersedes its checkpoint requires the complete model
+path. [Resume and Retry coverage](../../runtime/thread_resume_retry_test.go)
+checks the summary and business requests, restart and Fork.
 
 Queue operations append thread-level facts. Canonical turn readers verify their
 ancestry while permitting those facts between entries of a waiting turn. An
