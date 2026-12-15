@@ -1,15 +1,5 @@
 {
-  "checked_at": "2026-11-10",
-  "provider_sources": {
-    "google": {
-      "sha256": "0e9a324d88b32ad6e14075997b9f1a0f71e367be0bebfb25b8404701ca03bd1f",
-      "source": "https://models.dev/api.json"
-    },
-    "openai": {
-      "sha256": "0e9a324d88b32ad6e14075997b9f1a0f71e367be0bebfb25b8404701ca03bd1f",
-      "source": "https://models.dev/api.json"
-    }
-  },
+  "checked_at": "2026-12-15",
   "providers": {
     "anthropic": [
       {
@@ -31,7 +21,7 @@
           "default_level": "high",
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -69,7 +59,7 @@
           "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -106,7 +96,7 @@
           "default_level": "high",
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -143,7 +133,7 @@
           "default_level": "medium",
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -179,7 +169,7 @@
         "reasoning": {
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -213,9 +203,10 @@
         "max_tokens": 128000,
         "name": "Claude Opus 5",
         "reasoning": {
+          "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -252,7 +243,7 @@
           "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -288,7 +279,7 @@
         "reasoning": {
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -322,9 +313,10 @@
         "max_tokens": 128000,
         "name": "Claude Opus 4.8",
         "reasoning": {
+          "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -358,9 +350,10 @@
         "max_tokens": 128000,
         "name": "Claude Opus 4.7",
         "reasoning": {
+          "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -401,7 +394,7 @@
           "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -441,7 +434,7 @@
           "disable_supported": true,
           "fixture": "anthropic_output_config_effort",
           "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -456,84 +449,6 @@
           "wire_shape": "anthropic_output_config_effort"
         },
         "release_date": "2026-02-04",
-        "status": ""
-      },
-      {
-        "context_window": 200000,
-        "cost": {
-          "cache_read_per_mtok": 0.5,
-          "cache_write_per_mtok": 6.25,
-          "input_per_mtok": 5,
-          "output_per_mtok": 25
-        },
-        "id": "claude-opus-4-5-20251101",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 64000,
-        "name": "Claude Opus 4.5",
-        "reasoning": {
-          "budget": {
-            "min_tokens": 1024
-          },
-          "budget_shape": "anthropic_thinking_budget_tokens",
-          "disable_supported": true,
-          "fixture": "anthropic_output_config_effort",
-          "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://platform.claude.com/docs/en/models/overview",
-            "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
-            "https://platform.claude.com/docs/en/build-with-claude/effort"
-          ],
-          "supported_levels": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "wire_shape": "anthropic_output_config_effort"
-        },
-        "release_date": "2025-11-24",
-        "status": ""
-      },
-      {
-        "context_window": 200000,
-        "cost": {
-          "cache_read_per_mtok": 0.5,
-          "cache_write_per_mtok": 6.25,
-          "input_per_mtok": 5,
-          "output_per_mtok": 25
-        },
-        "id": "claude-opus-4-5",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 64000,
-        "name": "Claude Opus 4.5 (latest)",
-        "reasoning": {
-          "budget": {
-            "min_tokens": 1024
-          },
-          "budget_shape": "anthropic_thinking_budget_tokens",
-          "disable_supported": true,
-          "fixture": "anthropic_output_config_effort",
-          "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://platform.claude.com/docs/en/models/overview",
-            "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
-            "https://platform.claude.com/docs/en/build-with-claude/effort"
-          ],
-          "supported_levels": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "wire_shape": "anthropic_output_config_effort"
-        },
-        "release_date": "2025-11-24",
         "status": ""
       },
       {
@@ -558,8 +473,8 @@
           "budget_shape": "anthropic_thinking_budget_tokens",
           "disable_supported": true,
           "fixture": "anthropic_thinking_budget_tokens",
-          "kind": "budget",
-          "source_checked_at": "2026-11-10",
+          "kind": "toggle_budget",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -592,8 +507,8 @@
           "budget_shape": "anthropic_thinking_budget_tokens",
           "disable_supported": true,
           "fixture": "anthropic_thinking_budget_tokens",
-          "kind": "budget",
-          "source_checked_at": "2026-11-10",
+          "kind": "toggle_budget",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.claude.com/docs/en/models/overview",
             "https://platform.claude.com/docs/en/build-with-claude/adaptive-thinking",
@@ -606,6 +521,78 @@
       }
     ],
     "chatglm": [
+      {
+        "context_window": 1000000,
+        "cost": {
+          "cache_read_per_mtok": 0.26,
+          "cache_write_per_mtok": 0,
+          "input_per_mtok": 1.4,
+          "output_per_mtok": 4.4
+        },
+        "id": "glm-5.4",
+        "input": [
+          "text",
+          "image"
+        ],
+        "max_tokens": 131072,
+        "name": "GLM-5.4",
+        "reasoning": {
+          "default_level": "max",
+          "fixture": "glm_reasoning_effort",
+          "kind": "effort",
+          "source_checked_at": "2026-12-15",
+          "source_urls": [
+            "https://docs.z.ai/guides/overview/migrate-to-glm-new",
+            "https://docs.z.ai/guides/capabilities/thinking-mode",
+            "https://docs.z.ai/guides/vlm/glm-5.3-flash",
+            "https://docs.z.ai/guides/vlm/glm-4.6v"
+          ],
+          "supported_levels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "wire_shape": "glm_reasoning_effort"
+        },
+        "release_date": "2026-11-23",
+        "status": ""
+      },
+      {
+        "context_window": 1000000,
+        "cost": {
+          "cache_read_per_mtok": 0.075,
+          "cache_write_per_mtok": 0,
+          "input_per_mtok": 0.37,
+          "output_per_mtok": 1.25
+        },
+        "id": "glm-5.3-flashx-legal",
+        "input": [
+          "text",
+          "image"
+        ],
+        "max_tokens": 131072,
+        "name": "GLM-5.3-FlashX-Legal",
+        "reasoning": {
+          "default_level": "max",
+          "fixture": "glm_reasoning_effort",
+          "kind": "effort",
+          "source_checked_at": "2026-12-15",
+          "source_urls": [
+            "https://docs.z.ai/guides/overview/migrate-to-glm-new",
+            "https://docs.z.ai/guides/capabilities/thinking-mode",
+            "https://docs.z.ai/guides/vlm/glm-5.3-flash",
+            "https://docs.z.ai/guides/vlm/glm-4.6v"
+          ],
+          "supported_levels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "wire_shape": "glm_reasoning_effort"
+        },
+        "release_date": "2026-11-02",
+        "status": ""
+      },
       {
         "context_window": 1000000,
         "cost": {
@@ -625,7 +612,7 @@
           "default_level": "max",
           "fixture": "glm_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -661,7 +648,7 @@
           "default_level": "max",
           "fixture": "glm_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -696,7 +683,7 @@
           "default_level": "max",
           "fixture": "glm_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -732,7 +719,7 @@
           "disable_supported": true,
           "fixture": "glm_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -745,11 +732,11 @@
           ],
           "wire_shape": "glm_reasoning_effort"
         },
-        "release_date": "2026-06-13",
+        "release_date": "2026-06-16",
         "status": ""
       },
       {
-        "context_window": 200000,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.26,
           "cache_write_per_mtok": 0,
@@ -766,7 +753,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -782,7 +769,7 @@
         "status": ""
       },
       {
-        "context_window": 200000,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.24,
           "cache_write_per_mtok": 0,
@@ -800,7 +787,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -812,11 +799,11 @@
           ],
           "wire_shape": "glm_thinking_type"
         },
-        "release_date": "2026-04-01",
+        "release_date": "2026-04-02",
         "status": ""
       },
       {
-        "context_window": 200000,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.24,
           "cache_write_per_mtok": 0,
@@ -833,7 +820,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -845,11 +832,11 @@
           ],
           "wire_shape": "glm_thinking_type"
         },
-        "release_date": "2026-03-16",
+        "release_date": "2026-03-15",
         "status": ""
       },
       {
-        "context_window": 204800,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.2,
           "cache_write_per_mtok": 0,
@@ -866,7 +853,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -882,7 +869,7 @@
         "status": ""
       },
       {
-        "context_window": 200000,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.01,
           "cache_write_per_mtok": 0,
@@ -899,7 +886,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -915,7 +902,7 @@
         "status": ""
       },
       {
-        "context_window": 200000,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0,
           "cache_write_per_mtok": 0,
@@ -932,7 +919,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -948,7 +935,7 @@
         "status": ""
       },
       {
-        "context_window": 204800,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.11,
           "cache_write_per_mtok": 0,
@@ -965,7 +952,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -981,7 +968,7 @@
         "status": ""
       },
       {
-        "context_window": 128000,
+        "context_window": 131072,
         "cost": {
           "cache_read_per_mtok": 0,
           "cache_write_per_mtok": 0,
@@ -999,7 +986,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1015,7 +1002,7 @@
         "status": ""
       },
       {
-        "context_window": 128000,
+        "context_window": 131072,
         "cost": {
           "cache_read_per_mtok": 0.05,
           "cache_write_per_mtok": 0,
@@ -1033,7 +1020,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1049,7 +1036,7 @@
         "status": ""
       },
       {
-        "context_window": 204800,
+        "context_window": 202752,
         "cost": {
           "cache_read_per_mtok": 0.11,
           "cache_write_per_mtok": 0,
@@ -1066,7 +1053,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1100,7 +1087,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1133,7 +1120,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1166,7 +1153,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1199,7 +1186,7 @@
           "disable_supported": true,
           "fixture": "glm_thinking_type",
           "kind": "toggle",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.z.ai/guides/overview/migrate-to-glm-new",
             "https://docs.z.ai/guides/capabilities/thinking-mode",
@@ -1213,9 +1200,65 @@
         },
         "release_date": "2025-07-28",
         "status": ""
+      },
+      {
+        "context_window": 128000,
+        "cost": {
+          "input_per_mtok": 0.1,
+          "output_per_mtok": 0.1
+        },
+        "id": "glm-4-32b-0414-128k",
+        "input": [
+          "text"
+        ],
+        "max_tokens": 16384,
+        "name": "GLM-4-32B-0414-128K",
+        "reasoning": {},
+        "release_date": "2025-04-14",
+        "status": ""
       }
     ],
     "deepseek": [
+      {
+        "context_window": 1048576,
+        "cost": {
+          "cache_read_per_mtok": 0.003,
+          "input_per_mtok": 0.15,
+          "output_per_mtok": 0.6
+        },
+        "id": "deepseek-flash",
+        "input": [
+          "text",
+          "image"
+        ],
+        "max_tokens": 393216,
+        "name": "DeepSeek V4.1 Flash 1214",
+        "reasoning": {
+          "default_level": "high",
+          "disable_supported": true,
+          "fixture": "deepseek_responses_reasoning_effort",
+          "history_replay_requirements": [
+            "reasoning.content"
+          ],
+          "kind": "effort",
+          "source_checked_at": "2026-12-15",
+          "source_urls": [
+            "https://api-docs.deepseek.com/guides/responses_api/",
+            "https://api-docs.deepseek.com/guides/thinking_mode",
+            "https://api-docs.deepseek.com/quick_start/pricing",
+            "https://api-docs.deepseek.com/updates/",
+            "https://api-docs.deepseek.com/guides/search/"
+          ],
+          "supported_levels": [
+            "low",
+            "high",
+            "max"
+          ],
+          "wire_shape": "deepseek_responses_reasoning_effort"
+        },
+        "release_date": "2026-12-14",
+        "status": ""
+      },
       {
         "context_window": 1048576,
         "cost": {
@@ -1238,7 +1281,7 @@
             "reasoning.content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://api-docs.deepseek.com/guides/responses_api/",
             "https://api-docs.deepseek.com/guides/thinking_mode",
@@ -1253,7 +1296,7 @@
           ],
           "wire_shape": "deepseek_responses_reasoning_effort"
         },
-        "release_date": "2026-10-17",
+        "release_date": "2026-12-14",
         "status": ""
       },
       {
@@ -1278,7 +1321,7 @@
             "reasoning.content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://api-docs.deepseek.com/guides/responses_api/",
             "https://api-docs.deepseek.com/guides/thinking_mode",
@@ -1293,47 +1336,7 @@
           ],
           "wire_shape": "deepseek_responses_reasoning_effort"
         },
-        "release_date": "2026-10-17",
-        "status": ""
-      },
-      {
-        "context_window": 1048576,
-        "cost": {
-          "cache_read_per_mtok": 0.003,
-          "input_per_mtok": 0.15,
-          "output_per_mtok": 0.6
-        },
-        "id": "deepseek-flash",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 393216,
-        "name": "DeepSeek V4.1 Flash (1017)",
-        "reasoning": {
-          "default_level": "high",
-          "disable_supported": true,
-          "fixture": "deepseek_responses_reasoning_effort",
-          "history_replay_requirements": [
-            "reasoning.content"
-          ],
-          "kind": "effort",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://api-docs.deepseek.com/guides/responses_api/",
-            "https://api-docs.deepseek.com/guides/thinking_mode",
-            "https://api-docs.deepseek.com/quick_start/pricing",
-            "https://api-docs.deepseek.com/updates/",
-            "https://api-docs.deepseek.com/guides/search/"
-          ],
-          "supported_levels": [
-            "low",
-            "high",
-            "max"
-          ],
-          "wire_shape": "deepseek_responses_reasoning_effort"
-        },
-        "release_date": "2026-10-17",
+        "release_date": "2026-12-14",
         "status": ""
       },
       {
@@ -1357,7 +1360,7 @@
             "reasoning.content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://api-docs.deepseek.com/guides/responses_api/",
             "https://api-docs.deepseek.com/guides/thinking_mode",
@@ -1395,13 +1398,13 @@
           "default_level": "high",
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1434,13 +1437,13 @@
           "default_level": "high",
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1458,9 +1461,9 @@
       {
         "context_window": 1048576,
         "cost": {
-          "cache_read_per_mtok": 0.1,
-          "input_per_mtok": 2,
-          "output_per_mtok": 10
+          "cache_read_per_mtok": 0.2,
+          "input_per_mtok": 4,
+          "output_per_mtok": 20
         },
         "id": "gemini-4-carbon",
         "input": [
@@ -1472,13 +1475,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1490,43 +1493,6 @@
           "wire_shape": "google_interactions_thinking_level"
         },
         "release_date": "2026-11-10",
-        "status": ""
-      },
-      {
-        "context_window": 1048576,
-        "cost": {
-          "cache_read_per_mtok": 0.1,
-          "input_per_mtok": 2,
-          "output_per_mtok": 10
-        },
-        "id": "gemini-4-argon",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 32768,
-        "name": "Gemini 4 Argon",
-        "reasoning": {
-          "fixture": "google_interactions_thinking_level",
-          "kind": "effort",
-          "source_checked_at": "2026-12-09",
-          "source_urls": [
-            "https://ai.google.dev/gemini-api/docs/openai",
-            "https://ai.google.dev/gemini-api/docs/thinking",
-            "https://ai.google.dev/api/interactions",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
-          ],
-          "supported_levels": [
-            "low",
-            "medium",
-            "high"
-          ],
-          "wire_shape": "google_interactions_thinking_level"
-        },
-        "release_date": "2026-10-13",
         "status": ""
       },
       {
@@ -1546,13 +1512,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1583,13 +1549,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1620,13 +1586,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1658,13 +1624,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1696,13 +1662,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1734,13 +1700,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1771,13 +1737,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1808,13 +1774,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1845,13 +1811,13 @@
         "reasoning": {
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1886,13 +1852,13 @@
           "disable_supported": true,
           "fixture": "google_interactions_thinking_level",
           "kind": "effort",
-          "source_checked_at": "2026-12-09",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://ai.google.dev/gemini-api/docs/openai",
             "https://ai.google.dev/gemini-api/docs/thinking",
             "https://ai.google.dev/api/interactions",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-            "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+            "https://ai.google.dev/gemini-api/docs/deprecations",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
             "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
           ],
@@ -1925,7 +1891,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://console.groq.com/docs/models",
             "https://console.groq.com/docs/reasoning"
@@ -1944,40 +1910,9 @@
       {
         "context_window": 131072,
         "cost": {
-          "cache_read_per_mtok": 0.3,
-          "input_per_mtok": 0.6,
-          "output_per_mtok": 3
-        },
-        "id": "qwen/qwen3.6-27b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 16384,
-        "name": "Qwen3.6 27B",
-        "reasoning": {
-          "disable_supported": true,
-          "fixture": "openai_chat_reasoning_effort",
-          "kind": "effort",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://console.groq.com/docs/models",
-            "https://console.groq.com/docs/reasoning"
-          ],
-          "supported_levels": [
-            "off"
-          ],
-          "wire_shape": "openai_chat_reasoning_effort"
-        },
-        "release_date": "2026-04-22",
-        "status": "beta"
-      },
-      {
-        "context_window": 131072,
-        "cost": {
-          "cache_read_per_mtok": 0.0375,
-          "input_per_mtok": 0.075,
-          "output_per_mtok": 0.3
+          "cache_read_per_mtok": 0.09,
+          "input_per_mtok": 0.17,
+          "output_per_mtok": 0.36
         },
         "id": "openai/gpt-oss-20b",
         "input": [
@@ -1988,7 +1923,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://console.groq.com/docs/models",
             "https://console.groq.com/docs/reasoning"
@@ -2006,9 +1941,9 @@
       {
         "context_window": 131072,
         "cost": {
-          "cache_read_per_mtok": 0.075,
-          "input_per_mtok": 0.15,
-          "output_per_mtok": 0.6
+          "cache_read_per_mtok": 0.17,
+          "input_per_mtok": 0.33,
+          "output_per_mtok": 0.71
         },
         "id": "openai/gpt-oss-120b",
         "input": [
@@ -2019,7 +1954,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://console.groq.com/docs/models",
             "https://console.groq.com/docs/reasoning"
@@ -2059,7 +1994,7 @@
             "reasoning_content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.kimi.com/docs/models",
             "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
@@ -2100,7 +2035,7 @@
             "reasoning_content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.kimi.com/docs/models",
             "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
@@ -2141,7 +2076,7 @@
             "reasoning_content"
           ],
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://platform.kimi.com/docs/models",
             "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
@@ -2157,109 +2092,6 @@
           "wire_shape": "kimi_reasoning_effort"
         },
         "release_date": "2026-07-16",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "cache_read_per_mtok": 0.3884,
-          "input_per_mtok": 1.9421,
-          "output_per_mtok": 8.0673
-        },
-        "id": "kimi-k2.7-code-highspeed",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 262144,
-        "name": "Kimi K2.7 Code HighSpeed",
-        "reasoning": {
-          "fixture": "kimi_thinking_type",
-          "history_replay_requirements": [
-            "reasoning_content"
-          ],
-          "kind": "always_on",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://platform.kimi.com/docs/models",
-            "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
-            "https://platform.kimi.com/docs/guide/use-reasoning-effort",
-            "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart",
-            "https://platform.kimi.com/docs/api/models-overview"
-          ],
-          "wire_shape": "kimi_thinking_type"
-        },
-        "release_date": "2026-06-12",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "cache_read_per_mtok": 0.1942,
-          "input_per_mtok": 0.9711,
-          "output_per_mtok": 4.0337
-        },
-        "id": "kimi-k2.7-code",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 262144,
-        "name": "Kimi K2.7 Code",
-        "reasoning": {
-          "fixture": "kimi_thinking_type",
-          "history_replay_requirements": [
-            "reasoning_content"
-          ],
-          "kind": "always_on",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://platform.kimi.com/docs/models",
-            "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
-            "https://platform.kimi.com/docs/guide/use-reasoning-effort",
-            "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart",
-            "https://platform.kimi.com/docs/api/models-overview"
-          ],
-          "wire_shape": "kimi_thinking_type"
-        },
-        "release_date": "2026-06-12",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "cache_read_per_mtok": 0.1643,
-          "input_per_mtok": 0.9711,
-          "output_per_mtok": 4.0337
-        },
-        "id": "kimi-k2.6",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 262144,
-        "name": "Kimi K2.6",
-        "reasoning": {
-          "disable_supported": true,
-          "fixture": "kimi_thinking_type",
-          "history_replay_requirements": [
-            "reasoning_content"
-          ],
-          "kind": "toggle",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://platform.kimi.com/docs/models",
-            "https://platform.kimi.com/docs/guide/kimi-k3-quickstart",
-            "https://platform.kimi.com/docs/guide/use-reasoning-effort",
-            "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart",
-            "https://platform.kimi.com/docs/api/models-overview"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "kimi_thinking_type"
-        },
-        "release_date": "2026-04-20",
         "status": ""
       }
     ],
@@ -2284,7 +2116,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2327,7 +2159,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2368,7 +2200,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2409,7 +2241,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2435,10 +2267,10 @@
       {
         "context_window": 1050000,
         "cost": {
-          "cache_read_per_mtok": 0.4,
-          "cache_write_per_mtok": 5,
-          "input_per_mtok": 4,
-          "output_per_mtok": 20
+          "cache_read_per_mtok": 0.5,
+          "cache_write_per_mtok": 6.25,
+          "input_per_mtok": 5,
+          "output_per_mtok": 30
         },
         "id": "gpt-5.6-sol",
         "input": [
@@ -2451,7 +2283,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2493,7 +2325,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2519,10 +2351,10 @@
       {
         "context_window": 1050000,
         "cost": {
-          "cache_read_per_mtok": 0.4,
-          "cache_write_per_mtok": 5,
-          "input_per_mtok": 4,
-          "output_per_mtok": 20
+          "cache_read_per_mtok": 0.5,
+          "cache_write_per_mtok": 6.25,
+          "input_per_mtok": 5,
+          "output_per_mtok": 30
         },
         "id": "gpt-5.6",
         "input": [
@@ -2535,7 +2367,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2574,7 +2406,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2612,7 +2444,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2652,7 +2484,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2690,7 +2522,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2728,7 +2560,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2766,7 +2598,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2804,7 +2636,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-25",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://developers.openai.com/api/docs/models",
             "https://developers.openai.com/api/docs/guides/reasoning",
@@ -2831,6 +2663,88 @@
       {
         "context_window": 1000000,
         "cost": {
+          "cache_read_per_mtok": 0.003,
+          "cache_write_per_mtok": 0.075,
+          "input_per_mtok": 0.06,
+          "output_per_mtok": 0.36
+        },
+        "id": "qwen4-35b-a3b",
+        "input": [
+          "text",
+          "image"
+        ],
+        "max_tokens": 262144,
+        "name": "Qwen4 35B-A3B",
+        "reasoning": {
+          "budget": {
+            "max_tokens": 262144,
+            "min_tokens": 1
+          },
+          "budget_shape": "qwen_thinking_budget",
+          "disable_supported": true,
+          "fixture": "qwen_reasoning_effort",
+          "kind": "effort_budget",
+          "source_checked_at": "2026-12-15",
+          "source_urls": [
+            "https://www.alibabacloud.com/help/en/model-studio/models",
+            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
+            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
+          ],
+          "supported_levels": [
+            "off",
+            "low",
+            "high",
+            "xhigh"
+          ],
+          "wire_shape": "qwen_reasoning_effort"
+        },
+        "release_date": "2026-12-04",
+        "status": ""
+      },
+      {
+        "context_window": 1000000,
+        "cost": {
+          "cache_read_per_mtok": 0.071,
+          "cache_write_per_mtok": 1.767,
+          "input_per_mtok": 1.413,
+          "output_per_mtok": 4.24
+        },
+        "id": "qwen4-max",
+        "input": [
+          "text",
+          "image"
+        ],
+        "max_tokens": 262144,
+        "name": "Qwen4 Max",
+        "reasoning": {
+          "budget": {
+            "max_tokens": 262144,
+            "min_tokens": 1
+          },
+          "budget_shape": "qwen_thinking_budget",
+          "disable_supported": true,
+          "fixture": "qwen_reasoning_effort",
+          "kind": "effort_budget",
+          "source_checked_at": "2026-12-15",
+          "source_urls": [
+            "https://www.alibabacloud.com/help/en/model-studio/models",
+            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
+            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
+          ],
+          "supported_levels": [
+            "off",
+            "low",
+            "high",
+            "xhigh"
+          ],
+          "wire_shape": "qwen_reasoning_effort"
+        },
+        "release_date": "2026-11-16",
+        "status": ""
+      },
+      {
+        "context_window": 1000000,
+        "cost": {
           "cache_read_per_mtok": 0.016,
           "input_per_mtok": 0.15,
           "output_per_mtok": 0.47
@@ -2846,7 +2760,7 @@
           "disable_supported": true,
           "fixture": "qwen_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -2866,10 +2780,10 @@
       {
         "context_window": 1000000,
         "cost": {
-          "cache_read_per_mtok": 0.016,
-          "cache_write_per_mtok": 0.2,
-          "input_per_mtok": 0.15,
-          "output_per_mtok": 0.47
+          "cache_read_per_mtok": 0.014,
+          "cache_write_per_mtok": 0.177,
+          "input_per_mtok": 0.113,
+          "output_per_mtok": 0.382
         },
         "id": "qwen3.8-flash",
         "input": [
@@ -2886,7 +2800,7 @@
           "disable_supported": true,
           "fixture": "qwen_reasoning_effort",
           "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -2926,7 +2840,7 @@
           "disable_supported": true,
           "fixture": "qwen_reasoning_effort",
           "kind": "effort_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -2965,7 +2879,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -2982,10 +2896,10 @@
       {
         "context_window": 1000000,
         "cost": {
-          "cache_read_per_mtok": 0.08,
-          "cache_write_per_mtok": 0.5,
-          "input_per_mtok": 0.4,
-          "output_per_mtok": 1.6
+          "cache_read_per_mtok": 0.056,
+          "cache_write_per_mtok": 0.344,
+          "input_per_mtok": 0.276,
+          "output_per_mtok": 1.101
         },
         "id": "qwen3.7-plus",
         "input": [
@@ -3000,7 +2914,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3034,7 +2948,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3069,7 +2983,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3102,7 +3016,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3135,7 +3049,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3170,7 +3084,7 @@
           "disable_supported": true,
           "fixture": "qwen_enable_thinking",
           "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://www.alibabacloud.com/help/en/model-studio/models",
             "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
@@ -3182,378 +3096,6 @@
           "wire_shape": "qwen_enable_thinking"
         },
         "release_date": "2026-04-02",
-        "status": ""
-      },
-      {
-        "context_window": 1000000,
-        "cost": {
-          "cache_read_per_mtok": 0.01,
-          "cache_write_per_mtok": 0.125,
-          "input_per_mtok": 0.1,
-          "output_per_mtok": 0.4
-        },
-        "id": "qwen3.5-flash",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 Flash",
-        "reasoning": {
-          "budget": {
-            "max_tokens": 81920
-          },
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-23",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "input_per_mtok": 0.25,
-          "output_per_mtok": 2
-        },
-        "id": "qwen3.5-35b-a3b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 35B-A3B",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-23",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "input_per_mtok": 0.3,
-          "output_per_mtok": 2.4
-        },
-        "id": "qwen3.5-27b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 27B",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-23",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "input_per_mtok": 0.4,
-          "output_per_mtok": 3.2
-        },
-        "id": "qwen3.5-122b-a10b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 122B-A10B",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-23",
-        "status": ""
-      },
-      {
-        "context_window": 1000000,
-        "cost": {
-          "input_per_mtok": 0.4,
-          "output_per_mtok": 2.4
-        },
-        "id": "qwen3.5-plus",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 Plus",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-16",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "input_per_mtok": 0.6,
-          "output_per_mtok": 3.6
-        },
-        "id": "qwen3.5-397b-a17b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3.5 397B-A17B",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2026-02-15",
-        "status": ""
-      },
-      {
-        "context_window": 262144,
-        "cost": {
-          "cache_read_per_mtok": 0.04,
-          "cache_write_per_mtok": 0.25,
-          "input_per_mtok": 0.2,
-          "output_per_mtok": 1.6
-        },
-        "id": "qwen3-vl-plus",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 32768,
-        "name": "Qwen3-VL Plus",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2025-09-23",
-        "status": ""
-      },
-      {
-        "context_window": 1000000,
-        "cost": {
-          "cache_read_per_mtok": 0.06,
-          "cache_write_per_mtok": 0.375,
-          "input_per_mtok": 0.3,
-          "output_per_mtok": 1.5
-        },
-        "id": "qwen3-coder-flash",
-        "input": [
-          "text"
-        ],
-        "max_tokens": 65536,
-        "name": "Qwen3 Coder Flash",
-        "reasoning": {},
-        "release_date": "2025-07-28",
-        "status": ""
-      },
-      {
-        "context_window": 1000000,
-        "cost": {
-          "cache_read_per_mtok": 0.01,
-          "cache_write_per_mtok": 0.0625,
-          "input_per_mtok": 0.05,
-          "output_per_mtok": 0.4
-        },
-        "id": "qwen-flash",
-        "input": [
-          "text"
-        ],
-        "max_tokens": 32768,
-        "name": "Qwen Flash",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2025-07-28",
-        "status": ""
-      },
-      {
-        "context_window": 131072,
-        "cost": {
-          "input_per_mtok": 0.2,
-          "output_per_mtok": 0.8
-        },
-        "id": "qwen3-vl-30b-a3b",
-        "input": [
-          "text",
-          "image"
-        ],
-        "max_tokens": 32768,
-        "name": "Qwen3-VL 30B-A3B",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2025-04",
-        "status": ""
-      },
-      {
-        "context_window": 32768,
-        "cost": {
-          "input_per_mtok": 1.6,
-          "output_per_mtok": 6.4
-        },
-        "id": "qwen-max",
-        "input": [
-          "text"
-        ],
-        "max_tokens": 8192,
-        "name": "Qwen Max",
-        "reasoning": {},
-        "release_date": "2024-04-03",
-        "status": ""
-      },
-      {
-        "context_window": 1000000,
-        "cost": {
-          "cache_read_per_mtok": 0.08,
-          "cache_write_per_mtok": 0.5,
-          "input_per_mtok": 0.4,
-          "output_per_mtok": 1.2
-        },
-        "id": "qwen-plus",
-        "input": [
-          "text"
-        ],
-        "max_tokens": 32768,
-        "name": "Qwen Plus",
-        "reasoning": {
-          "budget": {},
-          "budget_shape": "qwen_thinking_budget",
-          "disable_supported": true,
-          "fixture": "qwen_enable_thinking",
-          "kind": "toggle_budget",
-          "source_checked_at": "2026-11-10",
-          "source_urls": [
-            "https://www.alibabacloud.com/help/en/model-studio/models",
-            "https://www.alibabacloud.com/help/en/model-studio/deep-thinking",
-            "https://www.alibabacloud.com/help/en/model-studio/qwen3-8-omni-flash"
-          ],
-          "supported_levels": [
-            "on"
-          ],
-          "wire_shape": "qwen_enable_thinking"
-        },
-        "release_date": "2024-01-25",
         "status": ""
       }
     ],
@@ -3576,7 +3118,7 @@
           "default_level": "high",
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.x.ai/developers/models",
             "https://docs.x.ai/developers/model-capabilities/text/reasoning",
@@ -3610,7 +3152,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.x.ai/developers/models",
             "https://docs.x.ai/developers/model-capabilities/text/reasoning",
@@ -3644,7 +3186,7 @@
         "reasoning": {
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.x.ai/developers/models",
             "https://docs.x.ai/developers/model-capabilities/text/reasoning",
@@ -3678,7 +3220,7 @@
           "disable_supported": true,
           "fixture": "openai_chat_reasoning_effort",
           "kind": "effort",
-          "source_checked_at": "2026-11-10",
+          "source_checked_at": "2026-12-15",
           "source_urls": [
             "https://docs.x.ai/developers/models",
             "https://docs.x.ai/developers/model-capabilities/text/reasoning",
@@ -3697,6 +3239,6 @@
       }
     ]
   },
-  "sha256": "d821c11956a5e995ae246e98eb45c304dbd98e79bec9956a77b54dc258e744be",
+  "sha256": "89b583ea6bd3953068057b3aaead97310d0e8c22849b82df6f17de93f5e8a1ba",
   "source": "https://models.dev/api.json"
 }

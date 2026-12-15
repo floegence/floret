@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v7.163.0
+
+- Refresh all nine embedded provider inventories. Track DeepSeek V4.1 Flash
+  1214 and its wire aliases, add GLM-5.4, GLM-5.3-FlashX-Legal, GLM-4-32B
+  and Qwen4 Max/35B-A3B, and retire deprecated presets. Use Kimi K3.1 Pro
+  for the Moonshot default after K2.6 closed to new accounts.
+- Reconcile edited drafts and isolate projection recovery by thread.
+
 ## v7.162.1
 
 - Retire live progress and tool calls when a turn settles, including items

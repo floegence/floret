@@ -180,7 +180,7 @@ func TestGoogleInteractionsModelReasoningUsesNativeThinkingLevel(t *testing.T) {
 		level provider.ReasoningLevel
 	}{
 		{model: "gemini-3.8-flash", level: provider.ReasoningLevelLow},
-		{model: "gemini-4-argon", level: provider.ReasoningLevelMedium},
+		{model: "gemini-4-hydrogen", level: provider.ReasoningLevelMedium},
 		{model: "gemini-4-carbon", level: provider.ReasoningLevelHigh},
 		{model: "gemini-4-neon", level: provider.ReasoningLevelXHigh},
 	} {

@@ -1668,17 +1668,17 @@ continues waiting. After completion, every retained handle returns
 ## DeepSeek Responses
 
 Use `provider.NewDeepSeek(provider.DeepSeekOptions{...})` for `deepseek-flash`
-(DeepSeek V4.1 Flash 1017, text and images) and `deepseek-v4-pro` (text only).
+(DeepSeek V4.1 Flash 1214, text and images) and `deepseek-v4-pro` (text only).
 The official `deepseek-v4-flash` and `deepseek-v4-flash-vision-exp` aliases
 remain accepted with Flash capabilities; Floret preserves the selected ID and
 opaque state identity. All support `off`, `low`, `high`, and `max` reasoning
-with `high` as the default. Catalog ceilings are 1,000,000 context tokens and
+with `high` as the default. Catalog ceilings are 1,048,576 context tokens and
 393,216 output tokens; callers still choose their request budget.
 
 Set `Model`, `BaseURL` (normally `https://api.deepseek.com`), `APIKey`, and an
 explicit `StateCompatibilityKey`. The gateway calls `/responses` and streams
-text and reasoning. Pro supports hosted `web_search`; Flash ignores hosted
-search and uses the independent Search API. `provider.DeepSeekModelCapabilities`
+text and reasoning. Floret uses hosted `web_search` for Pro and the
+independent Search API for Flash. `provider.DeepSeekModelCapabilities`
 returns the reviewed exact-model capability; unknown models are unavailable.
 The gateway retains the published hosted-input and opaque replay contracts.
 
@@ -1801,12 +1801,11 @@ corrections. Hosts own credentials, enabled models, and discovery. Updating the
 snapshot does not select a model for an existing conversation or add a public
 catalog API. See [catalog maintenance](scripts/model-catalog/README.md).
 
-The November 10, 2026 review adds Claude Fable 5.2 and Gemini 4 Argon/Carbon,
-updates provider capacities and reasoning controls, and removes retired entries
-from the selectable inventory. GPT-6.1 Terra requires a host-owned Responses
-gateway for tools; it is not advertised by the built-in OpenAI Chat transport.
-Hosts own model selection and account access. Catalog refreshes never change
-historical conversation identity or canonical storage.
+The December 15, 2026 review covers all nine embedded inventories. It adds
+GLM-5.4, GLM-5.3-FlashX-Legal, GLM-4-32B-0414-128K and both Qwen4 models.
+Moonshot defaults to Kimi K3.1 Pro for new requests without a model. Hosts
+can offer GPT-6.3 Astra tools through a qualified Responses gateway. The
+built-in OpenAI catalog targets Chat Completions.
 
 ## Google Gemini Interactions
 

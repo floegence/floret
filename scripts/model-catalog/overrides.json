@@ -1,6 +1,5 @@
 {
-  "checked_at": "2026-11-10",
-  "provider_checked_at": {"google": "2026-12-09", "openai": "2026-11-25"},
+  "checked_at": "2026-12-15",
   "exclude_pattern": "realtime|(?:^|-)live(?:-|$)|deep-research|computer-use|safeguard|character",
   "exclude": {
     "openai": [
@@ -11,10 +10,14 @@
       "gpt-6.1-terra",
       "gpt-6.2-astra",
       "gpt-6.2-sol",
+      "gpt-6.3-astra",
       "gpt-6-astra-healthcare",
       "gpt-6.1-sol-healthcare",
       "gpt-6.2-astra-healthcare",
-      "gpt-6.2-sol-healthcare"
+      "gpt-6.2-sol-healthcare",
+      "gpt-6-luna-healthcare",
+      "gpt-6.1-terra-healthcare",
+      "gpt-6.3-astra-healthcare"
     ],
     "google": [],
     "xai": [
@@ -47,7 +50,7 @@
       "https://ai.google.dev/gemini-api/docs/thinking",
       "https://ai.google.dev/api/interactions",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-carbon",
-      "https://ai.google.dev/gemini-api/docs/models/gemini-4-argon",
+      "https://ai.google.dev/gemini-api/docs/deprecations",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen",
       "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
     ],
@@ -114,6 +117,8 @@
         "default_level": "max"
       }
     },
+    "chatglm/glm-5.4": {"reasoning": {"default_level": "max"}},
+    "chatglm/glm-5.3-flashx-legal": {"reasoning": {"default_level": "max"}},
     "chatglm/glm-5.3": {
       "reasoning": {
         "default_level": "max"
@@ -135,38 +140,7 @@
       },
       "metadata": {
         "status": "",
-        "limit": {
-          "context": 1048576,
-          "output": 393216
-        },
-        "name": "DeepSeek Flash (legacy alias)",
-        "reasoning_options": [
-          {
-            "type": "toggle"
-          },
-          {
-            "type": "effort",
-            "values": [
-              "low",
-              "high",
-              "max"
-            ]
-          }
-        ],
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        }
-      }
-    },
-    "groq/qwen/qwen3.6-27b": {
-      "metadata": {
-        "status": "beta"
+        "name": "DeepSeek Flash (legacy alias)"
       }
     },
     "groq/qwen/qwen3.8-27b": {
@@ -212,41 +186,12 @@
     "deepseek/deepseek-flash": {
       "reasoning": {
         "default_level": "high"
-      },
-      "metadata": {
-        "name": "DeepSeek V4.1 Flash (1017)"
       }
     },
     "deepseek/deepseek-v4-flash-vision-exp": {
       "metadata": {
         "status": "",
-        "limit": {
-          "context": 1048576,
-          "output": 393216
-        },
-        "name": "DeepSeek Flash (legacy Vision alias)",
-        "reasoning_options": [
-          {
-            "type": "toggle"
-          },
-          {
-            "type": "effort",
-            "values": [
-              "low",
-              "high",
-              "max"
-            ]
-          }
-        ],
-        "modalities": {
-          "input": [
-            "text",
-            "image"
-          ],
-          "output": [
-            "text"
-          ]
-        }
+        "name": "DeepSeek Flash (legacy Vision alias)"
       },
       "reasoning": {
         "default_level": "high"
@@ -308,6 +253,7 @@
     "openai/gpt-daybreak-blue-latest": "Separate Daybreak approval and provisioning required; not part of the public default catalog.",
     "openai/gpt-daybreak-red-latest": "Separate Daybreak approval and provisioning required; not part of the public default catalog.",
     "openai/gpt-6.1-sol": "Tool calling requires Responses; Floret built-in OpenAI transport uses Chat Completions. Hosts with a qualified Responses gateway may expose this model in their own catalog.",
+    "openai/gpt-6.3-astra": "Reviewed function tools on Responses only. Keep the Chat inventory limited to qualified routes.",
     "openai/gpt-6.1-terra": "Tool calling requires Responses; Floret built-in OpenAI transport uses Chat Completions. Hosts with a qualified Responses gateway may expose this model in their own catalog."
   }
 }

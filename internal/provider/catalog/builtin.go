@@ -63,7 +63,7 @@ var providers = []Provider{
 		Name:           "Moonshot",
 		API:            APIOpenAIChat,
 		DefaultBaseURL: "https://api.moonshot.cn/v1",
-		DefaultModel:   "kimi-k2.6",
+		DefaultModel:   "kimi-k3.1-pro",
 		EnvKeys:        []string{"MOONSHOT_API_KEY", "KIMI_API_KEY"},
 	},
 	{

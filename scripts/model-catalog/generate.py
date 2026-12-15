@@ -114,7 +114,9 @@ def generate(data, rules):
                            'reasoning': cap,
                            'cost': {dst: cost[src] for src, dst in [('input','input_per_mtok'),('output','output_per_mtok'),('cache_read','cache_read_per_mtok'),('cache_write','cache_write_per_mtok')] if src in cost},
                            'release_date': model.get('release_date', '')})
-        output.sort(key=lambda m: (m['release_date'], m['id']), reverse=True)
+        # List current IDs before callable legacy aliases of the same release.
+        output.sort(key=lambda m: (m['release_date'], models[m['id']].get('status') != 'deprecated', m['id']),
+                    reverse=True)
         if not output:
             raise ValueError(f'{pid}: empty catalog')
         result['providers'][pid] = output

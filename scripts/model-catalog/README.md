@@ -45,6 +45,25 @@ not choose a host's default or replace a conversation's current model.
 
 The upstream data is MIT licensed; see `models-dev.LICENSE`.
 
+The 2026-12-15 full snapshot covers the nine embedded inventories. The
+[DeepSeek update](https://api-docs.deepseek.com/updates/) rolls `deepseek-flash`
+to V4.1 Flash 1214. Its display name follows the source. Both callable aliases
+retain their own IDs and follow the same release, image support, prices and
+limits. Floret uses independent Search for Flash and the standard Responses
+`web_search` for Pro. The new native DeepSeek web tools use a separate protocol.
+
+[Z.ai](https://docs.z.ai/guides/overview/migrate-to-glm-new) adds GLM-5.4 and
+[FlashX Legal](https://docs.z.ai/guides/vlm/glm-5.3-flash) with mandatory
+low/high/max reasoning, default max. GLM-4-32B-0414-128K has no effort control.
+[Qwen4](https://www.alibabacloud.com/help/en/model-studio/deep-thinking) Max
+and 35B-A3B use the existing effort or token-budget controls. The
+[Moonshot inventory](https://platform.kimi.com/docs/models) restricts K2 to
+existing accounts. K3.1 Pro replaces K2.6 as the built-in default. Deprecated
+Claude Opus 4.5, Gemini 4 Argon, Groq Qwen 3.6 and older Qwen entries leave
+the selectable list. [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra)
+uses a host-qualified Responses gateway for tools. Its persistent mode is
+separate from its five fixed effort levels.
+
 The 2026-10-12 snapshot adds Claude Haiku 5.5 with adaptive thinking and corrects
 Sonnet 4.5 to its current 200K context capacity. All nine embedded provider
 inventories were reviewed; host choices and thread identities remain unchanged.

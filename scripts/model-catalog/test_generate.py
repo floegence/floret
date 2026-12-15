@@ -45,6 +45,19 @@ class ScopedRefreshTest(unittest.TestCase):
                 expected = override.get('source_checked_at', rules.get('provider_checked_at', {}).get(pid, rules['checked_at']))
                 self.assertEqual(cap['source_checked_at'], expected, pid + '/' + model['id'])
 
+    def test_flash_follows_the_served_revision_and_preserves_wire_aliases(self):
+        rules = json.loads((ROOT / 'overrides.json').read_text())
+        data = json.loads((ROOT / 'upstream.json').read_text())
+        current = data['providers']['deepseek']['deepseek-flash']
+        current['name'] = 'Next Flash revision'
+        models = {m['id']: m for m in generator.generate(data, rules)['providers']['deepseek']}
+        self.assertEqual(next(iter(models)), 'deepseek-flash')
+        flash = models['deepseek-flash']
+        self.assertEqual(flash['name'], current['name'])
+        for alias in ('deepseek-v4-flash', 'deepseek-v4-flash-vision-exp'):
+            for field in ('release_date', 'input', 'context_window', 'max_tokens', 'cost', 'reasoning', 'status'):
+                self.assertEqual(models[alias][field], flash[field], (alias, field))
+
     def test_google_reasoning_uses_native_interactions_levels(self):
         rules = json.loads((ROOT / 'overrides.json').read_text())
         data = json.loads((ROOT / 'upstream.json').read_text())

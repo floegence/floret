@@ -20,8 +20,8 @@ func TestCatalogContainsFlowerProvidersAndPiStyleMetadata(t *testing.T) {
 		if p.DefaultModel == "" || p.API == "" || len(p.Models) == 0 {
 			t.Fatalf("provider %q missing metadata: %#v", id, p)
 		}
-		if _, ok := DefaultModel(id); !ok {
-			t.Fatalf("provider %q default model not found", id)
+		if model, ok := DefaultModel(id); !ok || model.ID != p.DefaultModel || !model.Default {
+			t.Fatalf("provider %q default %q missing from inventory", id, p.DefaultModel)
 		}
 	}
 }
@@ -201,7 +201,10 @@ func TestBuiltInCatalogUsesAuditedProviderCapabilities(t *testing.T) {
 		{provider: ProviderDeepSeek, model: "deepseek-v4-flash", context: 1048576, max: 393216},
 		{provider: ProviderDeepSeek, model: "deepseek-v4-flash-vision-exp", context: 1048576, max: 393216},
 		{provider: ProviderAnthropic, model: "claude-fable-5-2", context: 1000000, max: 128000},
-		{provider: ProviderGoogle, model: "gemini-4-argon", context: 1048576, max: 32768},
+		{provider: ProviderChatGLM, model: "glm-5.4", context: 1000000, max: 131072},
+		{provider: ProviderChatGLM, model: "glm-5.3-flashx-legal", context: 1000000, max: 131072},
+		{provider: ProviderQwen, model: "qwen4-max", context: 1000000, max: 262144},
+		{provider: ProviderQwen, model: "qwen4-35b-a3b", context: 1000000, max: 262144},
 		{provider: ProviderGoogle, model: "gemini-4-carbon", context: 1048576, max: 32768},
 		{provider: ProviderGroq, model: "qwen/qwen3.8-27b", context: 131072, max: 16384},
 		{provider: ProviderXAI, model: "grok-4.3", context: 1000000, max: 30000},
