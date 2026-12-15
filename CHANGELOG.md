@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v7.164.1
+
 - Select the same provider history for Retry, ordinary execution, restart, Fork
   and compaction. Retrying a failed Resume preserves the original instruction
   once, including when automatic compaction runs before the next request.
