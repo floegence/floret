@@ -63,3 +63,38 @@ func TestOverflowRetainsLatestInteractionAndProtectedAnchors(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactionRetainsInteractionBeforeRuntimeFacts(t *testing.T) {
+	old := session.Message{Role: session.Assistant, EntryID: "old", Content: strings.Repeat("prior work ", 500)}
+	update := session.Message{Role: session.User, EntryID: "update", Kind: session.MessageKindModelContext,
+		ModelContextSnapshot: &session.ModelContextSnapshot{Sections: []session.ModelContextSection{{Key: "cwd", Title: "Directory", Text: "changed"}}}}
+	goal := session.Message{Role: session.User, EntryID: "goal", Kind: session.MessageKindGoalContext, Content: "Goal updated"}
+	for _, tc := range []struct {
+		name string
+		tail []session.Message
+	}{
+		{"resume", []session.Message{{Role: session.User, Kind: session.MessageKindTurnResume, Content: "Resume", EntryID: "resume"}, update}},
+		{"user", []session.Message{{Role: session.User, EntryID: "user", Content: "Next task"}, update, goal}},
+		{"exchange", []session.Message{
+			{Role: session.Assistant, EntryID: "call", ToolName: "read", ToolCallID: "call", ToolArgs: "{}"},
+			{Role: session.Tool, EntryID: "result", ToolName: "read", ToolCallID: "call", Content: "done"}, goal, update,
+		}},
+	} {
+		for _, trigger := range []Trigger{TriggerOverflow, TriggerPreRequest, TriggerManual} {
+			t.Run(tc.name+"/"+string(trigger), func(t *testing.T) {
+				history := append([]session.Message{old}, tc.tail...)
+				policy := contextpolicy.Policy{ContextWindowTokens: 4000, ReservedOutputTokens: 200, ReservedSummaryTokens: 200, RecentTailTokens: 1, CompactedContextTargetTokens: 220}
+				prep, err := Prepare(t.Context(), Request{History: history, Trigger: trigger, Policy: policy}, &minimalExchangeSummary{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(prep.RetainedTail, tc.tail) || prep.Result.CompactedThroughEntryID != old.EntryID {
+					t.Fatalf("cut after %q, first retained %q", prep.Result.CompactedThroughEntryID, prep.Result.FirstKeptEntryID)
+				}
+				if n := ProjectedSummaryPrefix(history, policy, ""); n != len(prep.CompactedHead) || n != 1 {
+					t.Fatalf("preflight=%d summary=%d", n, len(prep.CompactedHead))
+				}
+			})
+		}
+	}
+}

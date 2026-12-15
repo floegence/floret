@@ -951,6 +951,11 @@ It does not change schema 19 or attachment persistence. Forks preserve locators.
 `ThreadItem.Attachments` projects user and confirmed tool-result attachments;
 Activity target refs are presentation, never canonical membership.
 
+The [compaction boundary](../../internal/session/compaction/compaction.go)
+keeps trailing managed context and Goal facts with the latest pending input.
+Preflight and generation use the same limit when fitting a smaller tail.
+An environment refresh after Resume leaves the instruction in that tail.
+
 The [summary generator](../../internal/engine/compaction/provider_summary.go)
 measures the whole eligible projection first within its probe budget. It uses
 the same system, ordered history and trailing directive for hot and cold

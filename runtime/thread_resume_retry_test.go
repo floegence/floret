@@ -35,8 +35,8 @@ func (g stoppedTaskGateway) Prepare(ctx context.Context, req provider.Request) (
 
 func TestExplicitResumeRetryContext(t *testing.T) {
 	for _, tc := range []struct {
-		name                                string
-		compact, restart, member, completed bool
+		name                                         string
+		compact, restart, member, completed, refresh bool
 	}{
 		{name: "ordinary"},
 		{name: "member", member: true},
@@ -46,6 +46,7 @@ func TestExplicitResumeRetryContext(t *testing.T) {
 		{name: "member automatic compaction", compact: true, member: true},
 		{name: "automatic compaction after restart", compact: true, restart: true},
 		{name: "member automatic compaction after restart", compact: true, restart: true, member: true},
+		{name: "updated environment during retry", compact: true, restart: true, member: true, refresh: true},
 		{name: "regenerate completed resume", completed: true, restart: true, member: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -65,7 +66,15 @@ func TestExplicitResumeRetryContext(t *testing.T) {
 			}
 			steps = append(steps, compactionTestStep("finished"), compactionTestStep("follow-up"), compactionTestStep("fork answer"))
 			fake := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "compact", StateCompatibilityKey: "test:compact"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported}, steps...)
-			agent := compactionTestAgent(t, stoppedTaskGateway{fake, tc.compact}, WithAgentProviderRetryPolicy(ProviderRetryPolicy{Disabled: true}))
+			options := []AgentOption{WithAgentProviderRetryPolicy(ProviderRetryPolicy{Disabled: true})}
+			if tc.refresh {
+				options = append(options, WithAgentDynamicToolSurface(func(_ context.Context, req ToolSurfaceRequest) (ToolSurface, error) {
+					return ToolSurface{ModelContextSnapshot: &ModelContextSnapshot{Sections: []ModelContextSection{{
+						Key: "environment", Title: "Environment", Text: req.TurnID.String() + strings.Repeat(" runtime facts", 100),
+					}}}}, nil
+				}))
+			}
+			agent := compactionTestAgent(t, stoppedTaskGateway{fake, tc.compact}, options...)
 			path := filepath.Join(t.TempDir(), "resume.sqlite")
 			open := func() (*Host, ThreadService) {
 				t.Helper()
@@ -172,6 +181,9 @@ func TestExplicitResumeRetryContext(t *testing.T) {
 				}
 				if tc.compact && !strings.Contains(content.String(), "Earlier work summarized.") {
 					t.Fatalf("request %d lost the checkpoint", index)
+				}
+				if tc.refresh && !strings.Contains(content.String(), request.TurnID.String()+" runtime facts") {
+					t.Fatalf("request %d lost its latest environment", index)
 				}
 				kinds := []string{"turn_resume"}
 				if !tc.compact {

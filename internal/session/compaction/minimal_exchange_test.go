@@ -80,6 +80,21 @@ func TestVisualExchangeWithSupplementalAnchorCannotCompact(t *testing.T) {
 	}
 }
 
+func TestMinimalVisualExchangeFollowedByContextUpdate(t *testing.T) {
+	history := []session.Message{
+		{Role: session.Assistant, ToolCallID: "call", ToolName: "observe", ToolArgs: "{}", EntryID: "call"},
+		{Role: session.Tool, ToolCallID: "call", ToolName: "observe", Content: "completed", EntryID: "result", Attachments: []session.MessageAttachment{{ResourceRef: "image:frame", Name: "frame", MIMEType: "image/png", SizeBytes: 1024}}},
+		{Role: session.User, EntryID: "facts", Kind: session.MessageKindModelContext, ModelContextSnapshot: &session.ModelContextSnapshot{}},
+	}
+	prep, err := Prepare(t.Context(), Request{History: history, Trigger: TriggerOverflow}, &minimalExchangeSummary{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prep.CompactedHead) != 2 || len(prep.RetainedTail) != 1 || prep.Result.FirstKeptEntryID != "facts" {
+		t.Fatal("expected the complete visual exchange in the summary and the context update in the tail")
+	}
+}
+
 func TestMediaRecoverySummarizesOlderUserImagesButKeepsCurrentImages(t *testing.T) {
 	history := []session.Message{
 		{Role: session.User, EntryID: "older", Content: "old frame", Attachments: []session.MessageAttachment{{ResourceRef: "old", MIMEType: "image/png", SizeBytes: 100}}},

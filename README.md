@@ -64,7 +64,9 @@ Policies omitting ModelMaxOutputTokens retain their published v7 output-reservat
 Automatic summary and title requests also respect the opted-in model capability.
 
 Compaction uses one ordered generator for manual, threshold and overflow requests.
-It appends the writer instruction to the canonical history through the cut and
+Trailing managed context and Goal facts stay with the latest pending input. A
+refresh after restart preserves the Resume instruction in the retained tail.
+The generator appends the writer instruction to the history through the cut and
 measures the frozen request before dispatch. Capacity pressure narrows the next
 batch at complete exchange boundaries. Only an oversized exchange needs UTF-8
 fragments. Each batch reserves output and the route safety margin. An unknown

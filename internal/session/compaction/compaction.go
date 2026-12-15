@@ -196,15 +196,14 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	if len(history) < 2 {
 		return Preparation{}, ErrNoCutPoint
 	}
-	start, err := tailBoundary(history, req, protectedAnchor)
+	keptUsers := selectCompactionUsers(history, req)
+	start, tailShrunk, err := tailBoundary(history, req, protectedAnchor, keptUsers)
 	if err != nil {
 		return Preparation{}, err
 	}
 	if start == len(history) {
 		return prepareEntireHistory(ctx, req, history, previousBaseline, usageBefore, generator)
 	}
-	keptUsers := selectCompactionUsers(history, req)
-	start, tailShrunk := fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, protectedAnchor)
 	head := append([]session.Message(nil), history[:start]...)
 	tail := append([]session.Message(nil), history[start:]...)
 	projectedHead, _, _ := session.ProjectProviderHistory(head, "")
@@ -630,28 +629,36 @@ func ExtractCheckpointSummary(content string) string {
 	return strings.TrimSpace(trimmed[bodyStart:bodyEnd])
 }
 
-func tailBoundary(history []session.Message, req Request, protectedAnchor int) (int, error) {
-	start := findTailStart(history, req.Policy.RecentTailTokens)
-	if req.Trigger == TriggerOverflow {
-		start = overflowTailStart(history)
+func tailBoundary(history []session.Message, req Request, protectedAnchor int, keptUsers []session.Message) (int, bool, error) {
+	// Trailing runtime facts can render as user messages. Keep the pending
+	// input before them. Assistant output can already enter the summary.
+	limit := len(history) - 1
+	last := limit
+	for last >= 0 && (history[last].Kind == session.MessageKindModelContext || history[last].Kind == session.MessageKindGoalContext) {
+		last--
+	}
+	if last >= 0 && (history[last].Role == session.User || history[last].Role == session.Tool) {
+		limit = last
 	}
 	if protectedAnchor >= 0 {
-		start = min(start, protectedAnchor)
+		limit = min(limit, protectedAnchor)
 	}
-	if start <= 0 && len(history) > 1 && protectedAnchor != 0 {
-		start = len(history) - 1
+	start := findTailStart(history, req.Policy.RecentTailTokens)
+	if req.Trigger == TriggerOverflow {
+		start = overflowTailStart(history[:last+1])
+	}
+	if start <= 0 || start > limit {
+		start = limit
 	}
 	start = repairToolBoundary(history, start)
-	if protectedAnchor >= 0 && start > protectedAnchor {
-		return 0, fmt.Errorf("%w: tool boundary crossed supplemental anchor", ErrInvalidReference)
+	if start <= 0 && req.Trigger == TriggerOverflow && protectedAnchor < 0 && completeVisualExchange(history[:last+1]) {
+		return last + 1, false, nil
 	}
-	if start <= 0 && req.Trigger == TriggerOverflow && protectedAnchor < 0 && completeVisualExchange(history) {
-		return len(history), nil
+	if start <= 0 {
+		return 0, false, ErrNoCutPoint
 	}
-	if start <= 0 || start >= len(history) {
-		return 0, ErrNoCutPoint
-	}
-	return start, nil
+	start, shrunk := fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, limit)
+	return start, shrunk, nil
 }
 
 func ProjectedSummaryPrefix(history []session.Message, policy contextpolicy.Policy, anchor string) int {
@@ -672,11 +679,10 @@ func projectedCutLength(history, checkpoint []session.Message, policy contextpol
 		return 0
 	}
 	req := Request{Policy: policy}
-	start, err := tailBoundary(history, req, protected)
+	start, _, err := tailBoundary(history, req, protected, selectCompactionUsers(history, req))
 	if err != nil {
 		return 0
 	}
-	start, _ = fitTailStartForCompactedContext(history, start, selectCompactionUsers(history, req), policy, protected)
 	head, _, _ := session.ProjectProviderHistory(append(append([]session.Message(nil), checkpoint...), history[:start]...), "")
 	return len(head)
 }
@@ -712,19 +718,16 @@ func overflowTailStart(history []session.Message) int {
 	return len(history) - 1
 }
 
-func fitTailStartForCompactedContext(history []session.Message, start int, keptUsers []session.Message, policy contextpolicy.Policy, protectedIndex int) (int, bool) {
+func fitTailStartForCompactedContext(history []session.Message, start int, keptUsers []session.Message, policy contextpolicy.Policy, limit int) (int, bool) {
 	shrunk := false
 	target := compactedContextTarget(policy)
-	for start > 0 && start < len(history) {
+	for start < limit {
 		candidate := buildActiveMessages(Result{Summary: summaryBudgetText(policy)}, keptUsers, history[start:])
 		if contextpolicy.EstimateMessageContext("", candidate, policy).InputTokens+contextpolicy.DefaultCheckpointOverheadTokens <= target {
 			return start, shrunk
 		}
 		next := nextShrinkableTailStart(history, start)
-		if protectedIndex >= 0 && next > protectedIndex {
-			return start, shrunk
-		}
-		if next <= start || next >= len(history) {
+		if next <= start || next > limit {
 			return start, shrunk
 		}
 		start = next

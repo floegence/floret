@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.164.2
+
+- Keep the latest interaction together with trailing environment and Goal
+  updates during compaction. Preserve the active Resume instruction when
+  Retry refreshes the environment after restart.
+
 ## v7.164.1
 
 - Select the same provider history for Retry, ordinary execution, restart, Fork
