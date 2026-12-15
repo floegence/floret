@@ -151,6 +151,12 @@ func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor
 	if err != nil {
 		return err
 	}
+	// The terminal marker may arrive through the event sink before finishSend.
+	// Keep the execution active until its observations settle in that transition.
+	current := &actor.state.view
+	if current.Activity == ThreadActivityActive && canonical.Activity == ThreadActivityIdle && current.TurnID == canonical.TurnID && current.RunID == canonical.RunID {
+		return nil
+	}
 	page.input = input
 	return service.installSourceTail(actor, canonical, page)
 }
@@ -171,6 +177,10 @@ func (service *threadRuntimeService) installSourceTail(actor *threadRuntimeState
 		for i := range items {
 			if items[i].ID == item.ID {
 				items[i], found = item, true
+				if actor.observedItemIDs[item.ID] {
+					actor.markItem(item.ID, ThreadItemReplaced)
+					delete(actor.observedItemIDs, item.ID)
+				}
 				break
 			}
 		}

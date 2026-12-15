@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
+	"github.com/floegence/floret/v7/provider"
+	"github.com/floegence/floret/v7/storage"
 	"github.com/floegence/floret/v7/threadquery"
+	"github.com/floegence/floret/v7/tools"
 )
 
 func TestOpenThreadPreservesStoppedRunTextLocationOutsideRootPage(t *testing.T) {
@@ -245,6 +249,116 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 	if err != nil || final.Preview != gateway.unit {
 		t.Fatal("committed answer", final.Preview, err)
 	}
+}
+
+func TestObserveReadingRetiresMemberDraftsBeforeNextSend(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	gateway := &goalStreamingGateway{events: make(chan provider.Event, 5)}
+	probe := tools.Define[map[string]any](tools.Definition{
+		Name: "probe", ReadOnly: true, InputSchema: tools.StrictObject(nil, nil),
+		Permission: tools.PermissionSpec{Mode: tools.PermissionAllow},
+	}, nil, nil, func(context.Context, tools.Invocation[map[string]any]) (tools.Result, error) {
+		return tools.Result{Text: "result"}, nil
+	})
+	gate := EffectAuthorizationGateFunc(func(ctx context.Context, req EffectAuthorizationRequest, effect AuthorizedEffect) (EffectDispatchResult, error) {
+		return effect(ctx, EffectAuthorizationProof{
+			EffectAttemptID: req.EffectAttemptID, RequestFingerprint: req.RequestFingerprint,
+			ThreadID: req.ThreadID, TurnID: req.TurnID, RunID: req.RunID, ToolCallID: req.ToolCallID,
+			PolicyRevision: "test", AuditReference: "test", AuditHash: "test", AuthorizedAt: time.Now().UTC(),
+		})
+	})
+	agent, err := testAgent(gateway, WithAgentTools(probe), WithAgentEffectAuthorization(gate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(t.TempDir(), "thread.sqlite"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Shutdown(context.Background())
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := public.(*threadRuntimeService)
+	const id = "reading-drafts"
+	if _, err := host.store.repo.CreateThread(ctx, sessiontree.ThreadMeta{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{id}}
+	initial, stream, err := service.ObserveReading(ctx, scope, id, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	first, err := service.SendAck(ctx, SendInput{ThreadID: id, RequestKey: "first", Input: UserInput{Text: "inspect"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway.events <- provider.Event{Type: provider.EventDelta, Text: "prior progress"}
+	gateway.events <- provider.Event{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{
+		{ID: "call-1", Name: "probe", Args: "{}"},
+		{ID: "call-2", Name: "probe", Args: "{}"},
+		{ID: "call-3", Name: "probe", Args: "{}"},
+	}}
+	gateway.events <- provider.Event{Type: provider.EventDone, Reason: "tool_calls"}
+	gateway.events <- provider.Event{Type: provider.EventDelta, Text: "prior answer"}
+	gateway.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+	view := ThreadView{ThreadID: id, ViewVersion: initial.ViewVersion, Items: initial.Drafts}
+	for view.LastOutcome == nil {
+		update, err := stream.Next(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyObservedUpdate(t, &view, update)
+	}
+	if *view.LastOutcome != TurnOutcomeCompleted || len(view.Items) != 0 {
+		t.Errorf("first turn ended with outcome %s and %d drafts", *view.LastOutcome, len(view.Items))
+	}
+	waitThreadExecutionDone(t, service, id)
+	page, err := service.ItemPage(ctx, scope, ThreadItemPageInput{ThreadID: id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 6 || page.Items[1].Text != "prior progress" || page.Items[5].Text != "prior answer" {
+		t.Fatal("first turn history lost its progress, calls or answer")
+	}
+	for _, item := range page.Items[2:5] {
+		if item.RunID != first.RunID || item.Kind != ThreadItemTool || item.CanonicalOrdinal == 0 {
+			t.Fatalf("missing committed tool: %q", item.ID)
+		}
+	}
+
+	next, err := service.SendAck(ctx, SendInput{ThreadID: id, RequestKey: "second", Input: UserInput{Text: "continue"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opening, second, err := service.ObserveReading(ctx, scope, id, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if opening.Committed.RunID != next.RunID || opening.Committed.Activity != ThreadActivityActive {
+		t.Fatal("new run is not active")
+	}
+	for _, item := range opening.Drafts {
+		t.Errorf("draft before next response: %s %q %q", item.Kind, item.ID, item.Text)
+	}
+	gateway.events <- provider.Event{Type: provider.EventDelta, Text: "next answer"}
+	current := ThreadView{ThreadID: id, ViewVersion: opening.ViewVersion, Items: opening.Drafts}
+	for len(current.Items) == 0 {
+		update, err := second.Next(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		applyObservedUpdate(t, &current, update)
+	}
+	if len(current.Items) != 1 || current.Items[0].Text != "next answer" || current.Items[0].RunID != next.RunID {
+		t.Error("expected only the current live answer")
+	}
+	gateway.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+	waitThreadExecutionDone(t, service, id)
 }
 
 func TestObserveReadingKeepsQueuedWritesAtTheResidentWatermark(t *testing.T) {

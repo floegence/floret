@@ -182,12 +182,27 @@ func (service *threadRuntimeService) prepareSourceWindow(ctx context.Context, re
 func (service *threadRuntimeService) loadSourceWindowAt(ctx context.Context, input ThreadWindowInput, leaf string, omitMissing ...bool) (canonicalThreadView, threadSourceProjection, error) {
 	return service.loadSourceWindowWithInterests(ctx, input, leaf, len(omitMissing) > 0 && omitMissing[0], nil)
 }
-func (service *threadRuntimeService) loadSourceWindowWithInterests(ctx context.Context, input ThreadWindowInput, leaf string, omitMissing bool, interests []sourceWindowRequest) (canonicalThreadView, threadSourceProjection, error) {
-	repo := service.host.store.repo
-	reader, ok := repo.(sessiontree.WindowProjectionReader)
+func (service *threadRuntimeService) readSourceWindow(ctx context.Context, options sessiontree.ItemMembershipWindowOptions) (sessiontree.WindowProjection, error) {
+	reader, ok := service.host.store.repo.(sessiontree.WindowProjectionReader)
 	if !ok {
-		return canonicalThreadView{}, threadSourceProjection{}, ErrUnsupportedStoreCapability
+		return sessiontree.WindowProjection{}, ErrUnsupportedStoreCapability
 	}
+	window, err := reader.ReadWindowProjection(ctx, options, func(source sessiontree.PathMetadata, control bool) []string {
+		return coldProjectionFields(source, false, control)
+	})
+	if errors.Is(err, sessiontree.ErrEntryNotFound) {
+		return sessiontree.WindowProjection{}, threadquery.ErrRecordUnavailable
+	}
+	if err != nil {
+		return sessiontree.WindowProjection{}, runtimeHostError(err)
+	}
+	if len(window.Companions) != len(options.Companions) {
+		return sessiontree.WindowProjection{}, ErrAuthorityCorrupt
+	}
+	return window, nil
+}
+
+func (service *threadRuntimeService) loadSourceWindowWithInterests(ctx context.Context, input ThreadWindowInput, leaf string, omitMissing bool, interests []sourceWindowRequest) (canonicalThreadView, threadSourceProjection, error) {
 	limit := input.Limit
 	if limit == 0 {
 		limit = threadDisplayPageItems
@@ -197,21 +212,13 @@ func (service *threadRuntimeService) loadSourceWindowWithInterests(ctx context.C
 		value := normalizeWindowInput(interest.input)
 		options.Companions = append(options.Companions, sessiontree.ItemMembershipWindowOptions{ReadingTail: value.ReadingTail, Summary: true, OmitMissing: true, MissingAnchorTail: true, ItemIDs: value.ItemIDs, ThreadID: value.ThreadID.String(), ActivityFields: value.ActivityFields, AnchorID: value.AnchorID, AnchorOffset: value.AnchorOffset, Direction: sessiontree.PathWindowDirection(value.Direction), Limit: value.Limit})
 	}
-	window, err := reader.ReadWindowProjection(ctx, options, func(source sessiontree.PathMetadata, control bool) []string {
-		return coldProjectionFields(source, false, control)
-	})
-	if errors.Is(err, sessiontree.ErrEntryNotFound) {
-		return canonicalThreadView{}, threadSourceProjection{}, threadquery.ErrRecordUnavailable
-	}
+	window, err := service.readSourceWindow(ctx, options)
 	if err != nil {
-		return canonicalThreadView{}, threadSourceProjection{}, runtimeHostError(err)
+		return canonicalThreadView{}, threadSourceProjection{}, err
 	}
 	view, page, err := service.projectSourceWindow(ctx, input, window)
 	if err != nil {
 		return canonicalThreadView{}, threadSourceProjection{}, err
-	}
-	if len(window.Companions) != len(interests) {
-		return canonicalThreadView{}, threadSourceProjection{}, ErrAuthorityCorrupt
 	}
 	page.companions = make(map[*windowInterestLifetime]frozenSourceWindow, len(interests))
 	for i, interest := range interests {

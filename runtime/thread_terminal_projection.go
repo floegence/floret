@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/floegence/floret/v7/identity"
@@ -16,6 +17,7 @@ type terminalCanonicalRead struct {
 	tail              canonicalThreadTail
 	version           uint64
 	source            *threadSourceProjection
+	observations      map[string]ThreadItem
 	messageEditActive bool
 	full              *canonicalThreadView
 	model             *ThreadModelContext
@@ -25,9 +27,15 @@ type terminalCanonicalRead struct {
 
 func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, actor *threadRuntimeState) (terminalCanonicalRead, error) {
 	read := terminalCanonicalRead{}
+	var observed []string
 	if err := actor.apply(ctx, func() error {
 		read.source = actor.sourceWindow
 		read.messageEditActive = actor.state.messageEditActive
+		if read.source != nil || read.messageEditActive {
+			for id := range actor.observedItemIDs {
+				observed = append(observed, id)
+			}
+		}
 		read.projection = actor.canonical
 		read.version = actor.state.view.ViewVersion
 		if read.projection != nil {
@@ -42,9 +50,7 @@ func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, 
 		return read, err
 	}
 	if read.source != nil || read.messageEditActive {
-		full, page, err := service.loadSourceWindow(ctx, ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true})
-		page.input = ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true}
-		read.full, read.source = &full, &page
+		err := service.readTerminalSource(ctx, actor.threadID, observed, &read)
 		return read, err
 	}
 	_, bodyReader := service.host.store.repo.(sessiontree.CanonicalBodyReader)
@@ -82,6 +88,40 @@ func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, 
 	return read, err
 }
 
+// A single append can publish several outputs and tools. The last item alone
+// cannot settle the other observations. Read their exact membership at the
+// same leaf as the tail, without loading the rest of the conversation.
+func (service *threadRuntimeService) readTerminalSource(ctx context.Context, id string, observed []string, read *terminalCanonicalRead) error {
+	input := ThreadWindowInput{ThreadID: identity.ThreadID(id), Limit: 1, ActivityFields: true}
+	options := sessiontree.ItemMembershipWindowOptions{ThreadID: id, Limit: 1, Summary: true, ActivityFields: true}
+	for ids := range slices.Chunk(observed, threadDisplayPageItems) {
+		options.Companions = append(options.Companions, sessiontree.ItemMembershipWindowOptions{
+			ThreadID: id, ItemIDs: ids, Limit: len(ids), OmitMissing: true, ItemsOnly: true, ActivityFields: true,
+		})
+	}
+	window, err := service.readSourceWindow(ctx, options)
+	if err != nil {
+		return err
+	}
+	full, page, err := service.projectSourceWindow(ctx, input, window)
+	if err != nil {
+		return err
+	}
+	page.input = input
+	read.full, read.source = &full, &page
+	read.observations = make(map[string]ThreadItem, len(observed))
+	for _, companion := range window.Companions {
+		view, _, err := service.projectSourceWindow(ctx, input, companion, true)
+		if err != nil {
+			return err
+		}
+		for _, item := range view.Items {
+			read.observations[item.ID] = item
+		}
+	}
+	return nil
+}
+
 func (read terminalCanonicalRead) current(actor *threadRuntimeState) bool {
 	if read.projection == nil {
 		return actor.canonical == nil && actor.state.view.ViewVersion == read.version
@@ -96,6 +136,7 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 			if err := service.installSourceTail(actor, canonical, *read.source); err != nil {
 				return canonicalThreadView{}, err
 			}
+			actor.settleSourceObservations(read.observations)
 			return canonical, nil
 		}
 		actor.sourceWindow = nil
@@ -172,6 +213,35 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 		canonical.TurnKind = facts.kind
 	}
 	return canonical, nil
+}
+
+func (actor *threadRuntimeState) settleSourceObservations(committed map[string]ThreadItem) {
+	items := actor.state.view.Items
+	firstMissing := len(items)
+	for id := range actor.observedItemIDs {
+		index := actor.itemIndexByID(id)
+		if index < 0 {
+			continue
+		}
+		if item, ok := committed[id]; ok {
+			items[index] = item
+			actor.markItemSnapshot(item, ThreadItemReplaced)
+		} else {
+			firstMissing = min(firstMissing, index)
+			actor.markItem(id, ThreadItemRemoved)
+		}
+	}
+	if firstMissing < len(items) {
+		// Sparse positions keep their canonical ordinals across a removal.
+		tail := slices.DeleteFunc(items[firstMissing:], func(item ThreadItem) bool {
+			_, found := committed[item.ID]
+			return actor.observedItemIDs[item.ID] && !found
+		})
+		actor.state.view.Items = items[:firstMissing+len(tail)]
+		actor.invalidateItemIndex()
+	}
+	actor.observedItemIDs = nil
+	actor.state.attemptDraftIDs = nil
 }
 
 func canonicalEntryChangesModel(entry sessiontree.Entry) bool {
