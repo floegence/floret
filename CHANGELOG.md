@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.162.1
+
+- Retire live progress and tool calls when a turn settles, including items
+  published together. Keep them in their original turn when a reader stays
+  connected or reopens the conversation during the next response.
+
 ## v7.162.0
 
 - Add the optional `runtime.ThreadSampler` for a single cancellable, tool-free
