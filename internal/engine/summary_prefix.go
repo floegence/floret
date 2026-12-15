@@ -76,5 +76,5 @@ func (e *Engine) summaryHeadroomReached(ctx context.Context, opts Options, histo
 		// request. Actual compaction propagates preparation failures.
 		return provider.IsCapacityOverflow(err), nil
 	}
-	return input >= limit, frozen.Close()
+	return input.Tokens >= limit, frozen.Close()
 }

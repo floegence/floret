@@ -166,19 +166,30 @@ func TestSummaryProgressTracksOutputAndCacheEvidence(t *testing.T) {
 			events <- provider.StreamEvent{Type: provider.Delta, Text: "first"}
 			events <- provider.StreamEvent{Type: provider.Delta, Text: " second"}
 			events <- provider.StreamEvent{Type: provider.UsageEvent, Usage: provider.Usage{Source: provider.UsageNative, InputTokens: 50, CacheReadTokensReported: reported}}
-			events <- provider.StreamEvent{Type: provider.Done}
+			events <- provider.StreamEvent{Type: provider.Done, Usage: provider.Usage{Source: provider.UsageNative, InputTokens: 50, OutputTokens: 2}}
 			close(events)
 			return events, nil
 		})
 		policy := contextpolicy.Policy{ContextWindowTokens: 20000, ReservedSummaryTokens: 200, RecentTailTokens: 4}
-		g := ProviderSummaryGenerator{Provider: wire, Policy: policy, Progress: func(phase string, batch, attempt int) {
+		g := ProviderSummaryGenerator{Provider: wire, Policy: policy, Progress: func(phase string, batch, attempt int, facts map[string]any) {
 			if batch != 1 || attempt != 1 {
 				t.Fatal("wrong identity")
+			}
+			switch phase {
+			case "measured":
+				if facts["summary_count_source"] != "generic_estimate" || facts["summary_tool_execution_allowed"] != false {
+					t.Fatalf("invalid preflight facts: %+v", facts)
+				}
+			case "stream_finished":
+				tokens, hasTokens := facts["summary_cache_read_tokens"]
+				if facts["summary_cache_read_reported"] != reported || hasTokens != reported || hasTokens && tokens != int64(0) || facts["summary_last_text_ms"] == nil || facts["summary_stream_failed"] != false {
+					t.Fatalf("invalid per-attempt facts: %+v", facts)
+				}
 			}
 			phases = append(phases, phase)
 		}}
 		prep, err := sessioncompaction.Prepare(t.Context(), sessioncompaction.Request{Policy: policy, Now: time.Now(), History: []session.Message{{Role: session.User, Content: strings.Repeat("old ", 500), EntryID: "old"}, {Role: session.User, Content: "new", EntryID: "new"}}}, g)
-		if err != nil || !reflect.DeepEqual(phases, []string{"preparing", "requesting", "waiting", "generating"}) {
+		if err != nil || !reflect.DeepEqual(phases, []string{"preparing", "measured", "requesting", "waiting", "generating", "stream_finished"}) {
 			t.Fatalf("%v: %v", phases, err)
 		}
 		if n, present := prep.Result.Details["summary_native_cache_read_tokens"]; present != reported || present && n != "0" {

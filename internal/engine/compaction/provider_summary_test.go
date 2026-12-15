@@ -347,7 +347,7 @@ func TestProviderSummaryReadsCompleteCanonicalHistory(t *testing.T) {
 func TestSummaryPhysicalDeadlineCoversUnfinishedStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := ProviderSummaryGenerator{Provider: &neverClosingSummaryProvider{started: make(chan struct{})}, TimeoutPolicy: providerattempt.RequestTimeoutPolicy{FirstOutputTimeout: time.Minute}}
-		_, _, err := g.streamSummary(t.Context(), provider.Request{}, nil, 1)
+		_, _, err := g.streamSummary(t.Context(), provider.Request{}, nil, 1, &summaryStreamEvidence{})
 		var timeout *provider.RequestTimeoutError
 		if !errors.As(err, &timeout) || timeout.Details.Stage != "first_output" {
 			t.Fatalf("error=%v", err)

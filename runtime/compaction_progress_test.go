@@ -33,7 +33,8 @@ func TestHostedCompactionUsesExplicitPreparer(t *testing.T) {
 			if !enabled {
 				gateway = wire.outputBudgetGateway
 			}
-			agent := compactionTestAgent(t, gateway, WithAgentHostedTools(provider.HostedToolDefinition{Name: "web_search", Type: "web_search"}))
+			recorder := &calibrationRecorder{}
+			agent := compactionTestAgent(t, gateway, WithAgentEventSink(recorder), WithAgentHostedTools(provider.HostedToolDefinition{Name: "web_search", Type: "web_search"}))
 			_, service := testThreadServiceWithAgent(t, agent)
 			created, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
 			if err != nil {
@@ -52,6 +53,33 @@ func TestHostedCompactionUsesExplicitPreparer(t *testing.T) {
 				t.Fatalf("requests=%d failure=%+v", len(requests), done.Failure)
 			}
 			ordinary, summary := requests[2], requests[3]
+			recorder.mu.Lock()
+			events := append([]Event(nil), recorder.events...)
+			recorder.mu.Unlock()
+			measured, finished := 0, 0
+			for _, ev := range events {
+				if ev.CompactionDebug == nil || ev.CompactionDebug.Stage != observation.CompactionDebugStageSummaryProgress {
+					continue
+				}
+				if ev.CompactionDebug.SummaryBatch != 1 || ev.CompactionDebug.SummaryAttempt != 1 {
+					t.Fatal("summary event attributed to another batch")
+				}
+				switch ev.CompactionDebug.SummaryPhase {
+				case "measured":
+					measured++
+					if ev.Metadata["summary_count_source"] != "prepared_estimate" || ev.Metadata["summary_input_tokens"] != int64(1200) || ev.Metadata["summary_offered_hosted_tools"] != len(summary.HostedTools) || ev.Metadata["summary_tool_execution_allowed"] != false {
+						t.Fatalf("invalid preparation evidence: %+v", ev.Metadata)
+					}
+				case "stream_finished":
+					finished++
+					if ev.Metadata["summary_cache_read_reported"] != false || ev.Metadata["summary_last_text_ms"] == nil || ev.Metadata["summary_stream_ms"] == nil {
+						t.Fatalf("invalid stream evidence: %+v", ev.Metadata)
+					}
+				}
+			}
+			if measured != 1 || finished != 1 {
+				t.Fatalf("measured %d, finished %d", measured, finished)
+			}
 			if summary.ReusePolicy == nil || summary.ReusePolicy.PreferContinuation || len(ordinary.HostedTools) != 1 || len(summary.Messages) < 3 || !strings.Contains(summary.Messages[len(summary.Messages)-1].Text, "Summarize only") {
 				t.Fatalf("invalid summary: tools %d, messages %d", len(summary.HostedTools), len(summary.Messages))
 			}

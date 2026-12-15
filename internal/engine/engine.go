@@ -462,7 +462,7 @@ type committedCompaction struct {
 type CompactionRequest struct {
 	SummaryInputLimit, SummaryWindow int64
 	SummaryBase                      func() (provider.Request, error)
-	SummaryProgress                  func(phase string, batch, attempt int)
+	SummaryProgress                  func(phase string, batch, attempt int, facts map[string]any)
 
 	RunID                     string
 	ThreadID                  string
@@ -3482,13 +3482,14 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			SummaryBase: func() (provider.Request, error) {
 				return e.summaryBase(ctx, opts, step, history, reason)
 			},
-			SummaryProgress: func(phase string, batch, attempt int) {
-				progress := map[string]any{
-					"summary_phase":                  phase,
-					"summary_batch":                  batch,
-					"summary_attempt":                attempt,
-					"compaction_convergence_attempt": compactAttempt,
+			SummaryProgress: func(phase string, batch, attempt int, progress map[string]any) {
+				if progress == nil {
+					progress = make(map[string]any, 4)
 				}
+				progress["summary_phase"] = phase
+				progress["summary_batch"] = batch
+				progress["summary_attempt"] = attempt
+				progress["compaction_convergence_attempt"] = compactAttempt
 				e.emitCompactionDebug(opts, step, operationID, "summary_progress", ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, progress, nil, time.Time{})
 			},
 			RunID:                     opts.RunID,

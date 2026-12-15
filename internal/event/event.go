@@ -1065,7 +1065,7 @@ func publicMetadataStringKey(key string) bool {
 		return true
 	case "pressure_signal", "pressure_source", "pressure_anchor_reason", "confidence", "estimate_source", "estimate_method", "compaction_trigger", "trigger", "reason", "source":
 		return true
-	case "operation_id", "request_id", "stage", "phase", "summary_phase", "compaction_id", "compaction_window_id", "previous_compaction_id", "provider_state_kind":
+	case "operation_id", "request_id", "stage", "phase", "summary_phase", "summary_count_source", "summary_split_reason", "compaction_id", "compaction_window_id", "previous_compaction_id", "provider_state_kind":
 		return true
 	default:
 		return false

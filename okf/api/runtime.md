@@ -950,6 +950,11 @@ Only confirmed provider usage proves cache reads. The optional
 `ThreadRunProgress.Compaction` snapshot tracks preparing, requesting, waiting,
 generating, retrying, validating and installing. One operation clock spans
 batches, retries and convergence attempts. Terminal views clear the snapshot.
+Debug events also report measurement source, input limit, offered definitions,
+capacity reductions and native cache-read presence per batch and attempt. The
+adapter can further restrict declarations. Stream and last-text durations start
+at dispatch. These diagnostics never advance the user-facing phase or include
+summary text.
 The writer reserves total output and safety margin against the whole route
 window, distinct from the reduced cut-planning budget. The optional early probe
 uses the same bounded prepared-input count, releases its own context, and never

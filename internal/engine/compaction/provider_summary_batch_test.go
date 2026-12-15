@@ -191,11 +191,30 @@ func TestProviderSummaryOverflowShrinksSameUnconsumedBatch(t *testing.T) {
 		accepted = append(accepted, req)
 		return summaryEvents("retained facts"), nil
 	})
-	_, details, err := (ProviderSummaryGenerator{Provider: p, Policy: policy}).GenerateSummaryWithDetails(t.Context(), sessioncompaction.Preparation{CompactedHead: messages})
+	overflows, finished := 0, 0
+	g := ProviderSummaryGenerator{Provider: p, Policy: policy, Progress: func(phase string, batch, attempt int, facts map[string]any) {
+		if phase == "stream_finished" {
+			finished++
+			wantBatch := len(accepted)
+			if facts["summary_stream_failed"] == true {
+				wantBatch++
+			}
+			if attempt != finished || batch != wantBatch {
+				t.Fatalf("batch %d attempt %d finished %d accepted %d", batch, attempt, finished, len(accepted))
+			}
+		}
+		if phase == "resizing" && facts["summary_split_reason"] == "provider_capacity" {
+			overflows++
+			if attempt != attempts || batch != len(accepted)+1 {
+				t.Fatal("overflow was attributed to a different request")
+			}
+		}
+	}}
+	_, details, err := g.GenerateSummaryWithDetails(t.Context(), sessioncompaction.Preparation{CompactedHead: messages})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if details.OverflowRetries == 0 || details.Attempts != attempts {
+	if details.OverflowRetries == 0 || details.Attempts != attempts || finished != attempts || overflows != details.OverflowRetries {
 		t.Fatalf("details=%+v attempts=%d", details, attempts)
 	}
 	assertCompleteSummaryTranscript(t, accepted, messages)
