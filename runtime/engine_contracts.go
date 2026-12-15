@@ -159,25 +159,27 @@ type modelGatewayIdentity struct {
 }
 
 type modelRequest struct {
-	RunID            identity.RunID
-	ThreadID         identity.ThreadID
-	TurnID           identity.TurnID
-	TraceID          identity.TraceID
-	PromptScopeID    identity.PromptScopeID
-	LogicalRequestID identity.LogicalRequestID
-	AttemptID        string
-	AttemptEpoch     int
-	Step             int
-	Provider         string
-	Model            string
-	Messages         []modelMessage
-	Tools            []tools.ToolDefinition
-	HostedTools      []publicprovider.HostedToolDefinition
-	MaxOutputTokens  int64
-	Reasoning        config.ReasoningSelection
-	ReusePolicy      *publicprovider.RequestReusePolicy
-	PreviousState    *modelStateEnvelope
-	Labels           RunLabels
+	Compaction                               bool
+	CompactionConsumed, CompactionFragmented []modelMessage
+	RunID                                    identity.RunID
+	ThreadID                                 identity.ThreadID
+	TurnID                                   identity.TurnID
+	TraceID                                  identity.TraceID
+	PromptScopeID                            identity.PromptScopeID
+	LogicalRequestID                         identity.LogicalRequestID
+	AttemptID                                string
+	AttemptEpoch                             int
+	Step                                     int
+	Provider                                 string
+	Model                                    string
+	Messages                                 []modelMessage
+	Tools                                    []tools.ToolDefinition
+	HostedTools                              []publicprovider.HostedToolDefinition
+	MaxOutputTokens                          int64
+	Reasoning                                config.ReasoningSelection
+	ReusePolicy                              *publicprovider.RequestReusePolicy
+	PreviousState                            *modelStateEnvelope
+	Labels                                   RunLabels
 }
 
 func (request modelRequest) MarshalJSON() ([]byte, error) {
@@ -454,7 +456,7 @@ func runtimeProviderUsage(usage provider.Usage) publicprovider.Usage {
 		OutputIncludesReasoning: usage.OutputIncludesReasoning,
 		TotalTokensReported:     usage.TotalTokensReported,
 		InputTokens:             usage.InputTokens, OutputTokens: usage.OutputTokens, ReasoningTokens: usage.ReasoningTokens,
-		CacheReadTokens: usage.CacheReadTokens, CacheWriteTokens: usage.CacheWriteTokens, TotalTokens: usage.TotalTokens,
+		CacheReadTokensReported: usage.CacheReadTokensReported, CacheReadTokens: usage.CacheReadTokens, CacheWriteTokens: usage.CacheWriteTokens, TotalTokens: usage.TotalTokens,
 		CostUSD: usage.CostUSD, Source: string(usage.Source), Available: usage.Available, WindowInputTokens: usage.WindowInputTokens,
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
@@ -82,27 +84,20 @@ func TestFrozenSummaryUsesFullWindowAndGuaranteedOutput(t *testing.T) {
 		tool  bool
 		want  string
 		sent  int
-	}{{"exact_boundary", 106720, false, "shared_prefix", 1}, {"one_over", 106721, false, "isolated", 1}, {"tool_after_text", 106720, true, "isolated", 2}} {
+	}{{"exact_boundary", 106720, false, "canonical", 1}, {"one_over", 106721, false, "", 0}, {"tool_after_text", 106720, true, "", 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			wire := &summaryWireFixture{input: tc.input, tool: tc.tool}
 			policy := contextpolicy.Policy{ContextWindowTokens: 110000, ModelMaxOutputTokens: 64000, ReservedSummaryTokens: 20000}
 			head := []session.Message{{Role: session.System, Content: "original system"}, {Role: session.User, Content: "old head"}}
-			g := ProviderSummaryGenerator{Provider: wire, Model: "fixture", Policy: policy, RouteWindow: 128000, Prefix: func(ctx context.Context, count int, req provider.Request) (provider.Request, requestmeasure.Prefix, string, error) {
-				if count != 1 {
-					t.Fatal("wrong cut")
-				}
-				instruction := req.Messages[0]
-				req.Messages = head
-				req.Cache.Enabled = true
-				handle, _ := wire.PrepareRequest(ctx, req)
-				proof := handle.(requestmeasure.Prepared).InputMeasurementPrefix()
-				handle.Close()
-				req.Messages = append(session.CloneMessages(head), instruction)
-				return req, proof, "", nil
-			}}
+			g := ProviderSummaryGenerator{Provider: wire, Model: "fixture", Policy: policy, RouteWindow: 128000, Base: provider.Request{Messages: head[:1]}}
+			g.Base.Cache.Enabled = true
 			prep := sessioncompaction.Preparation{PrefixMessageCount: 1, CompactedHead: head[1:], RetainedTail: []session.Message{{Role: session.User, Content: "never send tail"}}}
 			text, details, err := g.GenerateSummaryWithDetails(t.Context(), prep)
-			if err != nil || text != "synthetic fact" || details.RequestShape != tc.want || len(wire.sent) != tc.sent || details.NativeCacheReadTokens != 120 || details.Batches != 1 {
+			if tc.want == "" {
+				if err == nil || text != "" || len(wire.sent) != tc.sent || details.Batches != 0 {
+					t.Fatalf("unexpected fallback: err=%v sent=%d", err, len(wire.sent))
+				}
+			} else if err != nil || text != "synthetic fact" || details.RequestShape != tc.want || len(wire.sent) != tc.sent || details.NativeCacheReadTokens != 120 || details.Batches != 1 {
 				t.Fatalf("text=%q details=%+v sent=%d err=%v", text, details, len(wire.sent), err)
 			}
 			for _, req := range wire.sent {
@@ -115,7 +110,7 @@ func TestFrozenSummaryUsesFullWindowAndGuaranteedOutput(t *testing.T) {
 					}
 				}
 			}
-			if tc.input > 106720 && wire.sent[0].Cache.Enabled {
+			if tc.input > 106720 && len(wire.sent) > 0 {
 				t.Fatal("dispatched the oversized original")
 			}
 			for _, f := range wire.frozen {
@@ -136,5 +131,90 @@ func TestServerSummaryRequiresCapacityEvidence(t *testing.T) {
 		if err == nil || text != "" || wire.streams != 0 {
 			t.Fatalf("dispatched without server capacity: %d %q %v", maxOutput, text, err)
 		}
+	}
+}
+
+func TestSummaryFullProbePreservesLowDensityHistory(t *testing.T) {
+	for _, warm := range []bool{true, false} {
+		wire := &summaryWireFixture{input: 96472}
+		history := make([]session.Message, 362)
+		for i := range history {
+			history[i] = session.Message{Role: session.User, Content: strings.Repeat("internationalization ", 128)}
+		}
+		old := sessioncompaction.BuildCheckpointMessage("prior correction", nil, history)
+		history[0] = old
+		prep := sessioncompaction.Preparation{Request: sessioncompaction.Request{History: append(history, session.Message{Role: session.User, Content: "retained tail"}), PreviousSummary: "prior correction"}, PrefixMessageCount: len(history)}
+		g := ProviderSummaryGenerator{Provider: wire, Policy: contextpolicy.Policy{ContextWindowTokens: 295040, ReservedSummaryTokens: 20000}}
+		g.Base.Cache.Enabled = warm
+		_, details, err := g.GenerateSummaryWithDetails(t.Context(), prep)
+		if err != nil || details.Batches != 1 || len(wire.frozen) != 1 || len(wire.sent) != 1 || !wire.frozen[0].closed {
+			t.Fatalf("warm=%v details=%+v err=%v", warm, details, err)
+		}
+		got := wire.sent[0].Messages
+		if len(got) != len(history)+1 || !reflect.DeepEqual(got[:len(history)], history) || !strings.Contains(got[len(history)].Content, "4,096") {
+			t.Fatal("history, checkpoint or writer directive changed")
+		}
+	}
+}
+
+func TestSummaryProgressTracksOutputAndCacheEvidence(t *testing.T) {
+	for _, reported := range []bool{true, false} {
+		var phases []string
+		wire := summaryProviderFunc(func(context.Context, provider.Request) (<-chan provider.StreamEvent, error) {
+			events := make(chan provider.StreamEvent, 5)
+			events <- provider.StreamEvent{Type: provider.Reasoning, Text: "thinking"}
+			events <- provider.StreamEvent{Type: provider.Delta, Text: "first"}
+			events <- provider.StreamEvent{Type: provider.Delta, Text: " second"}
+			events <- provider.StreamEvent{Type: provider.UsageEvent, Usage: provider.Usage{Source: provider.UsageNative, InputTokens: 50, CacheReadTokensReported: reported}}
+			events <- provider.StreamEvent{Type: provider.Done}
+			close(events)
+			return events, nil
+		})
+		policy := contextpolicy.Policy{ContextWindowTokens: 20000, ReservedSummaryTokens: 200, RecentTailTokens: 4}
+		g := ProviderSummaryGenerator{Provider: wire, Policy: policy, Progress: func(phase string, batch, attempt int) {
+			if batch != 1 || attempt != 1 {
+				t.Fatal("wrong identity")
+			}
+			phases = append(phases, phase)
+		}}
+		prep, err := sessioncompaction.Prepare(t.Context(), sessioncompaction.Request{Policy: policy, Now: time.Now(), History: []session.Message{{Role: session.User, Content: strings.Repeat("old ", 500), EntryID: "old"}, {Role: session.User, Content: "new", EntryID: "new"}}}, g)
+		if err != nil || !reflect.DeepEqual(phases, []string{"preparing", "requesting", "waiting", "generating"}) {
+			t.Fatalf("%v: %v", phases, err)
+		}
+		if n, present := prep.Result.Details["summary_native_cache_read_tokens"]; present != reported || present && n != "0" {
+			t.Fatal("lost cache report presence")
+		}
+	}
+}
+
+func TestSummaryToolEventsArePermanentEvenAfterText(t *testing.T) {
+	for _, event := range []provider.StreamEvent{
+		{Type: provider.ToolCallStart},
+		{Type: provider.ToolCallDelta},
+		{Type: provider.ToolCallEnd},
+		{Type: provider.ToolCalls},
+		{Type: provider.HostedToolCall},
+		{Type: provider.HostedToolResult},
+		{Type: provider.Done, Reason: "stop", ToolCalls: []provider.ToolCall{{ID: "call"}}},
+		{Type: provider.Truncated, Reason: "tool_calls"},
+	} {
+		t.Run(string(event.Type), func(t *testing.T) {
+			sends := 0
+			wire := summaryProviderFunc(func(context.Context, provider.Request) (<-chan provider.StreamEvent, error) {
+				sends++
+				out := make(chan provider.StreamEvent, 3)
+				out <- provider.StreamEvent{Type: provider.Delta, Text: "partial"}
+				out <- event
+				out <- provider.StreamEvent{Type: provider.Done}
+				close(out)
+				return out, nil
+			})
+			g := ProviderSummaryGenerator{Provider: wire, Policy: contextpolicy.Policy{ContextWindowTokens: 128000}}
+			prep := sessioncompaction.Preparation{CompactedHead: []session.Message{{Role: session.User, Content: "old fact"}}}
+			text, details, err := g.GenerateSummaryWithDetails(t.Context(), prep)
+			if sends != 1 || !errors.Is(err, errSummaryTool) || text != "" || details.Batches != 0 {
+				t.Fatalf("sends=%d text=%q details=%+v err=%v", sends, text, details, err)
+			}
+		})
 	}
 }

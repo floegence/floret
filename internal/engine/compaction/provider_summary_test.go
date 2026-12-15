@@ -99,7 +99,7 @@ func TestProviderSummaryUsesReservedSummaryTokensOutputCap(t *testing.T) {
 	if req.MaxOutputTokens != 20 {
 		t.Fatalf("summary max output = %d, want 20", req.MaxOutputTokens)
 	}
-	if len(req.Messages) < 2 || !strings.Contains(req.Messages[1].Content, "20 estimated tokens") {
+	if len(req.Messages) < 2 || !strings.Contains(req.Messages[len(req.Messages)-1].Content, "20 estimated tokens") {
 		t.Fatalf("summary prompt missing output budget: %#v", req.Messages)
 	}
 	details := prep.Result.Details
@@ -186,7 +186,7 @@ func TestProviderSummaryUsesCustomPromptOptions(t *testing.T) {
 		t.Fatalf("provider requests = %#v", scripted.Requests)
 	}
 	messages := scripted.Requests[0].Messages
-	if len(messages) < 2 || messages[0].Content != options.WriterSystemPrompt || !strings.Contains(messages[1].Content, "# Acme Conversation Checkpoint") {
+	if len(messages) < 2 || !strings.HasPrefix(messages[len(messages)-1].Content, options.WriterSystemPrompt) || !strings.Contains(messages[len(messages)-1].Content, "# Acme Conversation Checkpoint") {
 		t.Fatalf("custom prompt options not used: %#v", messages)
 	}
 }
@@ -225,8 +225,7 @@ func TestProviderSummaryRequestKeepsFullPreviousSummary(t *testing.T) {
 	if len(scripted.Requests) != 1 {
 		t.Fatalf("provider requests = %#v", scripted.Requests)
 	}
-	prompt := scripted.Requests[0].Messages[1].Content
-	previousBlock := summaryPromptPreviousBlock(t, prompt)
+	previousBlock := sessioncompaction.ExtractCheckpointSummary(scripted.Requests[0].Messages[0].Content)
 	if !strings.Contains(previousBlock, "prev-start") || !strings.Contains(previousBlock, "prev-end") {
 		t.Fatalf("provider prompt should preserve previous summary in full: %q", previousBlock)
 	}
@@ -309,22 +308,6 @@ func int64String(value int64) string {
 	return strconv.FormatInt(value, 10)
 }
 
-func summaryPromptPreviousBlock(t *testing.T, prompt string) string {
-	t.Helper()
-	const startMarker = "Previous summary:\n"
-	const endMarker = "\n\nTranscript to compact:"
-	start := strings.Index(prompt, startMarker)
-	if start < 0 {
-		t.Fatalf("prompt missing previous summary block: %q", prompt)
-	}
-	start += len(startMarker)
-	end := strings.Index(prompt[start:], endMarker)
-	if end < 0 {
-		t.Fatalf("prompt missing transcript marker after previous summary: %q", prompt)
-	}
-	return prompt[start : start+end]
-}
-
 func TestProviderSummaryReadsCompleteCanonicalHistory(t *testing.T) {
 	policy := contextpolicy.Policy{ContextWindowTokens: 256000, ReservedSummaryTokens: 1000, RecentTailTokens: 8, RecentUserTokens: 20}
 	user := "START_FACT\n" + strings.Repeat("正文内容", 600) + "\nEND_FACT: never publish production changes.\n```go\nfunc keep() {\n    return\n}\n```"
@@ -347,7 +330,10 @@ func TestProviderSummaryReadsCompleteCanonicalHistory(t *testing.T) {
 	if len(scripted.Requests) != 1 {
 		t.Fatalf("requests=%d", len(scripted.Requests))
 	}
-	prompt := scripted.Requests[0].Messages[1].Content
+	var prompt string
+	for _, m := range scripted.Requests[0].Messages {
+		prompt += m.Content + m.ToolArgs
+	}
 	for _, fact := range []string{user, answer, tool, args, "REFERENCE_END_FACT", "RUNTIME_FACT"} {
 		if !strings.Contains(prompt, fact) {
 			t.Fatalf("summary did not receive complete canonical content (length=%d)", len(fact))
@@ -361,7 +347,7 @@ func TestProviderSummaryReadsCompleteCanonicalHistory(t *testing.T) {
 func TestSummaryPhysicalDeadlineCoversUnfinishedStream(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := ProviderSummaryGenerator{Provider: &neverClosingSummaryProvider{started: make(chan struct{})}, TimeoutPolicy: providerattempt.RequestTimeoutPolicy{FirstOutputTimeout: time.Minute}}
-		_, _, err := g.streamSummary(t.Context(), provider.Request{}, nil)
+		_, _, err := g.streamSummary(t.Context(), provider.Request{}, nil, 1)
 		var timeout *provider.RequestTimeoutError
 		if !errors.As(err, &timeout) || timeout.Details.Stage != "first_output" {
 			t.Fatalf("error=%v", err)

@@ -2377,6 +2377,7 @@ func runtimeCompactionDebugEventWithError(raw, sanitized event.Event, sanitizedE
 		return nil
 	}
 	out := observation.CompactionDebugEvent{
+		SummaryPhase: stringFromMetadata(meta, "summary_phase"), SummaryBatch: intFromMetadata(meta, "summary_batch"), SummaryAttempt: intFromMetadata(meta, "summary_attempt"),
 		RunID:                            identity.RunID(sanitized.RunID),
 		ThreadID:                         identity.ThreadID(sanitized.ThreadID),
 		TurnID:                           identity.TurnID(sanitized.TurnID),

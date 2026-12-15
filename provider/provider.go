@@ -511,17 +511,25 @@ type Usage struct {
 	// OutputIncludesReasoning means ReasoningTokens is a subset of OutputTokens.
 	OutputIncludesReasoning bool `json:"output_includes_reasoning,omitempty"`
 	// TotalTokensReported distinguishes an explicit native zero from an absent total.
-	TotalTokensReported bool    `json:"total_tokens_reported,omitempty"`
-	InputTokens         int64   `json:"input_tokens,omitempty"`
-	OutputTokens        int64   `json:"output_tokens,omitempty"`
-	ReasoningTokens     int64   `json:"reasoning_tokens,omitempty"`
-	CacheReadTokens     int64   `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens    int64   `json:"cache_write_tokens,omitempty"`
-	TotalTokens         int64   `json:"total_tokens,omitempty"`
-	CostUSD             float64 `json:"cost_usd,omitempty"`
-	Source              string  `json:"source,omitempty"`
-	Available           bool    `json:"available,omitempty"`
-	WindowInputTokens   int64   `json:"window_input_tokens,omitempty"`
+	TotalTokensReported bool  `json:"total_tokens_reported,omitempty"`
+	InputTokens         int64 `json:"input_tokens,omitempty"`
+	OutputTokens        int64 `json:"output_tokens,omitempty"`
+	ReasoningTokens     int64 `json:"reasoning_tokens,omitempty"`
+	// CacheReadTokensReported distinguishes an explicit zero from absent usage.
+	CacheReadTokensReported bool    `json:"cache_read_tokens_reported,omitempty"`
+	CacheReadTokens         int64   `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens        int64   `json:"cache_write_tokens,omitempty"`
+	TotalTokens             int64   `json:"total_tokens,omitempty"`
+	CostUSD                 float64 `json:"cost_usd,omitempty"`
+	Source                  string  `json:"source,omitempty"`
+	Available               bool    `json:"available,omitempty"`
+	WindowInputTokens       int64   `json:"window_input_tokens,omitempty"`
+}
+
+// ReportCacheReadTokens records a provider-supplied cache read count, including zero.
+func (u *Usage) ReportCacheReadTokens(tokens int64) {
+	u.CacheReadTokens = tokens
+	u.CacheReadTokensReported = true
 }
 
 // Normalized derives missing totals using the declared protocol relationship.
@@ -529,6 +537,19 @@ func (u Usage) Normalized() Usage {
 	u.WindowInputTokens = usageaccounting.WindowInput(u.WindowInputTokens, u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens)
 	u.TotalTokens = usageaccounting.Total(u.TotalTokens, u.TotalTokensReported, u.InputTokens, u.OutputTokens, u.ReasoningTokens, u.CacheReadTokens, u.CacheWriteTokens, u.OutputIncludesReasoning)
 	return u
+}
+
+// CompactionPreparer is an optional RequestPreparer extension. The last user
+// message is the summary instruction. Tools are historical declarations only:
+// before dispatch, prohibit execution or omit executable definitions. Replay
+// only verified native input through the cut, never remote continuation. A
+// gateway without this capability receives no tools or state for summaries.
+// Consumed and fragmented are validation-only canonical history for native
+// state. Never send them to the model. Consumed precedes this batch. Fragmented
+// identifies the original exchange when the batch holds only fragments.
+type CompactionPreparer interface {
+	RequestPreparer
+	PrepareCompaction(ctx context.Context, request Request, consumed, fragmented []Message) (PreparedRequest, error)
 }
 
 // RequestPreparer renders a complete provider request before context limits

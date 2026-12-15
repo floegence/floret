@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.164.0
+
+- Use one capacity-checked compaction generator for canonical history and expose
+  live batch and phase progress. Add optional provider.CompactionPreparer,
+  read-only Responses history ranges and explicit cache-read reporting. Existing
+  gateways continue to receive tool-free summary requests.
+
 ## v7.163.0
 
 - Refresh all nine embedded provider inventories. Track DeepSeek V4.1 Flash

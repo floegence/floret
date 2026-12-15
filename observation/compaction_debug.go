@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	CompactionDebugStageSummaryProgress         CompactionDebugStage = "summary_progress"
 	CompactionDebugStageBegin                   CompactionDebugStage = "begin"
 	CompactionDebugStagePoll                    CompactionDebugStage = "poll"
 	CompactionDebugStagePreflight               CompactionDebugStage = "preflight"
@@ -31,7 +32,7 @@ type CompactionDebugStage string
 
 func (s CompactionDebugStage) Valid() bool {
 	switch s {
-	case CompactionDebugStageBegin, CompactionDebugStagePoll, CompactionDebugStagePreflight,
+	case CompactionDebugStageSummaryProgress, CompactionDebugStageBegin, CompactionDebugStagePoll, CompactionDebugStagePreflight,
 		CompactionDebugStageGenerateAttemptStart, CompactionDebugStageGenerateAttemptComplete,
 		CompactionDebugStageRequestRebuildStart, CompactionDebugStageRequestRebuildComplete,
 		CompactionDebugStageRequestValidation, CompactionDebugStageInstallStart, CompactionDebugStageInstallComplete:
@@ -53,6 +54,9 @@ func (s CompactionDebugStatus) Valid() bool {
 }
 
 type CompactionDebugEvent struct {
+	SummaryPhase                     string                 `json:"summary_phase,omitempty"`
+	SummaryBatch                     int                    `json:"summary_batch,omitempty"`
+	SummaryAttempt                   int                    `json:"summary_attempt,omitempty"`
 	RunID                            identity.RunID         `json:"run_id,omitempty"`
 	ThreadID                         identity.ThreadID      `json:"thread_id,omitempty"`
 	TurnID                           identity.TurnID        `json:"turn_id,omitempty"`
@@ -112,6 +116,7 @@ func CompactionDebugEventFromEvent(ev Event) (CompactionDebugEvent, bool) {
 		return CompactionDebugEvent{}, false
 	}
 	out := CompactionDebugEvent{
+		SummaryPhase: stringFromAny(meta["summary_phase"]), SummaryBatch: intFromAny(meta["summary_batch"], 0), SummaryAttempt: intFromAny(meta["summary_attempt"], 0),
 		RunID:                            ev.RunID,
 		ThreadID:                         ev.ThreadID,
 		TurnID:                           ev.TurnID,

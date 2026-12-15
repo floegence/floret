@@ -1908,10 +1908,17 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	}
 	generator := m.thread.harness.options.CompactionGenerator
 	if generator == nil {
+		var base provider.Request
+		if req.SummaryBase != nil {
+			base, err = req.SummaryBase()
+			if err != nil {
+				return compaction.Result{}, nil, err
+			}
+		}
 		generator = enginecompaction.ProviderSummaryGenerator{
-			InputLimit:    req.SummaryInputLimit,
-			RouteWindow:   req.SummaryWindow,
-			Prefix:        req.SummaryPrefix,
+			InputLimit:  req.SummaryInputLimit,
+			RouteWindow: req.SummaryWindow,
+			Base:        base, Progress: req.SummaryProgress,
 			TimeoutPolicy: m.thread.harness.options.ProviderRequestTimeoutPolicy,
 			RetryPolicy:   m.thread.harness.options.ProviderRetryPolicy,
 			Provider:      req.Provider,
@@ -1924,7 +1931,7 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	}
 	compactionID := m.thread.harness.nextID("compaction")
 	prep, err := compaction.Prepare(ctx, compaction.Request{
-		WarmPrefixMessages: req.WarmPrefixMessages, HeadInputBudget: req.HeadInputBudget,
+
 		CompactionID:              compactionID,
 		SupplementalAnchorEntryID: req.SupplementalAnchorEntryID,
 		OperationID:               req.OperationID,

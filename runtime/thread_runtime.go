@@ -309,10 +309,11 @@ const (
 // ThreadRunProgress is the process-local presentation of an advancing run.
 // It is absent while the thread is idle, terminal, or waiting for interaction.
 type ThreadRunProgress struct {
-	Transport *observation.ProviderTransportProgress `json:"transport,omitempty"`
-	Request   *ProviderRequestProgress               `json:"request,omitempty"`
-	Retry     *ProviderRetryProgress                 `json:"retry,omitempty"`
-	Phase     ThreadRunPhase                         `json:"phase"`
+	Compaction *CompactionProgress                    `json:"compaction,omitempty"`
+	Transport  *observation.ProviderTransportProgress `json:"transport,omitempty"`
+	Request    *ProviderRequestProgress               `json:"request,omitempty"`
+	Retry      *ProviderRetryProgress                 `json:"retry,omitempty"`
+	Phase      ThreadRunPhase                         `json:"phase"`
 }
 
 // TurnOutcome is a terminal outcome rendered on one turn, never as thread failure.
@@ -3387,7 +3388,9 @@ func (sink threadRuntimeEventSink) EmitEvent(event Event) {
 		actor.orderAttemptOutput(event.outputOrder)
 		previewChanged := actor.applyArgumentPreview(event)
 		progress, progressEvent := threadRunProgressForEvent(event)
-		if progressEvent {
+		if event.Compaction != nil || event.CompactionDebug != nil {
+			progress, progressEvent = compactionRunProgress(actor.state.view.RunProgress, event)
+		} else if progressEvent {
 			progress = mergeRequestProgress(actor.state.view.RunProgress, progress, event)
 		}
 		view := &actor.state.view
@@ -4815,6 +4818,10 @@ func cloneThreadRunProgress(progress *ThreadRunProgress) *ThreadRunProgress {
 		return nil
 	}
 	copy := *progress
+	if progress.Compaction != nil {
+		v := *progress.Compaction
+		copy.Compaction = &v
+	}
 	copy.Retry = cloneProviderRetryProgress(progress.Retry)
 	copy.Transport = cloneProviderTransportProgress(progress.Transport)
 	if progress.Request != nil {

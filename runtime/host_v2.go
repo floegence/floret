@@ -1129,7 +1129,13 @@ func (adapter agentGatewayAdapter) PrepareModelRequest(ctx context.Context, requ
 	if !ok {
 		return nil, errors.New("provider gateway does not prepare requests")
 	}
-	prepared, err := preparer.Prepare(ctx, providerRequest(request))
+	var prepared provider.PreparedRequest
+	var err error
+	if writer, ok := adapter.gateway.(provider.CompactionPreparer); ok && request.Compaction {
+		prepared, err = writer.PrepareCompaction(ctx, providerRequest(request), providerMessages(request.CompactionConsumed), providerMessages(request.CompactionFragmented))
+	} else {
+		prepared, err = preparer.Prepare(ctx, providerRequest(request))
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1176,11 +1182,16 @@ func (request agentPreparedRequest) RenderedPayloadFingerprint() string {
 
 func (request agentPreparedRequest) Close() error { return request.prepared.Close() }
 
-func providerRequest(request modelRequest) provider.Request {
-	messages := make([]provider.Message, len(request.Messages))
-	for index, message := range request.Messages {
+func providerMessages(source []modelMessage) []provider.Message {
+	messages := make([]provider.Message, len(source))
+	for index, message := range source {
 		messages[index] = providerMessage(message)
 	}
+	return messages
+}
+
+func providerRequest(request modelRequest) provider.Request {
+	messages := providerMessages(request.Messages)
 	definitions := make([]tools.ToolDefinition, len(request.Tools))
 	for index, definition := range request.Tools {
 		definitions[index] = tools.ToolDefinition{

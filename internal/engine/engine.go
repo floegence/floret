@@ -460,34 +460,34 @@ type committedCompaction struct {
 }
 
 type CompactionRequest struct {
-	WarmPrefixMessages                 int
-	HeadInputBudget, SummaryInputLimit int64
-	SummaryWindow                      int64
-	SummaryPrefix                      func(context.Context, int, provider.Request) (provider.Request, requestmeasure.Prefix, string, error)
-	RunID                              string
-	ThreadID                           string
-	TurnID                             string
-	TraceID                            string
-	PromptScopeID                      string
-	Step                               int
-	OperationID                        string
-	RequestID                          string
-	Source                             string
-	SupplementalAnchorEntryID          string
-	History                            []session.Message
-	Policy                             contextpolicy.Policy
-	Trigger                            compaction.Trigger
-	Reason                             compaction.Reason
-	Phase                              compaction.Phase
-	Provider                           provider.Provider
-	ProviderName                       string
-	Model                              string
-	PreviousCompactionID               string
-	PreviousGeneration                 int
-	PreviousWindowID                   string
-	PreviousSummary                    string
-	ContextUsage                       contextpolicy.Usage
-	Details                            map[string]string
+	SummaryInputLimit, SummaryWindow int64
+	SummaryBase                      func() (provider.Request, error)
+	SummaryProgress                  func(phase string, batch, attempt int)
+
+	RunID                     string
+	ThreadID                  string
+	TurnID                    string
+	TraceID                   string
+	PromptScopeID             string
+	Step                      int
+	OperationID               string
+	RequestID                 string
+	Source                    string
+	SupplementalAnchorEntryID string
+	History                   []session.Message
+	Policy                    contextpolicy.Policy
+	Trigger                   compaction.Trigger
+	Reason                    compaction.Reason
+	Phase                     compaction.Phase
+	Provider                  provider.Provider
+	ProviderName              string
+	Model                     string
+	PreviousCompactionID      string
+	PreviousGeneration        int
+	PreviousWindowID          string
+	PreviousSummary           string
+	ContextUsage              contextpolicy.Usage
+	Details                   map[string]string
 }
 
 type ManualCompactionSource interface {
@@ -3476,18 +3476,21 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			"recent_user_tokens":              policy.RecentUserTokens,
 		}
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptStart, ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, attemptDebug, nil, time.Time{})
-		plan, planErr := e.planSummaryPrefix(ctx, opts, step, history, reason, policy)
-		if planErr != nil {
-			err = planErr
-			break
-		}
-		if compactAttempt > 1 {
-			plan.headBudget = 0
-		}
 		result, active, err = manager.Compact(ctx, CompactionRequest{
-			WarmPrefixMessages: plan.previous.CanonicalMessageCount, HeadInputBudget: plan.headBudget, SummaryInputLimit: opts.MaxInputTokens,
-			SummaryWindow:             opts.ContextPolicy.ContextWindowTokens,
-			SummaryPrefix:             plan.request,
+			SummaryInputLimit: opts.MaxInputTokens,
+			SummaryWindow:     opts.ContextPolicy.ContextWindowTokens,
+			SummaryBase: func() (provider.Request, error) {
+				return e.summaryBase(ctx, opts, step, history, reason)
+			},
+			SummaryProgress: func(phase string, batch, attempt int) {
+				progress := map[string]any{
+					"summary_phase":                  phase,
+					"summary_batch":                  batch,
+					"summary_attempt":                attempt,
+					"compaction_convergence_attempt": compactAttempt,
+				}
+				e.emitCompactionDebug(opts, step, operationID, "summary_progress", ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, progress, nil, time.Time{})
+			},
 			RunID:                     opts.RunID,
 			ThreadID:                  opts.ThreadID,
 			TurnID:                    opts.TurnID,

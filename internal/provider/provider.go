@@ -35,6 +35,8 @@ func CountPreparedInput(ctx context.Context, prepared PreparedRequest) (int64, b
 }
 
 type Request struct {
+	Compaction                               bool
+	CompactionConsumed, CompactionFragmented []session.Message
 	// DisableProviderState fences auxiliary generations from native continuation.
 	DisableProviderState bool
 	ModelContextEntryID  string             `json:"-"`
@@ -614,17 +616,19 @@ type Usage struct {
 	// OutputIncludesReasoning means ReasoningTokens is a subset of OutputTokens.
 	OutputIncludesReasoning bool `json:"output_includes_reasoning,omitempty"`
 	// TotalTokensReported distinguishes an explicit native zero from an absent total.
-	TotalTokensReported bool        `json:"total_tokens_reported,omitempty"`
-	InputTokens         int64       `json:"input_tokens,omitempty"`
-	OutputTokens        int64       `json:"output_tokens,omitempty"`
-	ReasoningTokens     int64       `json:"reasoning_tokens,omitempty"`
-	CacheReadTokens     int64       `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens    int64       `json:"cache_write_tokens,omitempty"`
-	TotalTokens         int64       `json:"total_tokens,omitempty"`
-	CostUSD             float64     `json:"cost_usd,omitempty"`
-	Source              UsageSource `json:"source,omitempty"`
-	Available           bool        `json:"available,omitempty"`
-	WindowInputTokens   int64       `json:"window_input_tokens,omitempty"`
+	TotalTokensReported bool  `json:"total_tokens_reported,omitempty"`
+	InputTokens         int64 `json:"input_tokens,omitempty"`
+	OutputTokens        int64 `json:"output_tokens,omitempty"`
+	ReasoningTokens     int64 `json:"reasoning_tokens,omitempty"`
+	// CacheReadTokensReported distinguishes an explicit zero from absent usage.
+	CacheReadTokensReported bool        `json:"cache_read_tokens_reported,omitempty"`
+	CacheReadTokens         int64       `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens        int64       `json:"cache_write_tokens,omitempty"`
+	TotalTokens             int64       `json:"total_tokens,omitempty"`
+	CostUSD                 float64     `json:"cost_usd,omitempty"`
+	Source                  UsageSource `json:"source,omitempty"`
+	Available               bool        `json:"available,omitempty"`
+	WindowInputTokens       int64       `json:"window_input_tokens,omitempty"`
 }
 
 func (u Usage) Normalized() Usage {

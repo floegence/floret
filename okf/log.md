@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-15: Document the single [compaction generator](api/runtime.md#visual-compaction-and-media-locators), native history ranges and live operation progress.
+
 - 2026-12-15: Update [DeepSeek Flash](api/provider.md) and the [nine-provider catalog review](../scripts/model-catalog/README.md).
 
 - 2026-12-14: Describe the read-only [thread sampling contract](api/runtime.md#thread-sampling) and its source checks.

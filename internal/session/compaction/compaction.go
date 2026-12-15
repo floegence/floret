@@ -37,12 +37,12 @@ var (
 )
 
 type SummaryGenerationDetails struct {
+	CacheReadReports                                                                     int
 	RouteWindow, OutputReserve                                                           int64
 	OutputControl                                                                        string
 	NativeInputTokens, NativeOutputTokens, NativeCacheReadTokens, NativeCacheWriteTokens int64
 	InputReported, OutputReported                                                        bool
 	RequestShape                                                                         string
-	IsolationReason                                                                      string
 	Attempts                                                                             int
 	Batches                                                                              int
 	OverflowRetries                                                                      int
@@ -88,8 +88,6 @@ const (
 )
 
 type Request struct {
-	WarmPrefixMessages        int
-	HeadInputBudget           int64
 	CompactionID              string
 	SupplementalAnchorEntryID string
 	OperationID               string
@@ -207,7 +205,6 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	}
 	keptUsers := selectCompactionUsers(history, req)
 	start, tailShrunk := fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, protectedAnchor)
-	start, warmCut := fitWarmPrefix(req, history, keptUsers, start)
 	head := append([]session.Message(nil), history[:start]...)
 	tail := append([]session.Message(nil), history[start:]...)
 	projectedHead, _, _ := session.ProjectProviderHistory(head, "")
@@ -229,9 +226,6 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	recordProjectedToolDetails(details, history, tail)
 	if tailShrunk {
 		details["tail_shrunk_for_compacted_context"] = "true"
-	}
-	if warmCut {
-		details["retained_tail_strategy"] = "verified_prefix_candidate"
 	}
 	result := Result{
 		CompactionID:            req.CompactionID,
@@ -387,14 +381,14 @@ func recordSummaryGenerationDetails(result *Result, details SummaryGenerationDet
 	if details.OutputReported {
 		result.Details["summary_native_output_tokens"] = fmt.Sprint(details.NativeOutputTokens)
 	}
-	if details.NativeCacheReadTokens > 0 {
+	if details.CacheReadReports > 0 {
+		result.Details["summary_cache_read_reports"] = fmt.Sprint(details.CacheReadReports)
+	}
+	if details.NativeCacheReadTokens > 0 || details.CacheReadReports > 0 && details.CacheReadReports == details.Attempts {
 		result.Details["summary_native_cache_read_tokens"] = fmt.Sprint(details.NativeCacheReadTokens)
 	}
 	if details.NativeCacheWriteTokens > 0 {
 		result.Details["summary_native_cache_write_tokens"] = fmt.Sprint(details.NativeCacheWriteTokens)
-	}
-	if details.IsolationReason != "" {
-		result.Details["summary_isolation_reason"] = details.IsolationReason
 	}
 	if details.Attempts <= 0 {
 		details.Attempts = 1
@@ -667,46 +661,6 @@ func ProjectedSummaryPrefix(history []session.Message, policy contextpolicy.Poli
 		return projectedCutLength(history, checkpoint, policy, anchor)
 	}
 	return projectedCutLength(history, nil, policy, anchor)
-}
-
-func fitWarmPrefix(req Request, history, kept []session.Message, start int) (int, bool) {
-	if req.WarmPrefixMessages <= 0 || req.HeadInputBudget <= 0 || req.Trigger == TriggerOverflow || start <= 1 {
-		return start, false
-	}
-	var checkpoint []session.Message
-	if req.PreviousCompactionID != "" {
-		if len(req.History) == 0 || req.History[0].Kind != session.MessageKindCompactionSummary {
-			return start, false
-		}
-		checkpoint = req.History[:1]
-	}
-	fits := func(cut int) bool {
-		prefix := append(append([]session.Message(nil), checkpoint...), history[:cut]...)
-		projected, _, _ := session.ProjectProviderHistory(prefix, "")
-		return len(projected) <= req.WarmPrefixMessages && estimateMessages(projected) <= req.HeadInputBudget
-	}
-	if fits(start) {
-		return start, false
-	}
-	low, high := 0, start-1
-	for low < high {
-		mid := low + (high-low+1)/2
-		if fits(mid) {
-			low = mid
-		} else {
-			high = mid - 1
-		}
-	}
-	low = repairToolBoundary(history, low)
-	if low <= 0 {
-		return start, false
-	}
-	result := Result{Summary: summaryBudgetText(req.Policy), ModelContextBaseline: snapshotAtCut(nil, history[:low]), GoalContextBaseline: session.CurrentGoalContext(history[:low])}
-	active := buildActiveMessages(result, kept, history[low:])
-	if contextpolicy.EstimateMessageContext("", active, req.Policy).InputTokens+contextpolicy.DefaultCheckpointOverheadTokens >= contextpolicy.Threshold(req.Policy) {
-		return start, false
-	}
-	return low, true
 }
 
 func projectedCutLength(history, checkpoint []session.Message, policy contextpolicy.Policy, anchor string) int {
@@ -1051,10 +1005,6 @@ func SummaryWriterSystemPromptWithOptions(options PromptOptions) string {
 	return NormalizePromptOptions(options).WriterSystemPrompt
 }
 
-func SummaryPrompt(prep Preparation, policy contextpolicy.Policy, outputCap int64) string {
-	return SummaryPromptWithOptions(prep, policy, outputCap, PromptOptions{})
-}
-
 // SummaryTranscriptMessage keeps the metadata of a message with every lossless
 // body fragment. Canonical references and context are already rendered by the
 // shared provider-history projection before reaching this boundary.
@@ -1069,7 +1019,7 @@ type SummaryTranscriptPart struct {
 	Image *session.MessageAttachment
 }
 
-func SummaryTranscriptMessages(messages []session.Message) []SummaryTranscriptMessage {
+func SummaryFragments(messages []session.Message, offset int) []SummaryTranscriptMessage {
 	out := make([]SummaryTranscriptMessage, 0, len(messages))
 	for index, msg := range messages {
 		metadata, _ := json.Marshal(struct {
@@ -1099,31 +1049,9 @@ func SummaryTranscriptMessages(messages []session.Message) []SummaryTranscriptMe
 			}
 			parts = append(parts, part)
 		}
-		out = append(out, SummaryTranscriptMessage{Header: fmt.Sprintf("Message %d: %s", index+1, metadata), Parts: parts})
+		out = append(out, SummaryTranscriptMessage{Header: fmt.Sprintf("Message %d: %s", offset+index+1, metadata), Parts: parts})
 	}
 	return out
-}
-
-func SummaryPromptWithOptions(prep Preparation, policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
-	var transcript strings.Builder
-	for _, message := range SummaryTranscriptMessages(prep.CompactedHead) {
-		transcript.WriteString(message.Header + "\n")
-		for _, part := range message.Parts {
-			transcript.WriteString(part.Text + "\n\n")
-		}
-	}
-	return SummaryPromptWithTranscript(prep.Request.PreviousSummary, transcript.String(), policy, outputCap, options)
-}
-
-func SummaryPromptWithTranscript(previousSummary, transcript string, policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
-	return summaryInstructions(policy, outputCap, options) + "Previous summary:\n" + summaryOrNone(previousSummary) + "\n\nTranscript to compact:\n" + transcript
-}
-
-func summaryOrNone(summary string) string {
-	if summary == "" {
-		return "(none)"
-	}
-	return summary
 }
 
 func PrefixSummaryInstruction(policy contextpolicy.Policy, outputCap int64, options PromptOptions) string {
@@ -1142,6 +1070,9 @@ func summaryInstructions(policy contextpolicy.Policy, outputCap int64, options P
 	out.WriteString("schema: " + SummarySchemaVersion + "\n")
 	out.WriteString("## Goals\n## Constraints\n## Completed Work\n## Open Work\n## Key Files\n## Commands And Results\n## Errors And Risks\n## Decisions\n## Next Steps\n\n")
 	out.WriteString(fmt.Sprintf("The final markdown summary must fit within at most %d estimated tokens. ", outputCap))
+	if outputCap > 8192 {
+		out.WriteString("Aim for 4,096 tokens. Use up to 8,192 when needed to retain corrections, open tasks, constraints, verified results and references. Preserve these facts even if the target must be exceeded. ")
+	}
 	if outputCap < policy.ReservedSummaryTokens {
 		out.WriteString("This is a retry after the first summary exceeded the budget or hit the provider output limit; use only terse bullets and keep lower-value details out.\n\n")
 	} else {

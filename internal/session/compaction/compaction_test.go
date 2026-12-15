@@ -732,19 +732,14 @@ func TestSummaryWriterPromptContract(t *testing.T) {
 		}
 	}
 
-	prompt := SummaryPrompt(Preparation{
-		Request:       Request{PreviousSummary: "previous summary body"},
-		CompactedHead: []session.Message{{Role: session.User, Content: "/tmp/file.go failed with E42", EntryID: "u1"}},
-	}, contextpolicy.Normalize(contextpolicy.Policy{ContextWindowTokens: 2000, ReservedOutputTokens: 100, ReservedSummaryTokens: 200, RecentTailTokens: 100}), 200)
+	prompt := PrefixSummaryInstruction(contextpolicy.Policy{ContextWindowTokens: 2000, ReservedSummaryTokens: 200}, 200, PromptOptions{})
 	for _, want := range []string{
 		"# Context Compaction Summary",
 		"## Goals",
 		"## Constraints",
 		"## Next Steps",
-		"Previous summary:",
-		"previous summary body",
-		"Transcript to compact:",
-		"/tmp/file.go failed with E42",
+		"Summarize only the preceding conversation",
+		"Do not continue its tasks or invoke tools",
 		"200 estimated tokens",
 	} {
 		if !strings.Contains(prompt, want) {
@@ -761,9 +756,7 @@ func TestCompactionPromptOptionsCustomizeWriterAndTitle(t *testing.T) {
 	if got := SummaryWriterSystemPromptWithOptions(options); got != options.WriterSystemPrompt {
 		t.Fatalf("writer prompt = %q, want custom prompt", got)
 	}
-	prompt := SummaryPromptWithOptions(Preparation{
-		CompactedHead: []session.Message{{Role: session.User, Content: "old request", EntryID: "u1"}},
-	}, contextpolicy.Normalize(contextpolicy.Policy{ContextWindowTokens: 2000, ReservedOutputTokens: 100, ReservedSummaryTokens: 200, RecentTailTokens: 100}), 200, options)
+	prompt := PrefixSummaryInstruction(contextpolicy.Policy{ContextWindowTokens: 2000, ReservedSummaryTokens: 200}, 200, options)
 	if !strings.Contains(prompt, "# Acme Conversation Checkpoint") || strings.Contains(prompt, "# Context Compaction Summary") {
 		t.Fatalf("custom summary title not applied: %q", prompt)
 	}
@@ -776,98 +769,6 @@ func TestCompactionPromptOptionsCustomizeWriterAndTitle(t *testing.T) {
 	if !strings.Contains(summary, "# Acme Conversation Checkpoint") || strings.Contains(summary, "# Context Compaction Summary") {
 		t.Fatalf("extractive custom title not applied: %q", summary)
 	}
-}
-
-func TestSummaryPromptKeepsFullPreviousSummaryWithinReservedBudget(t *testing.T) {
-	policy := contextpolicy.Normalize(contextpolicy.Policy{
-		ContextWindowTokens:   4000,
-		ReservedOutputTokens:  100,
-		ReservedSummaryTokens: 120,
-		RecentTailTokens:      100,
-	})
-	previousSummary := "prev-start " + strings.Repeat("durable detail ", 22) + "prev-end"
-	oldOneThirdCap := policy.ReservedSummaryTokens / int64(3)
-	if got := contextpolicy.EstimateTextTokens(previousSummary); got <= oldOneThirdCap || got > policy.ReservedSummaryTokens {
-		t.Fatalf("test previous summary estimate = %d, want > %d and <= %d", got, oldOneThirdCap, policy.ReservedSummaryTokens)
-	}
-
-	prompt := SummaryPrompt(Preparation{
-		Request:       Request{PreviousSummary: previousSummary},
-		CompactedHead: []session.Message{{Role: session.User, Content: "head content", EntryID: "u1"}},
-	}, policy, policy.ReservedSummaryTokens)
-	block := summaryPromptPreviousBlock(t, prompt)
-	if !strings.Contains(block, "prev-start") || !strings.Contains(block, "prev-end") {
-		t.Fatalf("previous summary should be preserved in full: %q", block)
-	}
-	if strings.Contains(block, "...[trimmed]") {
-		t.Fatalf("previous summary block should not be token-trimmed: %q", block)
-	}
-}
-
-func TestSummaryPromptNeverDropsHistoryAtWindowBudget(t *testing.T) {
-	previous := "previous facts"
-	first := "first " + strings.Repeat("a", 2000)
-	last := "last " + strings.Repeat("正文", 1000) + " END_FACT"
-	prompt := SummaryPrompt(Preparation{Request: Request{PreviousSummary: previous}, CompactedHead: []session.Message{{Role: session.User, Content: first}, {Role: session.Assistant, Content: last}}}, contextpolicy.Policy{ContextWindowTokens: 260, ReservedSummaryTokens: 80}, 80)
-	for _, want := range []string{previous, first, last} {
-		if !strings.Contains(prompt, want) {
-			t.Fatal("summary renderer dropped history; budgeting belongs to the generator")
-		}
-	}
-}
-
-func TestSummaryPromptTranscriptBudgetIgnoresOrdinaryOutputHeadroom(t *testing.T) {
-	policy := contextpolicy.Normalize(contextpolicy.Policy{
-		ContextWindowTokens:   1000,
-		MaxOutputTokens:       700,
-		ReservedOutputTokens:  10,
-		ReservedSummaryTokens: 80,
-		RecentTailTokens:      10,
-	})
-	prompt := SummaryPrompt(Preparation{
-		CompactedHead: []session.Message{
-			{Role: session.User, Content: strings.Repeat("a", 400), EntryID: "u1"},
-			{Role: session.User, Content: strings.Repeat("b", 800), EntryID: "u2"},
-		},
-	}, policy, 80)
-	if strings.Contains(prompt, "...[older compact scope trimmed]") {
-		t.Fatalf("summary prompt should not trim transcript because ordinary output headroom is large: %q", prompt)
-	}
-}
-
-func TestSummaryPromptRenderingDoesNotSilentlyEnforceRequestBudget(t *testing.T) {
-	policy := contextpolicy.Normalize(contextpolicy.Policy{
-		ContextWindowTokens:   260,
-		MaxOutputTokens:       10,
-		ReservedOutputTokens:  10,
-		ReservedSummaryTokens: 80,
-		RecentTailTokens:      10,
-	})
-	prompt := SummaryPrompt(Preparation{
-		CompactedHead: []session.Message{
-			{Role: session.User, Content: strings.Repeat("a", 400), EntryID: "u1"},
-			{Role: session.User, Content: strings.Repeat("b", 800), EntryID: "u2"},
-		},
-	}, policy, 80)
-	if !strings.Contains(prompt, strings.Repeat("b", 800)) {
-		t.Fatal("summary renderer dropped the last message")
-	}
-}
-
-func summaryPromptPreviousBlock(t *testing.T, prompt string) string {
-	t.Helper()
-	const startMarker = "Previous summary:\n"
-	const endMarker = "\n\nTranscript to compact:"
-	start := strings.Index(prompt, startMarker)
-	if start < 0 {
-		t.Fatalf("prompt missing previous summary block: %q", prompt)
-	}
-	start += len(startMarker)
-	end := strings.Index(prompt[start:], endMarker)
-	if end < 0 {
-		t.Fatalf("prompt missing transcript marker after previous summary: %q", prompt)
-	}
-	return prompt[start : start+end]
 }
 
 func extractivePreviousSummaryBlock(t *testing.T, summary string) string {

@@ -7,7 +7,6 @@ import (
 
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/session/compaction"
-	"github.com/floegence/floret/v7/internal/session/contextpolicy"
 )
 
 func TestParentAgentMessageProjectionSurvivesSteeringRetryAndFork(t *testing.T) {
@@ -116,9 +115,12 @@ func assertParentAgentMessages(t *testing.T, path []Entry) {
 	if !mission || !followup {
 		t.Fatalf("parent-agent attribution was lost: %#v", messages)
 	}
-	prompt := compaction.SummaryPrompt(compaction.Preparation{CompactedHead: messages}, contextpolicy.Normalize(contextpolicy.Policy{
-		ContextWindowTokens: 4000, ReservedOutputTokens: 200, ReservedSummaryTokens: 200,
-	}), 200)
+	var prompt string
+	for _, m := range compaction.SummaryFragments(messages, 0) {
+		for _, part := range m.Parts {
+			prompt += part.Text
+		}
+	}
 	if !strings.Contains(compaction.SummaryWriterSystemPrompt(), "Preserve whether instructions came from a parent agent or the direct user") {
 		t.Fatal("compaction system prompt does not preserve message authorship")
 	}

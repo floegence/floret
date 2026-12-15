@@ -28,6 +28,7 @@ type ResponsesHistoryOptions struct {
 // Use Input for complete replay and estimation; Continuation is optional only
 // when the endpoint and request reuse policy allow server-side continuation.
 type ResponsesHistory struct {
+	readOnly          bool
 	options           ResponsesHistoryOptions
 	canonical         []json.RawMessage
 	records           []responsesHistoryRecord
@@ -52,6 +53,74 @@ type responsesHistoryRecord struct {
 // Nil previous state starts a new history. Callers must enforce ReusePolicy
 // before supplying or retaining state, especially for supplemental secrets.
 func PrepareResponsesHistory(options ResponsesHistoryOptions, canonical []json.RawMessage, previous *State) (*ResponsesHistory, error) {
+	return prepareResponsesHistory(options, canonical, previous, false)
+}
+
+// PrepareCompaction validates the canonical items through a complete cut.
+// Current ends with the writer directive. For subsequent batches it starts
+// with a candidate checkpoint, followed by new history. Consumed and fragmented
+// are prior canonical items and the unsplit source of any fragments. These
+// validation inputs are excluded from the returned read-only model input.
+func (options ResponsesHistoryOptions) PrepareCompaction(current, consumed, fragmented []json.RawMessage, previous *State) (*ResponsesHistory, error) {
+	first := 0
+	if len(consumed) > 0 {
+		first = 1
+	}
+	if len(current) < first+2 {
+		return nil, &ResponsesHistoryError{Code: "invalid_boundary"}
+	}
+	input, err := normalizeResponsesItems(current)
+	if err != nil {
+		return nil, err
+	}
+	batch := input[first : len(input)-1]
+	if len(fragmented) > 0 {
+		batch = fragmented
+	}
+	native, err := options.compactionInput(consumed, batch, previous, len(fragmented) > 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(fragmented) == 0 {
+		input = append(append(input[:first:first], native...), input[len(input)-1])
+	}
+	return &ResponsesHistory{input: input, continuationStart: -1, readOnly: true}, nil
+}
+
+func (options ResponsesHistoryOptions) compactionInput(consumed, batch []json.RawMessage, previous *State, fragmented bool) ([]json.RawMessage, error) {
+	if previous != nil && previous.ReusePolicy != StateReuseCanonicalHistory {
+		return nil, &ResponsesHistoryError{Code: "unsupported_policy"}
+	}
+	canonical := append(consumed[:len(consumed):len(consumed)], batch...)
+	h, err := prepareResponsesHistory(options, canonical, previous, true)
+	if err != nil {
+		return nil, err
+	}
+	start := len(consumed)
+	for _, record := range h.records {
+		if record.Start >= len(consumed) {
+			if fragmented {
+				for _, item := range record.Output {
+					var entry struct{ Type string }
+					if err := json.Unmarshal(item, &entry); err != nil || entry.Type == "web_search_call" {
+						return nil, &ResponsesHistoryError{Code: "invalid_boundary"}
+					}
+				}
+			}
+			continue
+		}
+		if record.Start+len(record.Visible) > len(consumed) {
+			return nil, &ResponsesHistoryError{Code: "invalid_boundary"}
+		}
+		start += len(record.Output) - len(record.Visible)
+	}
+	if fragmented {
+		return nil, nil
+	}
+	return h.input[start:], nil
+}
+
+func prepareResponsesHistory(options ResponsesHistoryOptions, canonical []json.RawMessage, previous *State, compact bool) (*ResponsesHistory, error) {
 	if strings.TrimSpace(options.Kind) == "" || strings.TrimSpace(options.ID) == "" {
 		return nil, &ResponsesHistoryError{Code: "missing_identity"}
 	}
@@ -116,7 +185,10 @@ func PrepareResponsesHistory(options ResponsesHistoryOptions, canonical []json.R
 		// only already-proven segments when validating a later prefix; never scan
 		// for a matching answer elsewhere in the conversation.
 		start := record.Start - originalCursor + cursor
-		if pruned || start > len(normalized) {
+		if compact && !pruned && start == len(normalized) && len(visible) == 0 {
+			return nil, &ResponsesHistoryError{Code: "invalid_boundary"}
+		}
+		if pruned || start > len(normalized) || compact && start == len(normalized) {
 			pruned = true
 			continue
 		}
@@ -126,6 +198,10 @@ func PrepareResponsesHistory(options ResponsesHistoryOptions, canonical []json.R
 			return nil, err
 		}
 		if originalDigest != record.Prefix {
+			// Do not publish a summary that silently omits a native receipt.
+			if compact {
+				return nil, &ResponsesHistoryError{Code: "prefix_mismatch", RecordIndex: &recordIndex, CanonicalIndex: &start}
+			}
 			pruned = true
 			continue
 		}
@@ -151,7 +227,7 @@ func PrepareResponsesHistory(options ResponsesHistoryOptions, canonical []json.R
 		cursor = end
 	}
 	h.input = append(h.input, normalized[cursor:]...)
-	if pruned || len(records) == 0 {
+	if compact || pruned || len(records) == 0 {
 		h.responseID = ""
 	} else if h.responseID != "" {
 		h.continuationStart = cursor
@@ -181,6 +257,9 @@ func (h *ResponsesHistory) Continuation() (string, []json.RawMessage) {
 // The adapter validates terminal evidence; the Engine owns finish disposition
 // and canonical publication. Neither h nor inputs mutate.
 func (h *ResponsesHistory) Commit(responseID string, visible, output []json.RawMessage) (*State, error) {
+	if h.readOnly {
+		return nil, &ResponsesHistoryError{Code: "unsupported_policy"}
+	}
 	if responseID != "" && !validResponsesResponseID(responseID) {
 		return nil, &ResponsesHistoryError{Code: "invalid_response_id"}
 	}

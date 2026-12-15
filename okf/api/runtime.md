@@ -939,14 +939,17 @@ It does not change schema 19 or attachment persistence. Forks preserve locators.
 Activity target refs are presentation, never canonical membership.
 
 The [summary generator](../../internal/engine/compaction/provider_summary.go)
-uses one ordered text/image sequence, UTF-8 fragments, atomic image source labels,
-complete rendered budgets and frozen retry/refit handles. The
-[engine](../../internal/engine/summary_prefix.go) can reuse the measured business
-prefix through the canonical cut, including local tool schemas, but never a
-tool executor or provider continuation. Both cut planning and reconstruction
-require the latest request's exact committed response, not a dispatch intent.
-Ordered image labels follow the shared prefix in the final instruction. An incompatible surface, opaque replay
-that cannot be reproduced, or insufficient space selects isolated batches.
+measures the whole eligible projection first within its probe budget. It uses
+the same system, ordered history and trailing directive for hot and cold
+requests, narrows batches at complete exchanges, and splits only oversized
+exchanges at UTF-8 boundaries with atomic images. A gateway may opt in to
+`provider.CompactionPreparer` to retain declarations and validated native input
+while prohibiting execution. Tool events abort the operation. A consumed range
+validates native item bindings without replaying earlier batches to the model.
+Only confirmed provider usage proves cache reads. The optional
+`ThreadRunProgress.Compaction` snapshot tracks preparing, requesting, waiting,
+generating, retrying, validating and installing. One operation clock spans
+batches, retries and convergence attempts. Terminal views clear the snapshot.
 The writer reserves total output and safety margin against the whole route
 window, distinct from the reduced cut-planning budget. The optional early probe
 uses the same bounded prepared-input count, releases its own context, and never

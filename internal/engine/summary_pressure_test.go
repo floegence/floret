@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	writer "github.com/floegence/floret/v7/internal/engine/compaction"
 	"github.com/floegence/floret/v7/internal/memory"
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
@@ -18,12 +19,13 @@ import (
 
 type headroomProvider struct {
 	budgetControlProvider
-	inputs     []provider.Request
-	count      int64
-	measured   int64
-	lifetime   context.Context
-	countCalls int
-	server     bool
+	inputs      []provider.Request
+	count       int64
+	measured    int64
+	lifetime    context.Context
+	countCalls  int
+	server      bool
+	rejectProbe bool
 }
 type headroomPrepared struct {
 	budgetControlPrepared
@@ -70,6 +72,9 @@ func (p *headroomPrepared) TokenEstimate() provider.TokenEstimate {
 func (p *headroomProvider) PrepareRequest(ctx context.Context, req provider.Request) (provider.PreparedRequest, error) {
 	p.inputs = append(p.inputs, req)
 	p.lifetime = ctx
+	if req.Compaction && p.rejectProbe {
+		return nil, errors.New("summary preparation rejected")
+	}
 	if !p.server && req.Reasoning.BudgetTokens > 0 && req.Reasoning.BudgetTokens >= req.MaxOutputTokens {
 		return nil, errors.New("reasoning exceeds output")
 	}
@@ -86,10 +91,11 @@ func TestSummaryProbeNeverOverridesLegalOrdinaryRequest(t *testing.T) {
 		{"no_server_headroom", 128000, 128000, 0, 100, 0, true},
 		{"reasoning_does_not_fit_writer", 128000, 64000, 20000, 106705, 0, false},
 		{"verified_below_threshold", 322700, 128000, 0, 368225, 289000, false},
+		{"probe_rejected", 128000, 64000, 0, 110000, 99000, false},
 		{"probe_lifetime", 128000, 64000, 0, 110000, 99000, false},
 	} {
 		t.Run(item.name, func(t *testing.T) {
-			wire := &headroomProvider{server: item.server, count: item.estimate, measured: item.measured}
+			wire := &headroomProvider{rejectProbe: item.name == "probe_rejected", server: item.server, count: item.estimate, measured: item.measured}
 			policy := contextpolicy.Policy{ContextWindowTokens: item.window, ModelMaxOutputTokens: item.output}
 			engine, err := New(Config{Provider: wire, Options: Options{Model: "fixture", ProviderName: "fixture", RunID: "run", ThreadID: "thread", TurnID: "turn", ContextPolicy: policy, Reasoning: provider.ReasoningSelection{BudgetTokens: item.reasoning}}})
 			if err != nil {
@@ -102,7 +108,11 @@ func TestSummaryProbeNeverOverridesLegalOrdinaryRequest(t *testing.T) {
 				t.Fatalf("ordinary request blocked: %v %+v", err, req.ContextPressure)
 			}
 			defer closePreparedRequest(req)
-			if item.name == "probe_lifetime" {
+			if item.name == "probe_rejected" {
+				if len(wire.inputs) != 2 || wire.lifetime.Err() == nil || wire.countCalls != 0 {
+					t.Fatal("failed forecast was retried or left active")
+				}
+			} else if item.name == "probe_lifetime" {
 				if len(wire.inputs) != 2 || wire.lifetime.Err() == nil || wire.countCalls != 1 {
 					t.Fatalf("probe lifetime=%v prepares=%d counts=%d", wire.lifetime.Err(), len(wire.inputs), wire.countCalls)
 				}
@@ -134,17 +144,15 @@ func TestSummaryHeadroomDoesNotDeductWriterOutputFromEveryTurn(t *testing.T) {
 	}
 }
 
-func TestEphemeralSummaryDoesNotConsultOrPrepareBusinessHistory(t *testing.T) {
-	wire := &headroomProvider{}
-	engine := &Engine{provider: wire, prompt: cache.NewMemoryStore()}
-	opts := Options{SupplementalContext: []TurnSupplementalContextItem{{Text: "synthetic ephemeral sentinel"}}}
-	plan, err := engine.planSummaryPrefix(t.Context(), opts, 1, nil, compaction.ReasonManual, opts.ContextPolicy)
-	if err != nil || plan.isolation != "ephemeral_overlay" || len(plan.base.Messages) != 0 || len(wire.inputs) != 0 {
-		t.Fatal("ephemeral boundary reached provider preparation")
+func TestEphemeralSummaryExcludesOverlayAndState(t *testing.T) {
+	req := provider.Request{EphemeralUser: &provider.EphemeralUserMessage{Message: session.Message{Role: session.User, Content: "private"}}, PreviousState: &provider.State{ID: "old"}, Cache: cache.CachePolicy{Enabled: true}, Messages: []session.Message{{Role: session.System, Content: "system"}, {Role: session.User, Content: "tail"}}}
+	base := summarySurface(req)
+	if base.Cache.Enabled || base.PreviousState != nil || base.EphemeralUser != nil || len(base.Messages) != 1 || base.Messages[0].Content != "system" {
+		t.Fatal("ephemeral boundary crossed")
 	}
 }
 
-func TestSummaryRequiresMatchingCommittedAttemptAndLabelsOnlyCoveredImages(t *testing.T) {
+func TestSummaryUsesSameProjectionRegardlessOfCacheEvidence(t *testing.T) {
 	wire := &headroomProvider{count: 100}
 	policy := contextpolicy.Policy{ContextWindowTokens: 128000, ModelMaxOutputTokens: 64000}
 	engine, err := New(Config{Provider: wire, Options: Options{ProviderName: "fixture", Model: "fixture", RunID: "run", ThreadID: "thread", TurnID: "turn", ContextPolicy: policy}})
@@ -186,22 +194,18 @@ func TestSummaryRequiresMatchingCommittedAttemptAndLabelsOnlyCoveredImages(t *te
 					t.Fatal(err)
 				}
 			}
-			plan, err := engine.planSummaryPrefix(ctx, opts, 2, history, compaction.ReasonManual, opts.ContextPolicy)
+			base, err := engine.summaryBase(ctx, opts, 2, history, compaction.ReasonManual)
 			if err != nil {
 				t.Fatal(err)
 			}
-			summary, proof, reason, err := plan.request(ctx, 3, provider.Request{MaxOutputTokens: 20000, Messages: []session.Message{{Role: session.User, Content: "summarize"}}})
-			if err != nil {
-				t.Fatal(err)
+			generator := writer.ProviderSummaryGenerator{Base: base, Provider: wire}
+			summary := generator.BatchRequest(compaction.Preparation{}, "", history[:3], opts.ContextPolicy, 20000)
+			if !summary.Compaction || summary.PreviousState != nil || len(summary.Messages) != 4 || summary.Messages[2].Role != session.Tool {
+				t.Fatal("changed canonical summary projection")
 			}
-			if scenario != "committed" {
-				if reason == "" || proof.Valid() || plan.headBudget != 0 || plan.previous.CanonicalMessageCount != 0 {
-					t.Fatal("accepted an unconfirmed prefix")
-				}
-				return
-			}
-			if reason != "" || !proof.Valid() {
-				t.Fatalf("confirmed prefix not shared: %s", reason)
+			_, confirmed, err := cache.LatestCommittedRequest(ctx, engine.prompt, opts.PromptScopeID)
+			if err != nil || confirmed != (scenario == "committed") {
+				t.Fatal("invalid measurement evidence", err)
 			}
 			instruction := summary.Messages[len(summary.Messages)-1].Content
 			first := strings.Index(instruction, session.AttachmentLabel(images[0]))

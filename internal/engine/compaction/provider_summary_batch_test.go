@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/floegence/floret/v7/internal/providerretry"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/internal/provider"
+	"github.com/floegence/floret/v7/internal/providerretry"
 	"github.com/floegence/floret/v7/internal/session"
 	sessioncompaction "github.com/floegence/floret/v7/internal/session/compaction"
 	"github.com/floegence/floret/v7/internal/session/contextpolicy"
@@ -29,7 +30,7 @@ func BenchmarkSelectLongSummaryBatch(b *testing.B) {
 			for index := range history {
 				history[index] = session.Message{Role: session.Assistant, Content: fmt.Sprintf("Observed checkpoint %d: %s", index, strings.Repeat("verified state; ", 10))}
 			}
-			messages := sessioncompaction.SummaryTranscriptMessages(history)
+			messages := sessioncompaction.SummaryFragments(history, 0)
 			b.ReportAllocs()
 			for iteration := 0; b.Loop(); iteration++ {
 				batch, err := generator.selectSummaryBatch(b.Context(), sessioncompaction.Preparation{}, messages, transcriptCursor{}, fmt.Sprint(iteration), policy, policy.ReservedSummaryTokens, 0)
@@ -58,28 +59,55 @@ func assertCompleteSummaryTranscript(t *testing.T, requests []provider.Request, 
 	t.Helper()
 	pattern := regexp.MustCompile(`(?m)^Message ([0-9]+): [^\n]+ \[body byte offset ([0-9]+)\]\n`)
 	bodies := make([]string, len(messages))
+	whole := make([]bool, len(messages))
+	next := 0
 	for _, req := range requests {
-		prompt := req.Messages[1].Content
-		_, transcript, ok := strings.Cut(prompt, "Transcript to compact:\n")
-		if !ok || !utf8.ValidString(transcript) {
-			t.Fatal("missing or invalid transcript")
+		if err := session.ValidateToolHistory(req.Messages); err != nil {
+			t.Fatal(err)
 		}
-		matches := pattern.FindAllStringSubmatchIndex(transcript, -1)
-		for index, match := range matches {
-			ordinal, _ := strconv.Atoi(transcript[match[2]:match[3]])
-			offset, _ := strconv.Atoi(transcript[match[4]:match[5]])
-			if ordinal <= 0 || ordinal > len(bodies) || offset != len(bodies[ordinal-1]) {
-				t.Fatal("fragment gap, duplicate, or order mismatch")
+		if !strings.Contains(req.Messages[len(req.Messages)-1].Content, "Summarize only") {
+			t.Fatal("missing trailing instruction")
+		}
+		for _, m := range req.Messages[:len(req.Messages)-1] {
+			if m.Kind == session.MessageKindCompactionSummary {
+				continue
 			}
-			end := len(transcript)
-			if index+1 < len(matches) {
-				end = matches[index+1][0]
+			transcript := m.Content
+			if !utf8.ValidString(transcript) {
+				t.Fatal("invalid UTF-8")
 			}
-			body := strings.TrimSuffix(transcript[match[1]:end], "\n\n")
-			bodies[ordinal-1] += body
+			matches := pattern.FindAllStringSubmatchIndex(transcript, -1)
+			if len(matches) == 0 {
+				if next >= len(messages) || !reflect.DeepEqual(m, messages[next]) {
+					t.Fatal("canonical message changed", next)
+				}
+				whole[next] = true
+				next++
+				continue
+			}
+			for index, match := range matches {
+				ordinal, _ := strconv.Atoi(transcript[match[2]:match[3]])
+				offset, _ := strconv.Atoi(transcript[match[4]:match[5]])
+				if ordinal <= 0 || ordinal > len(bodies) || whole[ordinal-1] || offset != len(bodies[ordinal-1]) {
+					t.Fatal("fragment gap, duplicate, or order mismatch")
+				}
+				end := len(transcript)
+				if index+1 < len(matches) {
+					end = matches[index+1][0]
+				}
+				body := strings.TrimSuffix(transcript[match[1]:end], "\n\n")
+				if ordinal < next || ordinal > next+1 {
+					t.Fatal("fragment order")
+				}
+				next = ordinal
+				bodies[ordinal-1] += body
+			}
 		}
 	}
 	for index, message := range messages {
+		if whole[index] {
+			continue
+		}
 		want := "Content:\n" + message.Content
 		if message.ToolArgs != "" {
 			want += "\nTool arguments:\n" + message.ToolArgs
@@ -112,7 +140,7 @@ func TestProviderSummaryBatchesWithoutDroppingOrDuplicatingContent(t *testing.T)
 		if len(requests) > 0 {
 			previous = fmt.Sprintf("candidate %d", len(requests))
 		}
-		if summaryPromptPreviousBlock(t, req.Messages[1].Content) != previous {
+		if sessioncompaction.ExtractCheckpointSummary(req.Messages[0].Content) != previous {
 			t.Fatal("batch did not carry exactly the latest summary")
 		}
 		requests = append(requests, req)
@@ -157,7 +185,7 @@ func TestProviderSummaryOverflowShrinksSameUnconsumedBatch(t *testing.T) {
 	attempts := 0
 	p := summaryProviderFunc(func(_ context.Context, req provider.Request) (<-chan provider.StreamEvent, error) {
 		attempts++
-		if len(req.Messages[1].Content) > 5000 {
+		if len(req.Messages[len(req.Messages)-2].Content) > 5000 {
 			return nil, provider.ErrContextOverflow
 		}
 		accepted = append(accepted, req)

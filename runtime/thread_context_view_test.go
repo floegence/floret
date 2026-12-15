@@ -49,6 +49,18 @@ func TestThreadViewPublishesCompactionLifecycleWhileActive(t *testing.T) {
 		t.Fatalf("active context=%+v", active)
 	}
 	start := active.Context.Compactions[0]
+	if active.RunProgress == nil || active.RunProgress.Compaction == nil {
+		t.Fatalf("missing active summary progress: %+v", active.RunProgress)
+	}
+	progress := active.RunProgress.Compaction
+	if progress.OperationID != start.OperationID || progress.Phase != "requesting" || progress.Batch != 1 || progress.Attempt != 1 || progress.StartedAt.IsZero() || progress.UpdatedAt.Before(progress.StartedAt) {
+		t.Fatalf("progress=%+v start=%+v", progress, start)
+	}
+	progress.Phase = "corrupt"
+	fresh, err := service.View(ctx, created.ThreadID)
+	if err != nil || fresh.RunProgress.Compaction.Phase != "requesting" {
+		t.Fatalf("mutated run snapshot: %v", err)
+	}
 	if start.TurnID != admitted.TurnID || start.RunID != admitted.RunID || start.CanonicalOrdinal == 0 || start.Phase != "start" || start.AfterItemID != before.Items[len(before.Items)-1].ID {
 		t.Fatalf("start=%+v", start)
 	}
@@ -61,6 +73,9 @@ func TestThreadViewPublishesCompactionLifecycleWhileActive(t *testing.T) {
 	terminal := waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle && v.LastOutcome != nil })
 	if terminal.Context == nil || len(terminal.Context.Compactions) != 1 {
 		t.Fatalf("terminal context=%+v", terminal.Context)
+	}
+	if terminal.RunProgress != nil {
+		t.Fatalf("terminal retained summary progress: %+v", terminal.RunProgress)
 	}
 	done := terminal.Context.Compactions[0]
 	if done.OperationID != start.OperationID || done.CanonicalOrdinal != start.CanonicalOrdinal || done.AfterItemID != start.AfterItemID || done.Status != "compacted" {

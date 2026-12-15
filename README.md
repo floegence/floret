@@ -63,17 +63,24 @@ The margin is inside the default 10% compaction buffer, not another output reser
 Policies omitting ModelMaxOutputTokens retain their published v7 output-reservation semantics.
 Automatic summary and title requests also respect the opted-in model capability.
 
-Compaction reuses the business system, local tool schemas and original history
-roles only when a committed response matches the latest physical attempt and
-frozen protocol fingerprints prove that the selected head was sent on the same
-route. This is not evidence of a cache hit. The final user instruction follows that head, not the
-retained tail. A checkpoint replaces the covered history only after complete
-generation and validation of the next business request. Hosted tools, ephemeral
-overlays, unprovable wire history and oversized heads use isolated, ordered
-batches instead. No summary dispatches tools or advances provider state. Every
-batch reserves its output and safety margin in the full effective route window;
-server-controlled output needs a known upper bound. Cache eligibility is not a
-measurement of a provider cache hit.
+Compaction uses one ordered generator for manual, threshold and overflow requests.
+It appends the writer instruction to the canonical history through the cut and
+measures the frozen request before dispatch. Capacity pressure narrows the next
+batch at complete exchange boundaries. Only an oversized exchange needs UTF-8
+fragments. Each batch reserves output and the route safety margin. An unknown
+server output ceiling prevents dispatch. Installation requires complete coverage
+and a validated next business request.
+
+Gateways implementing `provider.CompactionPreparer` may preserve historical tool
+declarations when execution is disabled before dispatch. Other gateways receive
+tool-free requests. Native Responses history is validated by
+`ResponsesHistoryOptions.PrepareCompaction` without remote continuation or state
+publication. A provider tool event invalidates the candidate. Prompt similarity
+alone cannot prove a cache hit. Report cache usage with `Usage.ReportCacheReadTokens`.
+
+`ThreadRunProgress.Compaction` exposes the operation, batch, physical attempt,
+generation, phase and server timestamps. The ordinary phase stays compatible.
+Progress events exclude summary content and disappear on settlement.
 
 Gateways declare provider.OutputControlClient or provider.OutputControlServer.
 Client-controlled prepared requests implement PreparedRequestOutputLimiter to

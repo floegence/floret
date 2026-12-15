@@ -25,16 +25,18 @@ func TestProviderSummaryReceivesHistoricalUserAndToolImages(t *testing.T) {
 		if len(req.Tools) != 0 || req.PreviousState != nil || !req.DisableProviderState {
 			t.Fatal("summary gained tools or continuation")
 		}
+		if err := session.ValidateToolHistory(req.Messages); err != nil {
+			t.Fatal(err)
+		}
+		labels := req.Messages[len(req.Messages)-1].Content
 		for _, m := range req.Messages {
-			if m.Role == session.Tool || m.ToolCallID != "" {
-				t.Fatal("fabricated tool exchange")
+			attachments := session.CloneMessageAttachments(m.Attachments)
+			if m.ToolResult != nil {
+				attachments = append(attachments, m.ToolResult.Attachments...)
 			}
-			for _, a := range m.Attachments {
-				if !strings.Contains(m.Content, "media:v1:") || !strings.Contains(m.Content, a.Name) {
-					t.Fatal("image lost adjacent source label")
-				}
-				if strings.Contains(m.Content, a.ResourceRef) {
-					t.Fatal("source label leaked resource authority")
+			for _, a := range attachments {
+				if !strings.Contains(labels, session.AttachmentLabel(a)) || strings.Contains(labels, a.ResourceRef) {
+					t.Fatal("missing or unsafe image label")
 				}
 				received = append(received, a)
 			}
@@ -43,6 +45,7 @@ func TestProviderSummaryReceivesHistoricalUserAndToolImages(t *testing.T) {
 	})
 	_, _, err := (ProviderSummaryGenerator{Provider: p, Policy: contextpolicy.Policy{ContextWindowTokens: 20000, ReservedSummaryTokens: 100}}).GenerateSummaryWithDetails(t.Context(), sessioncompaction.Preparation{CompactedHead: []session.Message{
 		{Role: session.User, Attachments: images[:1]},
+		{Role: session.Assistant, ToolName: "image.read", ToolCallID: "read-1", ToolArgs: "{}"},
 		{Role: session.Tool, ToolName: "image.read", ToolCallID: "read-1", ToolResult: &session.ToolResultView{Attachments: images[1:]}},
 	}})
 	if err != nil {

@@ -75,6 +75,15 @@ type modelGatewayProvider struct {
 
 type preparedModelGatewayProvider struct{ modelGatewayProvider }
 
+func (adapter preparedModelGatewayProvider) SupportsCompactionPreparation() bool {
+	gw, ok := adapter.gateway.(agentGatewayAdapter)
+	if !ok {
+		return false
+	}
+	_, ok = gw.gateway.(publicprovider.CompactionPreparer)
+	return ok
+}
+
 func (adapter preparedModelGatewayProvider) PrepareRequest(ctx context.Context, request provider.Request) (provider.PreparedRequest, error) {
 	projectedRequest, err := adapter.modelRequest(request)
 	if err != nil {
@@ -195,7 +204,16 @@ func (adapter modelGatewayProvider) modelRequest(request provider.Request) (mode
 	if err != nil {
 		return modelRequest{}, err
 	}
+	consumed, err := runtimeModelMessages(request.CompactionConsumed)
+	if err != nil {
+		return modelRequest{}, err
+	}
+	fragmented, err := runtimeModelMessages(request.CompactionFragmented)
+	if err != nil {
+		return modelRequest{}, err
+	}
 	return modelRequest{
+		Compaction: request.Compaction, CompactionConsumed: consumed, CompactionFragmented: fragmented,
 		RunID: identity.RunID(request.RunID), ThreadID: identity.ThreadID(request.ThreadID),
 		TurnID: identity.TurnID(request.TurnID), TraceID: identity.TraceID(request.TraceID),
 		PromptScopeID: identity.PromptScopeID(request.PromptScopeID), LogicalRequestID: identity.LogicalRequestID(request.LogicalRequestID),
@@ -430,7 +448,7 @@ func providerUsage(value publicprovider.Usage) provider.Usage {
 		OutputIncludesReasoning: value.OutputIncludesReasoning,
 		TotalTokensReported:     value.TotalTokensReported,
 		InputTokens:             value.InputTokens, OutputTokens: value.OutputTokens, ReasoningTokens: value.ReasoningTokens,
-		CacheReadTokens: value.CacheReadTokens, CacheWriteTokens: value.CacheWriteTokens,
+		CacheReadTokensReported: value.CacheReadTokensReported, CacheReadTokens: value.CacheReadTokens, CacheWriteTokens: value.CacheWriteTokens,
 		TotalTokens: value.TotalTokens, CostUSD: value.CostUSD, Source: provider.UsageSource(value.Source),
 		Available: value.Available, WindowInputTokens: value.WindowInputTokens,
 	}
