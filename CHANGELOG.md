@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.166.1
+
+- Require structured handoffs for split compaction with explicit preparers.
+  Re-measure a corrected directive once when the writer answers a historical
+  request. Reject another malformed result before advancing the cursor.
+
 ## v7.166.0
 
 - Retain the ordered tool catalog through compaction retries and capacity

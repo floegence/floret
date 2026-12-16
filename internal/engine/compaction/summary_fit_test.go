@@ -218,3 +218,37 @@ func TestBackgroundCandidateExactMatchAndCancellation(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitSummaryRejectsOrdinaryRepliesBeforeAdvancing(t *testing.T) {
+	const checkpoint = "# Context Compaction Summary\nschema: floret.compaction.summary.v1\n## Goals\nKeep the original fact."
+	for _, stop := range []bool{false, true} {
+		wire := &stableToolWriter{}
+		wire.count = func(req provider.Request) (int64, bool) {
+			if len(req.Messages) == 3 && req.Messages[0].Content == "alpha" {
+				return 260000, true
+			}
+			return 500, true
+		}
+		wire.stream = func(req provider.Request) (<-chan provider.StreamEvent, error) {
+			if len(wire.sent) == 1 || stop {
+				return summaryEvents("short ordinary reply"), nil
+			}
+			return summaryEvents(checkpoint), nil
+		}
+		g := fittedGenerator(&wire.clientSummaryWire)
+		g.Provider = wire
+		g.Base.HostedTools = []provider.HostedToolDefinition{{Type: "web_search", Name: "web_search"}}
+		history := []session.Message{{Role: session.User, Content: "alpha"}, {Role: session.User, Content: "beta"}}
+		final, d, err := g.GenerateSummaryWithDetails(t.Context(), sessioncompaction.Preparation{CompactedHead: history})
+		if stop {
+			if err == nil || final != "" || d.Attempts != 2 || d.Batches != 0 {
+				t.Fatalf("invalid checkpoint installed: %+v %v", d, err)
+			}
+		} else if err != nil || final != checkpoint || d.Batches != 2 || d.Attempts != 3 || !strings.Contains(wire.sent[2].Messages[0].Content, "original fact") {
+			t.Fatalf("lost first batch: %+v %v", d, err)
+		}
+		if d.RetryReason != "invalid_checkpoint" || !reflect.DeepEqual(wire.sent[0].Messages[:1], wire.sent[1].Messages[:1]) || !reflect.DeepEqual(wire.sent[1].HostedTools, g.Base.HostedTools) || wire.sent[0].Messages[1].Content == wire.sent[1].Messages[1].Content {
+			t.Fatal("wrong corrective retry surface")
+		}
+	}
+}

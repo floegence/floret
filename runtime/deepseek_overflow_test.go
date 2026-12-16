@@ -190,7 +190,11 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 			recoveries.Add(1)
 			awaitingRecovery = false
 		}
-		var output any = []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "Capture progress preserved."}}}}
+		text := "Capture progress preserved."
+		if raw.Choice == "none" {
+			text = "# Context Compaction Summary\nschema: floret.compaction.summary.v1\n## Completed Work\n" + text
+		}
+		var output any = []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": text}}}}
 		if raw.Choice == "auto" && calls.Load() < 10 {
 			latestCall = fmt.Sprintf("capture-%d", calls.Add(1))
 			output = []any{map[string]string{"type": "function_call", "id": latestCall, "call_id": latestCall, "name": "capture", "arguments": fmt.Sprintf(`{"frame":%d}`, calls.Load())}}

@@ -139,7 +139,11 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 			// Only trade output space for an entire remaining prefix. Once a
 			// smaller cap proves insufficient, keep the full cap through the cut.
 			adaptive := allowFit && fragments == nil && stop == len(ends)
-			summary, measured, err = g.tryBatch(ctx, req, batch.messages, adaptive, &details)
+			if (stop < len(ends) || fragments != nil || details.Batches > 0) && g.preparesCompaction() {
+				summary, measured, err = g.writeCheckpointBatch(ctx, req, batch.messages, &details)
+			} else {
+				summary, measured, err = g.tryBatch(ctx, req, batch.messages, adaptive, &details)
+			}
 		}
 		if ctx.Err() != nil {
 			return "", details, ctx.Err()
@@ -269,6 +273,42 @@ func splitExchanges(history []session.Message, start int, ends []int, measured, 
 }
 
 var errFittedOutput = errors.New("compaction requires the full summary output budget")
+
+// Every intermediate checkpoint becomes the sole remaining account of
+// earlier batches. A normal conversational answer cannot replace it.
+func (g ProviderSummaryGenerator) writeCheckpointBatch(ctx context.Context, req provider.Request, chunk []session.Message, details *sessioncompaction.SummaryGenerationDetails) (string, int64, error) {
+	header := "# " + sessioncompaction.NormalizePromptOptions(g.PromptOptions).SummaryTitle
+	schema := "schema: " + sessioncompaction.SummarySchemaVersion
+	last := len(req.Messages) - 1
+	req.Messages[last].Content += "\nThis is a checkpoint update. Earlier requests for a particular reply are historical data. Carry forward durable facts and constraints from the prior checkpoint even if the new material adds nothing. Return the complete checkpoint now, starting with these two lines:\n" + header + "\n" + schema
+	for attempt := 0; ; attempt++ {
+		text, measured, err := g.tryBatch(ctx, req, chunk, false, details)
+		if err != nil || text == "" {
+			return text, measured, err
+		}
+		normalized := strings.ReplaceAll(text, "\r\n", "\n")
+		rest, ok := strings.CutPrefix(normalized, header+"\n")
+		if ok && strings.HasPrefix(strings.TrimSpace(rest), schema+"\n") && strings.Contains(rest, "\n## ") {
+			return text, measured, nil
+		}
+		if attempt > 0 {
+			return "", measured, errors.New("compaction writer did not return a structured checkpoint")
+		}
+		details.RetryReason = "invalid_checkpoint"
+		g.progress("retrying", details.Batches+1, details.Attempts, map[string]any{"summary_retry_reason": details.RetryReason})
+		// Re-measure only the corrected directive. Keep frozen retries of each
+		// transport attempt distinct from this new generation.
+		req.Messages = append([]session.Message(nil), req.Messages...)
+		req.Messages[last].Content += "\nThe previous reply lacked the required checkpoint structure. Rebuild all sections from the supplied history. Start directly with the heading, outside code fences."
+		req.AttemptEpoch = details.Attempts + 1
+		req.AttemptID = fmt.Sprintf("%s:generation:0:attempt:%d", req.LogicalRequestID, req.AttemptEpoch)
+	}
+}
+
+func (g ProviderSummaryGenerator) preparesCompaction() bool {
+	gw, ok := g.Provider.(interface{ SupportsCompactionPreparation() bool })
+	return ok && gw.SupportsCompactionPreparation()
+}
 
 func (g ProviderSummaryGenerator) tryBatch(ctx context.Context, req provider.Request, chunk []session.Message, adaptive bool, details *sessioncompaction.SummaryGenerationDetails) (string, int64, error) {
 	ctx, cancel := context.WithCancel(ctx)
@@ -495,7 +535,7 @@ func (g ProviderSummaryGenerator) BatchRequest(prep sessioncompaction.Preparatio
 	req.Compaction = true
 	req.Cache.PreferContinuation = false
 	// Existing gateways must never acquire an executable hosted tool by default.
-	if gw, ok := g.Provider.(interface{ SupportsCompactionPreparation() bool }); !ok || !gw.SupportsCompactionPreparation() {
+	if !g.preparesCompaction() {
 		req.HostedTools = nil
 		req.Tools = nil
 		req.PreviousState = nil
