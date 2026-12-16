@@ -196,9 +196,6 @@ func (p GoogleInteractionsProvider) PrepareRequest(ctx context.Context, req prov
 	body.GenerationConfig = &googleGenerationConfig{}
 	if req.Compaction {
 		stateAllowed = false
-		if len(tools) > 0 {
-			body.GenerationConfig.ToolChoice = "none"
-		}
 	}
 	if req.MaxOutputTokens > 0 {
 		body.GenerationConfig.MaxOutputTokens = &req.MaxOutputTokens

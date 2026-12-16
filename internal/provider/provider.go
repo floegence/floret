@@ -17,6 +17,8 @@ import (
 	"github.com/floegence/floret/v7/tools"
 )
 
+var ErrCompactionHostedToolsConflict = errors.New("compaction_hosted_tools_conflict")
+
 var ErrContextOverflow = errors.New("provider context overflow")
 var ErrStreamMissingTerminal = errors.New("provider stream closed without terminal event")
 var ErrStreamNotClosedAfterTerminal = errors.New("provider stream did not close after terminal event")

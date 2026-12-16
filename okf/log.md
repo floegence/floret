@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-16: Define [summary prefix preservation and hosted-tool conflicts](api/runtime.md#visual-compaction-and-media-locators).
+
 - 2026-12-15: Document [read-only thread sampling with a verified request prefix](api/runtime.md#thread-sampling).
 
 - 2026-12-15: Document [native assistant boundaries for summary cuts](api/runtime.md#visual-compaction-and-media-locators).

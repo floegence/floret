@@ -131,7 +131,7 @@ func TestProviderSummaryUsesReservedSummaryTokensOutputCap(t *testing.T) {
 	}
 }
 
-func TestProviderSummaryUsesCapabilityShortReasoningSelection(t *testing.T) {
+func TestProviderSummaryPreservesOmittedReasoning(t *testing.T) {
 	policy := contextpolicy.Policy{ContextWindowTokens: 100000, ReservedOutputTokens: 1000, ReservedSummaryTokens: 20, RecentTailTokens: 8, RecentUserTokens: 20}
 	scripted := harness.NewScriptedProvider(harness.Step(harness.Text("summary ok"), harness.Done()))
 	_, err := sessioncompaction.Prepare(context.Background(), sessioncompaction.Request{
@@ -146,11 +146,7 @@ func TestProviderSummaryUsesCapabilityShortReasoningSelection(t *testing.T) {
 		Provider:     scripted,
 		ProviderName: "fake",
 		Model:        "fake-model",
-		Reasoning: provider.ReasoningCapability{
-			Kind:            provider.ReasoningKindEffort,
-			SupportedLevels: []provider.ReasoningLevel{provider.ReasoningLevelMinimal, provider.ReasoningLevelLow},
-		},
-		Policy: policy,
+		Policy:       policy,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -158,8 +154,8 @@ func TestProviderSummaryUsesCapabilityShortReasoningSelection(t *testing.T) {
 	if len(scripted.Requests) != 1 {
 		t.Fatalf("provider requests = %#v", scripted.Requests)
 	}
-	if got := scripted.Requests[0].Reasoning.Level; got != provider.ReasoningLevelMinimal {
-		t.Fatalf("reasoning level = %q, want minimal", got)
+	if got := scripted.Requests[0].Reasoning.Level; got != "" {
+		t.Fatalf("reasoning level = %q, want omitted", got)
 	}
 }
 

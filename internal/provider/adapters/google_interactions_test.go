@@ -433,7 +433,7 @@ func TestGoogleInteractionsRetainsThoughtOnlyNativeHistory(t *testing.T) {
 	if err := json.Unmarshal(wire.body, &compact); err != nil {
 		t.Fatal(err)
 	}
-	if wire.stateAllowed || len(compact.Tools) != 1 || compact.GenerationConfig.ToolChoice != "none" || len(compact.Input) != 3 || !strings.Contains(string(compact.Input[0]), "checkpoint") || string(compact.Input[1]) != string(body.Input[1]) {
+	if wire.stateAllowed || len(compact.Tools) != 1 || compact.GenerationConfig.ToolChoice != body.GenerationConfig.ToolChoice || len(compact.Input) != 3 || !strings.Contains(string(compact.Input[0]), "checkpoint") || string(compact.Input[1]) != string(body.Input[1]) {
 		t.Fatal("Google summary lost declarations, signed step or execution boundary")
 	}
 	summary.Messages[1] = session.Message{Role: session.Assistant, Content: "drift"}

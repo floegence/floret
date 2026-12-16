@@ -51,7 +51,7 @@ func (e *Engine) summaryHeadroomReached(ctx context.Context, opts Options, histo
 	if _, ok := e.provider.(provider.RequestPreparer); !ok || limit == 0 || req.Reasoning.BudgetTokens >= cap {
 		return false, nil
 	}
-	generator := writer.ProviderSummaryGenerator{Base: summarySurface(req), Provider: e.provider, Reasoning: opts.SummaryReasoning, PromptOptions: opts.CompactionPrompt, Model: req.Model, ProviderName: req.Provider}
+	generator := writer.ProviderSummaryGenerator{Base: summarySurface(req), Provider: e.provider, PromptOptions: opts.CompactionPrompt, Model: req.Model, ProviderName: req.Provider}
 	instruction := generator.Instruction(policy, cap, req.Messages)
 	cost := contextpolicy.EstimateMessageTokens(instruction)
 	if pressure.ProjectedInputTokens < limit-cost || fixedInputTokens(req.RequestEstimate) >= limit-cost {
@@ -103,8 +103,11 @@ func (e *Engine) startSummaryCandidate(ctx context.Context, opts Options, histor
 		}
 	}
 	g := writer.ProviderSummaryGenerator{Base: summarySurface(req), Provider: e.provider, ProviderName: req.Provider, Model: req.Model,
-		Reasoning: opts.SummaryReasoning, PromptOptions: opts.CompactionPrompt, TimeoutPolicy: opts.ProviderRequestTimeoutPolicy, InputLimit: opts.MaxInputTokens}
+		PromptOptions: opts.CompactionPrompt, TimeoutPolicy: opts.ProviderRequestTimeoutPolicy, InputLimit: opts.MaxInputTokens}
 	cap, _ := contextpolicy.SummaryOutputBudget(policy, false)
+	if req.Reasoning.BudgetTokens >= cap {
+		return
+	}
 	probe := g.BatchRequest(summaryProbePreparation(req, req.RunID+":background"), "", head, policy, cap)
 	probe.LogicalRequestID = probe.RunID + ":batch:0"
 	probe.AttemptID, probe.Attempt, probe.AttemptEpoch = probe.LogicalRequestID+":generation:0:attempt:1", 1, 1

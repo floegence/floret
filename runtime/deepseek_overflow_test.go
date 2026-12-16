@@ -173,17 +173,18 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 		if transportBudget {
 			exceeded = len(body) > 900000
 		}
-		if len(raw.Tools) == 0 || raw.Choice != "none" && raw.Choice != "auto" {
+		summary := len(raw.Input) > 0 && bytes.Contains(raw.Input[len(raw.Input)-1]["content"], []byte("Summarize only the preceding conversation"))
+		if len(raw.Tools) == 0 || raw.Choice != "auto" {
 			t.Error("missing tool declarations or choice")
 		}
-		if raw.Choice == "auto" && exceeded {
+		if !summary && exceeded {
 			overflows.Add(1)
 			awaitingRecovery = true
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			fmt.Fprint(w, `{"error":{"code":"request_too_large","message":"Image history exceeds fixture transport budget"}}`)
 			return
 		}
-		if awaitingRecovery && raw.Choice == "auto" {
+		if awaitingRecovery && !summary {
 			if images == 0 || lastOutput != latestCall {
 				t.Errorf("recovery lost latest tool image: count=%d call=%s want=%s", images, lastOutput, latestCall)
 			}
@@ -191,11 +192,11 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 			awaitingRecovery = false
 		}
 		text := "Capture progress preserved."
-		if raw.Choice == "none" {
+		if summary {
 			text = "# Context Compaction Summary\nschema: floret.compaction.summary.v1\n## Completed Work\n" + text
 		}
 		var output any = []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": text}}}}
-		if raw.Choice == "auto" && calls.Load() < 10 {
+		if !summary && calls.Load() < 10 {
 			latestCall = fmt.Sprintf("capture-%d", calls.Add(1))
 			output = []any{map[string]string{"type": "function_call", "id": latestCall, "call_id": latestCall, "name": "capture", "arguments": fmt.Sprintf(`{"frame":%d}`, calls.Load())}}
 		}

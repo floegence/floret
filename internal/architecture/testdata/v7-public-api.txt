@@ -309,6 +309,7 @@ field DeepSeekOptions.Temperature *float64
 field DeepSeekOptions.TopP *float64
 field DeepSeekOptions.ResponseFormat string
 field DeepSeekOptions.ResolveAttachment func(context.Context, github.com/floegence/floret/v7/provider.Attachment) ([]byte, error)
+var ErrCompactionHostedToolsConflict error
 var ErrContextOverflow error
 var ErrRequestTimeout error
 func EstimateRenderedRequest func(request github.com/floegence/floret/v7/provider.RenderedRequest) (github.com/floegence/floret/v7/provider.TokenEstimate, error)

@@ -19,6 +19,11 @@ import (
 	"github.com/floegence/floret/v7/tools"
 )
 
+// ErrCompactionHostedToolsConflict means the gateway cannot prevent hosted
+// execution while preserving the ordinary request prefix. Return it before
+// dispatch so the runtime can defer optional compaction.
+var ErrCompactionHostedToolsConflict = internalprovider.ErrCompactionHostedToolsConflict
+
 // OpenAICompatibleOptions configures an explicit OpenAI chat-completions
 // transport. BaseURL is the API root; the gateway sends requests to
 // BaseURL/chat/completions.
@@ -213,6 +218,9 @@ func NewGoogleInteractions(options GoogleInteractionsOptions) (Gateway, error) {
 func (g *officialGateway) PrepareCompaction(ctx context.Context, request Request, consumed, fragmented []Message) (PreparedRequest, error) {
 	if request.ReusePolicy != nil && request.ReusePolicy.PreferContinuation || len(request.Messages) < 2 || request.Messages[len(request.Messages)-1].Role != RoleUser {
 		return nil, errors.New("invalid summary request")
+	}
+	if len(request.HostedTools) > 0 {
+		return nil, ErrCompactionHostedToolsConflict
 	}
 	req := g.request(request)
 	req.Compaction = true

@@ -111,12 +111,8 @@ func TestOfficialOrderedSchemaHTTPFrozenRetries(t *testing.T) {
 			if err := json.Unmarshal(drain(summary), &compact); err != nil {
 				t.Fatal(err)
 			}
-			want := `"none"`
-			if kind == "anthropic" {
-				want = `{"type":"none"}`
-			}
-			if !bytes.Equal(before["tools"], compact["tools"]) || string(compact["tool_choice"]) != want {
-				t.Fatal("summary changed tools or allowed execution")
+			if !bytes.Equal(before["tools"], compact["tools"]) || !bytes.Equal(before["tool_choice"], compact["tool_choice"]) {
+				t.Fatal("summary changed tools or tool choice")
 			}
 
 		})

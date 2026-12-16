@@ -1272,7 +1272,6 @@ func (h *AgentHarness) engineOptions() engine.Options {
 	engineOptions := engine.Options{ProviderRequestTimeoutPolicy: h.options.ProviderRequestTimeoutPolicy, ProviderRetryPolicy: h.options.ProviderRetryPolicy, StateCompatibilityKey: strings.TrimSpace(h.options.StateCompatibilityKey)}
 	engineOptions.BackgroundCompaction = h.options.BackgroundCompaction && h.options.CompactionGenerator == nil
 	engineOptions.CompactionPrompt = h.options.CompactionPrompt
-	engineOptions.SummaryReasoning = h.options.Reasoning
 	policy := h.options.TurnPolicy
 	limits := h.options.LoopLimits
 	if policy.ContextPolicy.ContextWindowTokens > 0 ||
@@ -1916,7 +1915,6 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 			Provider:      req.Provider,
 			ProviderName:  req.ProviderName,
 			Model:         req.Model,
-			Reasoning:     m.thread.harness.options.Reasoning,
 			Policy:        req.Policy,
 			PromptOptions: m.thread.harness.options.CompactionPrompt,
 		}

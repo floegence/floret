@@ -178,7 +178,6 @@ type EffectResultFinalizer func(context.Context, EffectResultFinalizationRequest
 type Options struct {
 	CompactionPrompt     compaction.PromptOptions
 	BackgroundCompaction bool
-	SummaryReasoning     provider.ReasoningCapability
 	// MessageRevisionID is read from the admitted canonical path, never a host hint.
 	MessageRevisionID string
 	GoalToolName      string
@@ -3538,6 +3537,10 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 				status = ContextCompactDebugStatusCancelled
 			}
 			e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptComplete, status, trigger, reason, beforePressure, usage, lifecycle, withCompactionNextAction(attemptDebug, compactionErrorNextAction(ctx, trigger, reason, nextAction, err)), err, attemptStarted)
+			if softPressure && errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
+				e.emitCompactionNoop(opts, step, operationID, trigger, provider.ErrCompactionHostedToolsConflict.Error(), beforePressure, usage, lifecycle)
+				return history, provider.Request{}, compaction.Result{}, ErrCompactionNoop
+			}
 			if manualCompactionNoopError(err, trigger, reason) || (softPressure && errors.Is(err, compaction.ErrNoCutPoint)) {
 				e.emitCompactionNoop(opts, step, operationID, trigger, "no_compactable_context", beforePressure, usage, lifecycle)
 				return append([]session.Message(nil), history...), provider.Request{}, compaction.Result{}, ErrCompactionNoop

@@ -557,9 +557,6 @@ func (g *deepSeekGateway) render(ctx context.Context, req Request, cut *deepSeek
 	if len(definitions) > 0 {
 		body["tools"] = definitions
 		body["tool_choice"] = "auto"
-		if cut != nil {
-			body["tool_choice"] = "none"
-		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -1217,6 +1214,9 @@ func (g *deepSeekGateway) Prepare(ctx context.Context, req Request) (PreparedReq
 func (g *deepSeekGateway) PrepareCompaction(ctx context.Context, req Request, consumed, fragmented []Message) (PreparedRequest, error) {
 	if req.ReusePolicy != nil && req.ReusePolicy.PreferContinuation || len(req.Messages) < 2 || req.Messages[len(req.Messages)-1].Role != RoleUser {
 		return nil, errors.New("invalid DeepSeek summary request")
+	}
+	if len(req.HostedTools) > 0 {
+		return nil, ErrCompactionHostedToolsConflict
 	}
 	return g.prepare(ctx, req, &deepSeekCut{consumed: consumed, fragmented: fragmented})
 }

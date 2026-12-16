@@ -19,8 +19,7 @@ func (*clientSummaryWire) OutputTokenControl() string { return "client" }
 
 func fittedGenerator(w *clientSummaryWire) ProviderSummaryGenerator {
 	return ProviderSummaryGenerator{Provider: w, ProviderName: "test", Model: "model", Policy: contextpolicy.Policy{ContextWindowTokens: 250000, ModelMaxOutputTokens: 64000, ReservedSummaryTokens: 20000},
-		Base:      provider.Request{Model: "model", Reasoning: provider.ReasoningSelection{Level: provider.ReasoningLevelHigh}},
-		Reasoning: provider.ReasoningCapability{DisableSupported: true}}
+		Base: provider.Request{Model: "model", Reasoning: provider.ReasoningSelection{Level: provider.ReasoningLevelHigh}}}
 }
 
 type stableToolWriter struct{ clientSummaryWire }
@@ -65,7 +64,7 @@ func TestAdaptiveSummaryFrozenBoundaries(t *testing.T) {
 			if err != nil || len(wire.sent) != 1 || len(wire.frozen) != tc.probes || !reflect.DeepEqual(wire.sent[0].Messages[:2], history) || d.Batches != 1 || d.Attempts != 1 || d.OutputCap != tc.want || d.OutputReserve != tc.want || d.RequestBudgetTokens != tc.input+tc.want {
 				t.Fatalf("details=%+v sent=%d err=%v", d, len(wire.sent), err)
 			}
-			if wire.sent[0].Reasoning.Level != provider.ReasoningLevelOff || g.Base.Reasoning.Level != provider.ReasoningLevelHigh {
+			if wire.sent[0].Reasoning.Level != provider.ReasoningLevelHigh || g.Base.Reasoning.Level != provider.ReasoningLevelHigh {
 				t.Fatal("wrong reasoning surface")
 			}
 			for _, f := range wire.frozen {
@@ -114,7 +113,6 @@ func TestFittedSummaryRejectsRouteAndReasoningOverflow(t *testing.T) {
 		g := fittedGenerator(wire)
 		g.InputLimit = route
 		if route == 0 {
-			g.Reasoning = provider.ReasoningCapability{}
 			g.Base.Reasoning.BudgetTokens = 4096
 		}
 		if text, err := g.GenerateSummary(t.Context(), sessioncompaction.Preparation{CompactedHead: []session.Message{{Role: session.User, Content: "fact"}}}); err == nil || text != "" || len(wire.sent) != 0 {
@@ -250,5 +248,15 @@ func TestSplitSummaryRejectsOrdinaryRepliesBeforeAdvancing(t *testing.T) {
 		if d.RetryReason != "invalid_checkpoint" || !reflect.DeepEqual(wire.sent[0].Messages[:1], wire.sent[1].Messages[:1]) || !reflect.DeepEqual(wire.sent[1].HostedTools, g.Base.HostedTools) || wire.sent[0].Messages[1].Content == wire.sent[1].Messages[1].Content {
 			t.Fatal("wrong corrective retry surface")
 		}
+	}
+}
+
+func TestSummaryCannotDiscardExplicitReasoningBudget(t *testing.T) {
+	wire := &clientSummaryWire{}
+	g := fittedGenerator(wire)
+	g.Base.Reasoning = provider.ReasoningSelection{BudgetTokens: g.Policy.ReservedSummaryTokens}
+	_, err := g.GenerateSummary(t.Context(), sessioncompaction.Preparation{CompactedHead: []session.Message{{Role: session.User, Content: "fact"}}})
+	if err == nil || len(wire.frozen) > 0 || len(wire.sent) > 0 {
+		t.Fatal("invalid reasoning budget reached preparation")
 	}
 }

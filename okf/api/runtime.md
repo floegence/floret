@@ -1001,7 +1001,11 @@ batches, retries and convergence attempts. Terminal views clear the snapshot.
 Debug events also report measurement source, input limit, offered definitions,
 capacity reductions and native cache-read presence per batch and attempt. The
 writer retains the full ordered catalog through output refits, splits and retries.
-Built-in gateways disable calls on the wire. Stateful adapters bind
+Built-in gateways preserve ordinary reasoning and tool selection. Local calls
+abort the summary before dispatch. Gateways must prevent hosted side effects
+with a cache-compatible protocol control or return
+`provider.ErrCompactionHostedToolsConflict` before sending. This defers soft
+threshold work and stops manual and required compaction. Stateful adapters bind
 native output to the original range before replacing consumed input with the
 checkpoint. Summary responses cannot publish continuation state.
 The initial cut, preflight and tail shrinking keep adjacent native assistant

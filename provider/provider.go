@@ -554,7 +554,10 @@ func (u Usage) Normalized() Usage {
 
 // CompactionPreparer is an optional RequestPreparer extension. The last user
 // message is the summary instruction. Tools are historical declarations only:
-// preserve the ordered definitions and prohibit execution before dispatch.
+// preserve the ordered definitions, reasoning and ordinary tool selection.
+// The runtime rejects local calls. Gateways must prevent server-side execution
+// before dispatch using a prefix-compatible protocol control or return
+// ErrCompactionHostedToolsConflict.
 // Replay only verified native input through the cut, never remote continuation. A
 // gateway without this capability receives no tools or state for summaries.
 // Consumed and fragmented are validation-only canonical history for native

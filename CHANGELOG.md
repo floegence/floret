@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v7.168.0
+
+- Preserve ordinary reasoning and tool selection across summary batches,
+  retries and capacity probes. Reject local tool calls during generation.
+- Add `provider.ErrCompactionHostedToolsConflict` for gateways that cannot
+  safely disable hosted execution with the same prefix. A legal ordinary
+  request can proceed when optional compression encounters this conflict.
+
 ## v7.167.0
 
 - Add `provider.ThreadSampleGateway` for read-only reuse of a verified request
@@ -510,6 +518,14 @@
 
 ## Unreleased
 
+## v7.168.0
+
+- Preserve ordinary reasoning and tool selection across summary batches,
+  retries and capacity probes. Reject local tool calls during generation.
+- Add `provider.ErrCompactionHostedToolsConflict` for gateways that cannot
+  safely disable hosted execution with the same prefix. A legal ordinary
+  request can proceed when optional compression encounters this conflict.
+
 - Preserve canonical completed host-work notices admitted after a failed-turn retry checkpoint. Retry and restart retain the confirmed tool result without replaying its effect, while ordinary message suffixes still fail prefix validation.
 
 - Read latest editable input through cancellable, bounded metadata pages and
@@ -603,6 +619,14 @@
 - Preserve built-in semantic identity across Goal, input, Activity, restart and the schema 36 to 37 migration.
 
 ## Unreleased
+
+## v7.168.0
+
+- Preserve ordinary reasoning and tool selection across summary batches,
+  retries and capacity probes. Reject local tool calls during generation.
+- Add `provider.ErrCompactionHostedToolsConflict` for gateways that cannot
+  safely disable hosted execution with the same prefix. A legal ordinary
+  request can proceed when optional compression encounters this conflict.
 
 - Route malformed non-empty model tool arguments through the existing bounded
   Engine correction episode. Preserve raw DeepSeek call history and confirmed

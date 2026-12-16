@@ -90,3 +90,22 @@ func TestCompactionTimeoutIsFailureForEveryTrigger(t *testing.T) {
 		})
 	}
 }
+
+func TestHostedConflictDefersOnlyOptionalCompaction(t *testing.T) {
+	for _, hard := range []bool{false, true} {
+		cause := provider.ErrCompactionHostedToolsConflict
+		e := &Engine{sink: &event.Recorder{}, compactor: decisionFailingCompactor{cause}}
+		policy := contextpolicy.Policy{ContextWindowTokens: 1000, ReservedOutputTokens: 100}
+		opts := Options{RunID: "run", ThreadID: "thread", TurnID: "turn", Model: "model", ContextPolicy: policy}
+		history := []session.Message{{Role: session.User, Content: "old"}, {Role: session.Assistant, Content: "answer"}, {Role: session.User, Content: "new"}}
+		pressure := contextpolicy.ContextPressure{CompactionNeeded: true, HardLimitExceeded: hard}
+		_, _, _, err := e.runCompaction(t.Context(), opts, 1, history, NewContextPressureTracker("scope"), 1, false, compaction.TriggerPreRequest, compaction.ReasonThreshold, contextpolicy.Usage{InputTokens: 900}, nil, pressure, ManualCompactionRequest{}, compactionRequestSnapshot(provider.Request{ContextPolicy: policy}, nil), ContextCompactDebugNextActionProviderRequest)
+		want := ErrCompactionNoop
+		if hard {
+			want = cause
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("hard=%t conflict=%v", hard, err)
+		}
+	}
+}

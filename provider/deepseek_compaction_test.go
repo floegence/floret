@@ -3,6 +3,7 @@ package provider_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,7 +29,7 @@ func TestDeepSeekCompactionReplaysNativeRangeAndDefinitions(t *testing.T) {
 		}
 		received <- p
 		w.Header().Set("Content-Type", "text/event-stream")
-		if p.Choice == "none" {
+		if bytes.Contains(p.Input[len(p.Input)-1], []byte("directive")) {
 			fmt.Fprint(w, `data: {"type":"response.completed","response":{"id":"summary","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"summary"}]}]}}`+"\n\n")
 			return
 		}
@@ -55,11 +56,12 @@ func TestDeepSeekCompactionReplaysNativeRangeAndDefinitions(t *testing.T) {
 	send()
 	answer := provider.Message{Role: provider.RoleAssistant, Text: "answer", Reasoning: "consider"}
 	req.Messages = append(req.Messages, answer, user("retained tail"))
-	normal := send()
-	writer, ok := gw.(provider.CompactionPreparer)
-	if !ok {
-		t.Fatal("missing DeepSeek compaction preparation")
+	writer := gw.(provider.CompactionPreparer)
+	if _, err := writer.PrepareCompaction(t.Context(), req, nil, nil); !errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
+		t.Fatal("prepared a summary with active hosted search")
 	}
+	req.HostedTools = nil
+	normal := send()
 	req.ReusePolicy = &provider.RequestReusePolicy{ProviderStateAllowed: true}
 	summarize := func(consumed []provider.Message) payload {
 		frozen, err := writer.PrepareCompaction(t.Context(), req, consumed, nil)
@@ -77,8 +79,8 @@ func TestDeepSeekCompactionReplaysNativeRangeAndDefinitions(t *testing.T) {
 			}
 		}
 		p := <-received
-		if normal.Choice != "auto" || p.Choice != "none" || !bytes.Equal(normal.Tools, p.Tools) || !bytes.Contains(p.Tools, []byte("web_search")) {
-			t.Fatal("changed tool catalog or enabled execution")
+		if normal.Choice != "auto" || p.Choice != normal.Choice || !bytes.Equal(normal.Tools, p.Tools) || bytes.Contains(p.Tools, []byte("web_search")) {
+			t.Fatal("changed tool catalog or choice")
 		}
 		return p
 	}

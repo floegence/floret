@@ -38,7 +38,6 @@ type ProviderSummaryGenerator struct {
 	Provider      provider.Provider
 	ProviderName  string
 	Model         string
-	Reasoning     provider.ReasoningCapability
 	Policy        contextpolicy.Policy
 	PromptOptions sessioncompaction.PromptOptions
 }
@@ -74,6 +73,9 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 		policy.ContextWindowTokens = g.RouteWindow
 	}
 	cap, reserve := contextpolicy.SummaryOutputBudget(policy, g.serverControlled())
+	if g.Base.Reasoning.BudgetTokens > 0 && g.Base.Reasoning.BudgetTokens >= cap {
+		return "", details, errors.New("summary output capacity cannot fit the active reasoning budget and text")
+	}
 	if reserve <= 0 {
 		return "", details, errors.New("server-managed summary output has no known upper bound")
 	}
@@ -514,6 +516,9 @@ func (g ProviderSummaryGenerator) generateBatch(ctx context.Context, req provide
 			details.RetryCapTokens, _ = contextpolicy.SummaryOutputBudget(req.ContextPolicy, false)
 			return "", errFittedOutput
 		}
+		if req.Reasoning.BudgetTokens >= retrySummaryCap(cap) {
+			return "", errors.New("summary retry capacity cannot fit the active reasoning budget and text")
+		}
 		req.MaxOutputTokens = retrySummaryCap(cap)
 		details.RetryCapTokens = req.MaxOutputTokens
 		if frozen != nil {
@@ -544,9 +549,6 @@ func (g ProviderSummaryGenerator) BatchRequest(prep sessioncompaction.Preparatio
 		req.PreviousState = nil
 	}
 	req.DisableProviderState = req.PreviousState == nil
-	if short := provider.ShortRequestReasoningSelection(g.Reasoning); !short.IsZero() || req.Reasoning.BudgetTokens >= cap {
-		req.Reasoning = short
-	}
 	messages := make([]session.Message, 0, len(req.Messages)+len(chunk)+2)
 	messages = append(messages, req.Messages...)
 	if previous != "" {
