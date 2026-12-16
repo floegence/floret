@@ -91,7 +91,7 @@ func TestSourcePublicationMembershipClosure(t *testing.T) {
 				if direction == ThreadWindowAround {
 					input.AnchorID = "tool-75"
 				}
-				sub := &ThreadUpdateSubscription{windowed: true, updates: make(chan queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), authorized: map[string]bool{"thread": true}, windows: map[string]threadWindowInterest{"thread": {version: 1, lifetime: lifetime, sourceInput: input, activityFields: true, anchor: "assistant-intermediate", limit: threadDisplayPageItems}}}
+				sub := &ThreadUpdateSubscription{windowed: true, updates: make(chan *queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), authorized: map[string]bool{"thread": true}, windows: map[string]threadWindowInterest{"thread": {version: 1, lifetime: lifetime, sourceInput: input, activityFields: true, anchor: "assistant-intermediate", limit: threadDisplayPageItems}}}
 				service := &threadRuntimeService{published: map[string]uint64{}, updateSubscribers: map[*ThreadUpdateSubscription]struct{}{sub: {}}}
 				actor.service, sub.service = service, service
 				defer sub.Close()

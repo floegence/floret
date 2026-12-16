@@ -108,22 +108,23 @@ type ThreadUpdate struct {
 }
 
 type ThreadUpdateSubscription struct {
-	mu          sync.Mutex
-	nextGate    chan struct{}
-	inflight    *queuedThreadUpdate
-	updates     chan queuedThreadUpdate
-	wake        chan struct{}
-	queuedBytes int
-	done        chan struct{}
-	closed      bool
-	closeErr    error
-	service     *threadRuntimeService
-	windowed    bool
-	factsOnly   bool
-	readingOnly bool
-	authorized  map[string]bool
-	windows     map[string]threadWindowInterest
-	windowReads map[string]*windowReadRequest
+	mu           sync.Mutex
+	nextGate     chan struct{}
+	inflight     *queuedThreadUpdate
+	updates      chan *queuedThreadUpdate
+	pendingFacts map[identity.ThreadID]*queuedThreadUpdate
+	wake         chan struct{}
+	queuedBytes  int
+	done         chan struct{}
+	closed       bool
+	closeErr     error
+	service      *threadRuntimeService
+	windowed     bool
+	factsOnly    bool
+	readingOnly  bool
+	authorized   map[string]bool
+	windows      map[string]threadWindowInterest
+	windowReads  map[string]*windowReadRequest
 }
 
 func (subscription *ThreadUpdateSubscription) Next(ctx context.Context) (ThreadUpdate, error) {
@@ -154,7 +155,10 @@ func (subscription *ThreadUpdateSubscription) Next(ctx context.Context) (ThreadU
 		if subscription.inflight == nil {
 			select {
 			case queued := <-subscription.updates:
-				subscription.inflight = &queued
+				subscription.inflight = queued
+				if subscription.pendingFacts[queued.update.ThreadID] == queued {
+					delete(subscription.pendingFacts, queued.update.ThreadID)
+				}
 			default:
 			}
 		}
@@ -256,6 +260,7 @@ func (subscription *ThreadUpdateSubscription) finishLocked(err error) {
 		}
 	}
 	subscription.inflight = nil
+	subscription.pendingFacts = nil
 	subscription.windows = nil
 	for _, read := range subscription.windowReads {
 		read.cancel(err)
@@ -321,7 +326,10 @@ func (service *threadRuntimeService) subscribeUpdatesMode(ctx context.Context, a
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	subscription := &ThreadUpdateSubscription{updates: make(chan queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), service: service, windowed: authorized != nil, authorized: authorized, factsOnly: factsOnly}
+	subscription := &ThreadUpdateSubscription{updates: make(chan *queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), service: service, windowed: authorized != nil, authorized: authorized, factsOnly: factsOnly}
+	if factsOnly {
+		subscription.pendingFacts = make(map[identity.ThreadID]*queuedThreadUpdate)
+	}
 	service.mu.Lock()
 	if service.subscriptionsClosed {
 		service.mu.Unlock()
@@ -745,12 +753,7 @@ func (service *threadRuntimeService) deliverUpdateLocked(actor *threadRuntimeSta
 			facts.Context, facts.Goal, facts.ParentEvents = nil, nil, nil
 			facts.Turns, facts.Queue, facts.Interactions = nil, nil, nil
 			facts.ToolCallPreviews, facts.RestoredInputs = nil, nil
-			raw, err := json.Marshal(facts)
-			if err != nil {
-				subscription.finishLocked(ErrThreadUpdateInvalidated)
-			} else {
-				subscription.enqueueLocked(cloneThreadUpdate(facts), len(raw))
-			}
+			subscription.enqueueFactsLocked(facts, update.Queue == nil && update.Interactions == nil && update.Turns == nil)
 			if subscription.closed {
 				delete(service.updateSubscribers, subscription)
 			}
@@ -854,11 +857,66 @@ func (actor *threadRuntimeState) stopUpdateTimer() {
 	actor.pendingText.Reset()
 }
 
+func sameFactValue[Value comparable](first, last *Value) bool {
+	return first == last || first != nil && last != nil && *first == *last
+}
+
+func continuesProgress(previous, next ThreadUpdate) bool {
+	if previous.ViewVersion != next.BaseVersion || previous.TurnID != next.TurnID || previous.RunID != next.RunID || previous.Facts.TurnKind != next.Facts.TurnKind || previous.Facts.QueueCount != next.Facts.QueueCount {
+		return false
+	}
+	before, after := previous.Facts.RunProgress, next.Facts.RunProgress
+	if !sameFactValue(before.Transport, after.Transport) {
+		return false
+	}
+	first, last := before.Request, after.Request
+	if first == nil || last == nil {
+		return first == last
+	}
+	return first.LogicalRequestID == last.LogicalRequestID && first.AttemptID == last.AttemptID && first.AttemptEpoch == last.AttemptEpoch && first.StartedAt == last.StartedAt && sameFactValue(first.FirstOutputAt, last.FirstOutputAt)
+}
+
+func (subscription *ThreadUpdateSubscription) enqueueFactsLocked(update ThreadUpdate, growth bool) {
+	facts := update.Facts
+	progress := facts.RunProgress
+	mergeable := growth && update.TurnID != "" && update.RunID != "" && facts.Activity == ThreadActivityActive && facts.Attention == (AttentionSummary{}) && facts.Cancellation == nil && facts.Failure == nil && facts.LastOutcome == nil && progress != nil && progress.Phase == ThreadRunPhaseStreaming && progress.Retry == nil && progress.Compaction == nil
+	pending := subscription.pendingFacts[update.ThreadID]
+	if mergeable && pending != nil && continuesProgress(pending.update, update) {
+		update.BaseVersion = pending.update.BaseVersion
+	} else {
+		pending = nil
+		delete(subscription.pendingFacts, update.ThreadID)
+	}
+	raw, err := json.Marshal(update)
+	if err != nil {
+		subscription.finishLocked(ErrThreadUpdateInvalidated)
+		return
+	}
+	queued := queuedThreadUpdate{update: cloneThreadUpdate(update), bytes: len(raw)}
+	if pending != nil {
+		delta := queued.bytes - pending.bytes
+		if delta > threadUpdateQueueBytes-subscription.queuedBytes {
+			subscription.finishLocked(ErrThreadUpdateOverflow)
+			return
+		}
+		subscription.queuedBytes += delta
+		*pending = queued
+		return
+	}
+	if subscription.enqueueBatchLocked(&queued) && mergeable {
+		subscription.pendingFacts[update.ThreadID] = &queued
+	}
+}
+
 func (subscription *ThreadUpdateSubscription) enqueueLocked(update ThreadUpdate, bytes int) bool {
 	return subscription.enqueuePreparedLocked(queuedThreadUpdate{update: update, bytes: bytes})
 }
 
 func (subscription *ThreadUpdateSubscription) enqueuePreparedLocked(queued queuedThreadUpdate) bool {
+	return subscription.enqueueBatchLocked(&queued)
+}
+
+func (subscription *ThreadUpdateSubscription) enqueueBatchLocked(queued *queuedThreadUpdate) bool {
 	bytes := queued.bytes
 	if bytes > threadUpdateQueueBytes-subscription.queuedBytes {
 		subscription.finishLocked(ErrThreadUpdateOverflow)

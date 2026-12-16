@@ -205,7 +205,7 @@ func TestThreadWindowOverflowUsesPublishedExtentBeforeNextMutation(t *testing.T)
 
 func TestThreadWindowClearAndNextShareQueueOwnership(t *testing.T) {
 	for range 100 {
-		sub := &ThreadUpdateSubscription{updates: make(chan queuedThreadUpdate, 64), done: make(chan struct{})}
+		sub := &ThreadUpdateSubscription{updates: make(chan *queuedThreadUpdate, 64), done: make(chan struct{})}
 		for i := range 32 {
 			sub.mu.Lock()
 			sub.enqueueLocked(ThreadUpdate{ThreadID: "thread-live", ViewVersion: uint64(i + 1), Window: &ThreadComponent[*ThreadWindowSnapshot]{Value: &ThreadWindowSnapshot{Items: []ThreadItem{{ID: "body", Text: strings.Repeat("x", 100)}}}}}, 512)
@@ -513,7 +513,7 @@ func BenchmarkThreadWindowNativeAppendFixedHistory(b *testing.B) {
 			actor.state.view.TurnID, actor.state.view.RunID = "turn", "run"
 			actor.state.view.ViewVersion = 1
 			actor.appendLiveTextSegment(ThreadItemAssistant, "start", time.Time{}, "source")
-			sub := &ThreadUpdateSubscription{updates: make(chan queuedThreadUpdate, 64), done: make(chan struct{}), windowed: true, authorized: map[string]bool{"thread": true}}
+			sub := &ThreadUpdateSubscription{updates: make(chan *queuedThreadUpdate, 64), done: make(chan struct{}), windowed: true, authorized: map[string]bool{"thread": true}}
 			service := &threadRuntimeService{published: map[string]uint64{}, updateSubscribers: map[*ThreadUpdateSubscription]struct{}{sub: {}}}
 			actor.service, sub.service = service, service
 			if err := sub.setActorWindow(b.Context(), actor, ThreadWindowInput{ThreadID: "thread"}); err != nil {

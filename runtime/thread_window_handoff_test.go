@@ -98,7 +98,7 @@ func TestWindowHandoffRetiresOnlyOwnedDetailAndPreservesBaselines(t *testing.T) 
 	old, middle, latest, other := newWindowInterestLifetime(), newWindowInterestLifetime(), newWindowInterestLifetime(), newWindowInterestLifetime()
 	defer latest.cancel()
 	defer other.cancel()
-	sub := &ThreadUpdateSubscription{updates: make(chan queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), windows: map[string]threadWindowInterest{
+	sub := &ThreadUpdateSubscription{updates: make(chan *queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), windows: map[string]threadWindowInterest{
 		"a": {lifetime: old, activityFields: true}, "b": {lifetime: other},
 	}}
 	defer sub.Close()
