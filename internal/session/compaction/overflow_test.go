@@ -91,7 +91,7 @@ func TestCompactionRetainsInteractionBeforeRuntimeFacts(t *testing.T) {
 				if !reflect.DeepEqual(prep.RetainedTail, tc.tail) || prep.Result.CompactedThroughEntryID != old.EntryID {
 					t.Fatalf("cut after %q, first retained %q", prep.Result.CompactedThroughEntryID, prep.Result.FirstKeptEntryID)
 				}
-				if n := ProjectedSummaryPrefix(history, policy, ""); n != len(prep.CompactedHead) || n != 1 {
+				if n := ProjectedSummaryPrefix(history, Request{Policy: policy}); n != len(prep.CompactedHead) || n != 1 {
 					t.Fatalf("preflight=%d summary=%d", n, len(prep.CompactedHead))
 				}
 			})

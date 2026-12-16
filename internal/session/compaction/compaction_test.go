@@ -986,3 +986,33 @@ func TestGoalBaselineRemainsExactAcrossCompaction(t *testing.T) {
 		t.Fatal("provider projection lost goal baseline")
 	}
 }
+
+func TestSummaryCutKeepsNativeAssistantOutputTogether(t *testing.T) {
+	history := []session.Message{
+		{Role: session.User, EntryID: "u1", Content: "keep this fact"},
+		{Role: session.Assistant, EntryID: "reason", Reasoning: "consider"},
+		{Role: session.Assistant, EntryID: "answer", ContentSourceID: "native", Content: "answer"},
+	}
+	policy := contextpolicy.Policy{ContextWindowTokens: 200000, ReservedSummaryTokens: 1000, RecentTailTokens: 1}
+	req := Request{History: history, Policy: policy, NativeHistory: true}
+	if got := ProjectedSummaryPrefix(history, req); got != 1 {
+		t.Fatalf("summary probe cut inside native output at %d", got)
+	}
+	prep, err := Prepare(t.Context(), req, &recordingSummaryGenerator{summaries: []string{"summary"}})
+	if err != nil || prep.Result.FirstKeptEntryID != "reason" || len(prep.RetainedTail) != 2 {
+		t.Fatalf("cut inside native response: %q, err=%v", prep.Result.FirstKeptEntryID, err)
+	}
+	history = append(history,
+		session.Message{Role: session.Assistant, EntryID: "call", ToolCallID: "inspect", ToolName: "inspect", ToolArgs: "{}"},
+		session.Message{Role: session.Tool, EntryID: "result", ToolCallID: "inspect", Content: "receipt"},
+		session.Message{Role: session.User, EntryID: "u2", Content: "pending"},
+	)
+	req.Trigger = TriggerOverflow
+	if start, _, err := tailBoundary(history[:5], req, -1, nil); err != nil || start != 1 {
+		t.Fatalf("tool repair separated reasoning and text from the call at %d: %v", start, err)
+	}
+	req.Policy.CompactedContextTargetTokens = 1
+	if start, _, err := tailBoundary(history, req, -1, nil); err != nil || start != 5 {
+		t.Fatalf("shrinking kept a partial response at %d: %v", start, err)
+	}
+}

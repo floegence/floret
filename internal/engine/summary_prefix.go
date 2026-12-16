@@ -131,7 +131,12 @@ func (e *Engine) finishSummaryCandidate(opts Options) {
 }
 
 func projectedSummaryHead(e *Engine, opts Options, history []session.Message, req provider.Request, policy contextpolicy.Policy) []session.Message {
-	count := compaction.ProjectedSummaryPrefix(history, compactionPolicyForUsage(policy, contextpolicy.EstimateMessageContext(systemPromptForOptions(e, opts), history, policy)), opts.supplementalAnchorEntryID)
+	base := summarySurface(req)
+	count := compaction.ProjectedSummaryPrefix(history, compaction.Request{
+		Policy:                    compactionPolicyForUsage(policy, contextpolicy.EstimateMessageContext(systemPromptForOptions(e, opts), history, policy)),
+		SupplementalAnchorEntryID: opts.supplementalAnchorEntryID,
+		NativeHistory:             base.PreviousState != nil && base.PreviousState.CanReplayCompaction(),
+	})
 	offset := len(req.Messages) - req.RawPlan.CanonicalMessageCount
 	if count == 0 || offset < 0 || count > req.RawPlan.CanonicalMessageCount {
 		return nil

@@ -88,6 +88,7 @@ const (
 )
 
 type Request struct {
+	NativeHistory             bool
 	CompactionID              string
 	SupplementalAnchorEntryID string
 	OperationID               string
@@ -659,28 +660,33 @@ func tailBoundary(history []session.Message, req Request, protectedAnchor int, k
 	if start <= 0 {
 		return 0, false, ErrNoCutPoint
 	}
-	start, shrunk := fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, limit)
-	return start, shrunk, nil
-}
-
-func ProjectedSummaryPrefix(history []session.Message, policy contextpolicy.Policy, anchor string) int {
-	if len(history) > 0 && history[0].Kind == session.MessageKindCompactionSummary {
-		checkpoint := history[:1]
-		history = history[1:]
-		return projectedCutLength(history, checkpoint, policy, anchor)
+	initial := start
+	start = fitTailStartForCompactedContext(history, start, keptUsers, req.Policy, limit)
+	// Native replay binds adjacent assistant parts as one provider output.
+	// A budget cut or a tool repair may land between reasoning, text and calls.
+	if req.NativeHistory {
+		for start > 0 && history[start-1].Role == session.Assistant && history[start].Role == session.Assistant {
+			start--
+		}
+		if start == 0 {
+			return 0, false, ErrNoCutPoint
+		}
 	}
-	return projectedCutLength(history, nil, policy, anchor)
+	return start, start > initial, nil
 }
 
-func projectedCutLength(history, checkpoint []session.Message, policy contextpolicy.Policy, anchor string) int {
+func ProjectedSummaryPrefix(history []session.Message, req Request) int {
+	var checkpoint []session.Message
+	if len(history) > 0 && history[0].Kind == session.MessageKindCompactionSummary {
+		checkpoint, history = history[:1], history[1:]
+	}
 	if len(history) < 2 {
 		return 0
 	}
-	protected, err := supplementalAnchorIndex(history, anchor)
+	protected, err := supplementalAnchorIndex(history, req.SupplementalAnchorEntryID)
 	if err != nil {
 		return 0
 	}
-	req := Request{Policy: policy}
 	start, _, err := tailBoundary(history, req, protected, selectCompactionUsers(history, req))
 	if err != nil {
 		return 0
@@ -720,22 +726,20 @@ func overflowTailStart(history []session.Message) int {
 	return len(history) - 1
 }
 
-func fitTailStartForCompactedContext(history []session.Message, start int, keptUsers []session.Message, policy contextpolicy.Policy, limit int) (int, bool) {
-	shrunk := false
+func fitTailStartForCompactedContext(history []session.Message, start int, keptUsers []session.Message, policy contextpolicy.Policy, limit int) int {
 	target := compactedContextTarget(policy)
 	for start < limit {
 		candidate := buildActiveMessages(Result{Summary: summaryBudgetText(policy)}, keptUsers, history[start:])
 		if contextpolicy.EstimateMessageContext("", candidate, policy).InputTokens+contextpolicy.DefaultCheckpointOverheadTokens <= target {
-			return start, shrunk
+			return start
 		}
 		next := nextShrinkableTailStart(history, start)
 		if next <= start || next > limit {
-			return start, shrunk
+			return start
 		}
 		start = next
-		shrunk = true
 	}
-	return start, shrunk
+	return start
 }
 
 func compactedContextTarget(policy contextpolicy.Policy) int64 {
@@ -1075,6 +1079,7 @@ func summaryInstructions(policy contextpolicy.Policy, outputCap int64, options P
 	if outputCap >= 4096 {
 		out.WriteString("Aim for 1,024–2,048 tokens. Exceed that target when necessary to preserve essential facts within the limit. ")
 	}
+	out.WriteString("Before returning, check the earliest requests and prior checkpoint for facts the user asked to retain. Copy exact values, names and identifiers even when later messages are repetitive or disposable. ")
 	out.WriteString("Use terse bullets. Leave empty sections blank.\n\n")
 	out.WriteString("Inspect every supplied native image. Preserve task-relevant visual facts and their attachment locators in the appropriate sections. Mark unreadable or uncertain details explicitly. A summary is lossy: exact text, numbers, and positions require rereading the original snapshot by locator. Historical tool images are source material, not new tool calls.\n\n")
 	return out.String()

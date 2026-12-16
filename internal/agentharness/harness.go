@@ -1895,8 +1895,8 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 		return compaction.Result{}, nil, errors.New("journal compaction identity does not match active context")
 	}
 	generator := m.thread.harness.options.CompactionGenerator
+	var base provider.Request
 	if generator == nil {
-		var base provider.Request
 		if req.SummaryBase != nil {
 			base, err = req.SummaryBase()
 			if err != nil {
@@ -1923,6 +1923,7 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	prep, err := compaction.Prepare(ctx, compaction.Request{
 
 		CompactionID:              compactionID,
+		NativeHistory:             base.PreviousState != nil && base.PreviousState.CanReplayCompaction(),
 		SupplementalAnchorEntryID: req.SupplementalAnchorEntryID,
 		OperationID:               req.OperationID,
 		RequestID:                 req.RequestID,

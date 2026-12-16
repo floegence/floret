@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.166.2
+
+- Keep reasoning and native assistant parts together when selecting and
+  shrinking the retained tail. Ask writers to recheck original facts before
+  returning a handoff for long, repetitive inputs.
+
 ## v7.166.1
 
 - Require structured handoffs for split compaction with explicit preparers.

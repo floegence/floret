@@ -988,6 +988,8 @@ writer retains the full ordered catalog through output refits, splits and retrie
 Built-in gateways disable calls on the wire. Stateful adapters bind
 native output to the original range before replacing consumed input with the
 checkpoint. Summary responses cannot publish continuation state.
+The initial cut, preflight and tail shrinking keep adjacent native assistant
+parts together. A reasoning fragment must stay with the answer it precedes.
 For split summaries with an explicit preparer, each candidate must have the
 checkpoint heading, schema and section structure. The writer can correct the
 trailing directive once at the same cursor. A second invalid response aborts
