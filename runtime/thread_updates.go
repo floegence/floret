@@ -327,9 +327,6 @@ func (service *threadRuntimeService) subscribeUpdatesMode(ctx context.Context, a
 		return nil, err
 	}
 	subscription := &ThreadUpdateSubscription{updates: make(chan *queuedThreadUpdate, threadUpdateQueueCount), done: make(chan struct{}), service: service, windowed: authorized != nil, authorized: authorized, factsOnly: factsOnly}
-	if factsOnly {
-		subscription.pendingFacts = make(map[identity.ThreadID]*queuedThreadUpdate)
-	}
 	service.mu.Lock()
 	if service.subscriptionsClosed {
 		service.mu.Unlock()
@@ -753,7 +750,7 @@ func (service *threadRuntimeService) deliverUpdateLocked(actor *threadRuntimeSta
 			facts.Context, facts.Goal, facts.ParentEvents = nil, nil, nil
 			facts.Turns, facts.Queue, facts.Interactions = nil, nil, nil
 			facts.ToolCallPreviews, facts.RestoredInputs = nil, nil
-			subscription.enqueueFactsLocked(facts, update.Queue == nil && update.Interactions == nil && update.Turns == nil)
+			subscription.enqueueFactsLocked(facts, update.Queue == nil && update.Interactions == nil && update.Turns == nil, nil)
 			if subscription.closed {
 				delete(service.updateSubscribers, subscription)
 			}
@@ -876,12 +873,12 @@ func continuesProgress(previous, next ThreadUpdate) bool {
 	return first.LogicalRequestID == last.LogicalRequestID && first.AttemptID == last.AttemptID && first.AttemptEpoch == last.AttemptEpoch && first.StartedAt == last.StartedAt && sameFactValue(first.FirstOutputAt, last.FirstOutputAt)
 }
 
-func (subscription *ThreadUpdateSubscription) enqueueFactsLocked(update ThreadUpdate, growth bool) {
+func (subscription *ThreadUpdateSubscription) enqueueFactsLocked(update ThreadUpdate, growth bool, interest *windowInterestLifetime) bool {
 	facts := update.Facts
 	progress := facts.RunProgress
 	mergeable := growth && update.TurnID != "" && update.RunID != "" && facts.Activity == ThreadActivityActive && facts.Attention == (AttentionSummary{}) && facts.Cancellation == nil && facts.Failure == nil && facts.LastOutcome == nil && progress != nil && progress.Phase == ThreadRunPhaseStreaming && progress.Retry == nil && progress.Compaction == nil
 	pending := subscription.pendingFacts[update.ThreadID]
-	if mergeable && pending != nil && continuesProgress(pending.update, update) {
+	if mergeable && pending != nil && pending.interest == interest && pending.update.ReadingLeaf == update.ReadingLeaf && continuesProgress(pending.update, update) {
 		update.BaseVersion = pending.update.BaseVersion
 	} else {
 		pending = nil
@@ -890,22 +887,29 @@ func (subscription *ThreadUpdateSubscription) enqueueFactsLocked(update ThreadUp
 	raw, err := json.Marshal(update)
 	if err != nil {
 		subscription.finishLocked(ErrThreadUpdateInvalidated)
-		return
+		return false
 	}
-	queued := queuedThreadUpdate{update: cloneThreadUpdate(update), bytes: len(raw)}
+	queued := queuedThreadUpdate{update: cloneThreadUpdate(update), bytes: len(raw), interest: interest}
 	if pending != nil {
 		delta := queued.bytes - pending.bytes
 		if delta > threadUpdateQueueBytes-subscription.queuedBytes {
 			subscription.finishLocked(ErrThreadUpdateOverflow)
-			return
+			return false
 		}
 		subscription.queuedBytes += delta
 		*pending = queued
-		return
+		return true
 	}
-	if subscription.enqueueBatchLocked(&queued) && mergeable {
+	if !subscription.enqueueBatchLocked(&queued) {
+		return false
+	}
+	if mergeable {
+		if subscription.pendingFacts == nil {
+			subscription.pendingFacts = make(map[identity.ThreadID]*queuedThreadUpdate)
+		}
 		subscription.pendingFacts[update.ThreadID] = &queued
 	}
+	return true
 }
 
 func (subscription *ThreadUpdateSubscription) enqueueLocked(update ThreadUpdate, bytes int) bool {

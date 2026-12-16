@@ -120,6 +120,12 @@ func (work *windowPublication) read(ctx context.Context, update ThreadUpdate) (T
 
 func (subscription *ThreadUpdateSubscription) enqueueWindowLocked(actor *threadRuntimeState, update ThreadUpdate) bool {
 	interest := subscription.windows[update.ThreadID.String()]
+	if subscription.readingOnly {
+		if !update.ReadingChanged && update.Window == nil && len(update.Items) == 0 && update.ItemOrder == nil && update.Context == nil && update.Goal == nil && update.Queue == nil && update.Turns == nil && update.Interactions == nil && update.ParentEvents == nil && update.RestoredInputs == nil && update.ToolCallPreviews == nil {
+			return subscription.enqueueFactsLocked(update, true, interest.lifetime)
+		}
+		delete(subscription.pendingFacts, update.ThreadID)
+	}
 	var work *windowPublication
 	limit := windowTextLimit(interest.sourceInput)
 	if update.Window != nil && update.Window.Value != nil {

@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-16: Bound [progress-only reading updates](api/thread-updates.md#scoped-item-windows) within a single reading interest and leaf.
+
 - 2026-12-16: Define [summary prefix preservation and hosted-tool conflicts](api/runtime.md#visual-compaction-and-media-locators).
 
 - 2026-12-16: Define [bounded streaming progress in facts subscriptions](api/thread-updates.md#scoped-item-windows).

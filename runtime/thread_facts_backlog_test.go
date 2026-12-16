@@ -36,6 +36,42 @@ func TestThreadFactsBoundStreamingBacklog(t *testing.T) {
 	}
 }
 
+func TestReadingKeepsProgressBoundedAcrossToolArguments(t *testing.T) {
+	service, actor, _, full := nativeUpdatesFixture(t)
+	full.Close()
+	sub, err := service.subscribeUpdates(t.Context(), map[string]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+	if err := sub.acceptReading(t.Context(), "main", ThreadReadingObservation{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	for version := uint64(1); version <= 384; version++ {
+		update := streamingFact("main", version)
+		update.canonicalLeaf = "same"
+		update.ToolCallPreviews = &ThreadComponent[[]ThreadToolCallPreview]{}
+		if version == 100 {
+			update.Queue = &ThreadComponent[[]QueuedInput]{}
+		}
+		if version >= 200 {
+			update.canonicalLeaf = "next"
+		}
+		service.deliverUpdateLocked(actor, update)
+	}
+	var base uint64
+	for _, version := range []uint64{99, 100, 199, 384} {
+		got := nextUpdate(t, sub)
+		if got.BaseVersion != base || got.ViewVersion != version || got.ReadingChanged != (version == 100) || got.Facts.RunProgress.Request.EstimatedOutputTokens != int64(version) {
+			t.Fatalf("progress crossed boundary at %d: %+v", version, got)
+		}
+		base = version
+	}
+	if len(sub.updates) != 0 || sub.queuedBytes != 0 {
+		t.Fatal("unreleased reading bytes")
+	}
+}
+
 func TestThreadFactsPreserveBoundaries(t *testing.T) {
 	service, actor, _, full := nativeUpdatesFixture(t)
 	full.Close()

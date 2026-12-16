@@ -296,7 +296,9 @@ with the next accepted state. Overflow and workspace deletion still invalidate
 subscriptions at their own boundaries. Pending streaming progress for one
 thread and execution may span contiguous versions. Only the latest counters
 are needed between semantic boundaries. Queue changes, interactions, attempts,
-terminal outcomes and already leased updates remain separate.
+terminal outcomes and already leased updates remain separate. Reading subscriptions
+apply the same rule only within one interest and leaf. Draft mutations, component
+updates and reading changes always end a pending progress range.
 
 Optional ThreadWindowSource registers authorized workspace observation through
 one ThreadUpdateSubscription. SetWindow freshly authorizes each page and queues
