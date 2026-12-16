@@ -127,6 +127,15 @@ type RequestLabels struct {
 	Host        map[string]string
 }
 
+// DeepSeekStateKind identifies stateless, locally verifiable Responses items.
+const DeepSeekStateKind = "deepseek_responses_v1"
+
+// Old DeepSeek records predate the canonical replay policy. The ordinary
+// request has already enforced exact surface equality for those records.
+func (s State) CanReplayCompaction() bool {
+	return s.ReusePolicy == StateReuseCanonicalHistory || (s.ReusePolicy == StateReuseExactSurface && s.Kind == DeepSeekStateKind)
+}
+
 type StateReusePolicy string
 
 const (

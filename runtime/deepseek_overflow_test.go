@@ -103,6 +103,20 @@ type capacityTestGateway struct {
 }
 
 func (g capacityTestGateway) Prepare(ctx context.Context, req provider.Request) (provider.PreparedRequest, error) {
+	if err := g.checkImages(req, 3); err != nil {
+		return nil, err
+	}
+	return g.Gateway.(provider.RequestPreparer).Prepare(ctx, req)
+}
+
+func (g capacityTestGateway) PrepareCompaction(ctx context.Context, req provider.Request, consumed, fragmented []provider.Message) (provider.PreparedRequest, error) {
+	if err := g.checkImages(req, 1); err != nil {
+		return nil, err
+	}
+	return g.Gateway.(provider.CompactionPreparer).PrepareCompaction(ctx, req, consumed, fragmented)
+}
+
+func (g capacityTestGateway) checkImages(req provider.Request, limit int) error {
 	count := 0
 	for _, m := range req.Messages {
 		count += len(m.Attachments)
@@ -110,15 +124,11 @@ func (g capacityTestGateway) Prepare(ctx context.Context, req provider.Request) 
 			count += len(m.ToolResult.Attachments)
 		}
 	}
-	limit := 3
-	if len(req.Tools) == 0 {
-		limit = 1
-	}
 	if count > limit {
 		g.rejected.Add(1)
-		return nil, &provider.MediaLimitError{Kind: "count", Actual: int64(count), Limit: int64(limit)}
+		return &provider.MediaLimitError{Kind: "count", Actual: int64(count), Limit: int64(limit)}
 	}
-	return g.Gateway.(provider.RequestPreparer).Prepare(ctx, req)
+	return nil
 }
 
 func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, transportBudget, typedMedia bool) {
@@ -129,8 +139,9 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 		requests.Add(1)
 		// Use explicit wire tags; the tool output can also be a plain string.
 		var raw struct {
-			Input []map[string]json.RawMessage `json:"input"`
-			Tools []any                        `json:"tools"`
+			Input  []map[string]json.RawMessage `json:"input"`
+			Tools  []any                        `json:"tools"`
+			Choice string                       `json:"tool_choice"`
 		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -162,14 +173,17 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 		if transportBudget {
 			exceeded = len(body) > 900000
 		}
-		if len(raw.Tools) > 0 && exceeded {
+		if len(raw.Tools) == 0 || raw.Choice != "none" && raw.Choice != "auto" {
+			t.Error("missing tool declarations or choice")
+		}
+		if raw.Choice == "auto" && exceeded {
 			overflows.Add(1)
 			awaitingRecovery = true
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			fmt.Fprint(w, `{"error":{"code":"request_too_large","message":"Image history exceeds fixture transport budget"}}`)
 			return
 		}
-		if awaitingRecovery && len(raw.Tools) > 0 {
+		if awaitingRecovery && raw.Choice == "auto" {
 			if images == 0 || lastOutput != latestCall {
 				t.Errorf("recovery lost latest tool image: count=%d call=%s want=%s", images, lastOutput, latestCall)
 			}
@@ -177,7 +191,7 @@ func testDeepSeekImageHistoryOverflow(t *testing.T, initialHistory string, trans
 			awaitingRecovery = false
 		}
 		var output any = []any{map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": "Capture progress preserved."}}}}
-		if len(raw.Tools) > 0 && calls.Load() < 10 {
+		if raw.Choice == "auto" && calls.Load() < 10 {
 			latestCall = fmt.Sprintf("capture-%d", calls.Add(1))
 			output = []any{map[string]string{"type": "function_call", "id": latestCall, "call_id": latestCall, "name": "capture", "arguments": fmt.Sprintf(`{"frame":%d}`, calls.Load())}}
 		}

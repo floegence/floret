@@ -23,6 +23,26 @@ func fittedGenerator(w *clientSummaryWire) ProviderSummaryGenerator {
 		Reasoning: provider.ReasoningCapability{DisableSupported: true}}
 }
 
+type stableToolWriter struct{ clientSummaryWire }
+
+func (*stableToolWriter) SupportsCompactionPreparation() bool { return true }
+
+func TestSummaryCapacityCannotDropTools(t *testing.T) {
+	wire := &stableToolWriter{}
+	wire.count = func(req provider.Request) (int64, bool) {
+		if len(req.HostedTools) != 1 {
+			t.Fatal("capacity retry removed hosted tools")
+		}
+		return 260000, true
+	}
+	g := fittedGenerator(&wire.clientSummaryWire)
+	g.Provider = wire
+	g.Base.HostedTools = []provider.HostedToolDefinition{{Type: "web_search", Name: "web_search"}}
+	if _, err := g.GenerateSummary(t.Context(), sessioncompaction.Preparation{CompactedHead: []session.Message{{Role: session.User, Content: "fact"}}}); err == nil || len(wire.sent) != 0 {
+		t.Fatal("over-capacity request dispatched")
+	}
+}
+
 func TestAdaptiveSummaryFrozenBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		input, want int64

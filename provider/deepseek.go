@@ -22,6 +22,7 @@ import (
 	"github.com/floegence/floret/v7/config"
 	"github.com/floegence/floret/v7/internal/citation"
 	"github.com/floegence/floret/v7/internal/configbridge"
+	internalprovider "github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/catalog"
 	"github.com/floegence/floret/v7/internal/toolrender"
 	wirejson "github.com/segmentio/encoding/json"
@@ -119,7 +120,7 @@ func (g *deepSeekGateway) Capabilities() Capabilities {
 	return out
 }
 
-const deepSeekStateKind = "deepseek_responses_v1"
+const deepSeekStateKind = internalprovider.DeepSeekStateKind
 
 // The opaque transcript retains provider-native items, including server search
 // receipts. Canonical prefix hashes bind it to the exact projected conversation;
@@ -439,7 +440,7 @@ func (g *deepSeekGateway) renderMessages(ctx context.Context, messages []Message
 	return out, system, nil
 }
 
-func (g *deepSeekGateway) render(ctx context.Context, req Request) ([]byte, deepSeekHistory, error) {
+func (g *deepSeekGateway) render(ctx context.Context, req Request, cut *deepSeekCut) ([]byte, deepSeekHistory, error) {
 	var history deepSeekHistory
 	if req.Reasoning.BudgetTokens != 0 {
 		return nil, history, errors.New("DeepSeek Responses does not support a reasoning token budget")
@@ -462,13 +463,23 @@ func (g *deepSeekGateway) render(ctx context.Context, req Request) ([]byte, deep
 		}
 	}
 	images := map[string]deepSeekResolvedImage{}
-	rendered, system, err := g.renderMessages(ctx, req.Messages, images, previous)
+	if req.PreviousState != nil && (previous.Compatibility != deepSeekHash(g.identity) || len(previous.Input) == 0) {
+		return nil, history, errors.New("DeepSeek response history does not match canonical context")
+	}
+	var rendered deepSeekRendered
+	var system []json.RawMessage
+	var err error
+	if cut != nil && req.PreviousState != nil {
+		rendered, system, err = g.renderCut(ctx, req.Messages, images, previous, *cut)
+	} else {
+		rendered, system, err = g.renderMessages(ctx, req.Messages, images, previous)
+	}
 	if err != nil {
 		return nil, history, err
 	}
 	history = deepSeekHistory{Compatibility: deepSeekHash(g.identity), Prefix: rendered.prefix, Input: rendered.input}
-	if req.PreviousState != nil {
-		if previous.Compatibility != history.Compatibility || len(previous.Prefix) > len(rendered.prefix) || !slices.Equal(previous.Prefix, rendered.prefix[:len(previous.Prefix)]) || len(previous.Input) == 0 {
+	if cut == nil && req.PreviousState != nil {
+		if !slices.Equal(previous.Prefix, rendered.prefix[:min(len(rendered.prefix), len(previous.Prefix))]) {
 			return nil, history, errors.New("DeepSeek response history does not match canonical context")
 		}
 		for _, raw := range previous.Input {
@@ -546,6 +557,9 @@ func (g *deepSeekGateway) render(ctx context.Context, req Request) ([]byte, deep
 	if len(definitions) > 0 {
 		body["tools"] = definitions
 		body["tool_choice"] = "auto"
+		if cut != nil {
+			body["tool_choice"] = "none"
+		}
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -555,7 +569,7 @@ func (g *deepSeekGateway) render(ctx context.Context, req Request) ([]byte, deep
 }
 
 func (g *deepSeekGateway) Stream(ctx context.Context, req Request) (<-chan Event, error) {
-	body, history, err := g.render(ctx, req)
+	body, history, err := g.render(ctx, req, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1151,7 +1165,7 @@ func (g *deepSeekGateway) readStream(ctx context.Context, response *http.Respons
 				}
 				raw, _ := json.Marshal(history)
 				if stateAllowed {
-					terminal.ResponseState = &State{Kind: deepSeekStateKind, ID: r.ID, Attributes: map[string]string{"history": string(raw)}}
+					terminal.ResponseState = &State{ReusePolicy: StateReuseCanonicalHistory, Kind: deepSeekStateKind, ID: r.ID, Attributes: map[string]string{"history": string(raw)}}
 				}
 			}
 			emit = directEmit
@@ -1197,7 +1211,18 @@ func (g *deepSeekGateway) readStream(ctx context.Context, response *http.Respons
 // Prepare freezes the exact Responses body, including opaque replay items, so
 // request estimates cover the complete text and image input actually sent.
 func (g *deepSeekGateway) Prepare(ctx context.Context, req Request) (PreparedRequest, error) {
-	body, history, err := g.render(ctx, req)
+	return g.prepare(ctx, req, nil)
+}
+
+func (g *deepSeekGateway) PrepareCompaction(ctx context.Context, req Request, consumed, fragmented []Message) (PreparedRequest, error) {
+	if req.ReusePolicy != nil && req.ReusePolicy.PreferContinuation || len(req.Messages) < 2 || req.Messages[len(req.Messages)-1].Role != RoleUser {
+		return nil, errors.New("invalid DeepSeek summary request")
+	}
+	return g.prepare(ctx, req, &deepSeekCut{consumed: consumed, fragmented: fragmented})
+}
+
+func (g *deepSeekGateway) prepare(ctx context.Context, req Request, cut *deepSeekCut) (PreparedRequest, error) {
+	body, history, err := g.render(ctx, req, cut)
 	if err != nil {
 		return nil, err
 	}
@@ -1205,7 +1230,7 @@ func (g *deepSeekGateway) Prepare(ctx context.Context, req Request) (PreparedReq
 	if err != nil {
 		return nil, err
 	}
-	prepared := &deepSeekPrepared{gateway: g, body: body, history: history, attemptID: req.AttemptID, stateAllowed: req.ReusePolicy == nil || req.ReusePolicy.ProviderStateAllowed, fingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(body)), estimate: estimate}
+	prepared := &deepSeekPrepared{gateway: g, body: body, history: history, attemptID: req.AttemptID, stateAllowed: cut == nil && (req.ReusePolicy == nil || req.ReusePolicy.ProviderStateAllowed), fingerprint: fmt.Sprintf("sha256:%x", sha256.Sum256(body)), estimate: estimate}
 	if len(req.HostedTools) == 0 && estimate.Breakdown.OpaqueBytes == 0 && (g.endpoint == "https://api.deepseek.com/responses" || g.endpoint == "https://api.deepseek.com/v1/responses") {
 		prepared.measurementIdentity = "deepseek:" + deepSeekHash([]string{g.endpoint, g.apiKey, g.identity.Model, g.identity.StateCompatibilityKey})
 	}

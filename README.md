@@ -73,9 +73,11 @@ fragments. Each batch reserves output and the route safety margin. An unknown
 server output ceiling prevents dispatch. Installation requires complete coverage
 and a validated next business request.
 
-Gateways implementing `provider.CompactionPreparer` may preserve historical tool
-declarations when execution is disabled before dispatch. Other gateways receive
-tool-free requests. Native Responses history is validated by
+The writer freezes the current ordered tool declarations for gateways implementing
+`provider.CompactionPreparer`. Capacity retries reduce the covered range or fail.
+DeepSeek Responses and Google Interactions disable calls with `tool_choice: none`
+and replay the verified native range, including signed steps and search receipts.
+Gateways without this contract receive tool-free requests. Native Responses history is validated by
 `ResponsesHistoryOptions.PrepareCompaction` without remote continuation or state
 publication. A provider tool event invalidates the candidate. Prompt similarity
 alone cannot prove a cache hit. Report cache usage with `Usage.ReportCacheReadTokens`.

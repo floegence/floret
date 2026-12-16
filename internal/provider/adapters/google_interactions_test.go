@@ -418,6 +418,29 @@ func TestGoogleInteractionsRetainsThoughtOnlyNativeHistory(t *testing.T) {
 	if !found || gotThought.Signature != "signed-only-thought" {
 		t.Fatalf("native thought history was not replayed: found=%v thought=%+v", found, gotThought)
 	}
+	summary := provider.Request{Compaction: true, PreviousState: state,
+		Tools:              []tools.ToolDefinition{{Name: "read", InputSchema: map[string]any{"type": "object"}}},
+		CompactionConsumed: []session.Message{{Role: session.User, Content: "hello"}},
+		Messages:           []session.Message{{Role: session.User, Content: "checkpoint"}, {Role: session.Assistant, Reasoning: "private thought"}, {Role: session.User, Content: "directive"}},
+	}
+	frozen, err := adapter.PrepareRequest(t.Context(), summary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer frozen.Close()
+	wire := frozen.(*googlePrepared)
+	var compact googleInteractionsRequest
+	if err := json.Unmarshal(wire.body, &compact); err != nil {
+		t.Fatal(err)
+	}
+	if wire.stateAllowed || len(compact.Tools) != 1 || compact.GenerationConfig.ToolChoice != "none" || len(compact.Input) != 3 || !strings.Contains(string(compact.Input[0]), "checkpoint") || string(compact.Input[1]) != string(body.Input[1]) {
+		t.Fatal("Google summary lost declarations, signed step or execution boundary")
+	}
+	summary.Messages[1] = session.Message{Role: session.Assistant, Content: "drift"}
+	if _, err := adapter.PrepareRequest(t.Context(), summary); err == nil {
+		t.Fatal("changed native output accepted")
+	}
+
 }
 
 func TestGoogleInteractionsStatusUpdateUsesNativeTopLevelStatus(t *testing.T) {

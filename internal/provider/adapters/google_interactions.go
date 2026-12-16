@@ -64,6 +64,7 @@ type googleRequestCacheControl struct {
 }
 
 type googleGenerationConfig struct {
+	ToolChoice                  string `json:"tool_choice,omitempty"`
 	MaxOutputTokens             *int64 `json:"max_output_tokens,omitempty"`
 	ThinkingLevel               string `json:"thinking_level,omitempty"`
 	StreamFunctionCallArguments *bool  `json:"stream_function_call_arguments,omitempty"`
@@ -182,6 +183,12 @@ func (p GoogleInteractionsProvider) PrepareRequest(ctx context.Context, req prov
 		CacheControl: googleRequestCacheControl{Mode: "off"}, Tools: tools, Store: false, Stream: true,
 	}
 	body.GenerationConfig = &googleGenerationConfig{}
+	if req.Compaction {
+		stateAllowed = false
+		if len(tools) > 0 {
+			body.GenerationConfig.ToolChoice = "none"
+		}
+	}
 	if req.MaxOutputTokens > 0 {
 		body.GenerationConfig.MaxOutputTokens = &req.MaxOutputTokens
 	}
@@ -266,9 +273,30 @@ func (p GoogleInteractionsProvider) renderGoogleInput(ctx context.Context, histo
 	if err != nil {
 		return nil, nil, err
 	}
+	// Match signed steps against the original prefix, then replace the
+	// consumed steps with just the checkpoint for this batch.
+	var checkpoint []json.RawMessage
+	skip := len(req.CompactionConsumed)
+	if skip > 0 {
+		for len(messages) > 0 && messages[0].Role == session.System {
+			messages = messages[1:]
+		}
+		if len(messages) < 3 {
+			return nil, nil, errors.New("invalid Google summary boundary")
+		}
+		checkpoint, err = p.renderGoogleMessage(ctx, messages[0])
+		if err != nil {
+			return nil, nil, err
+		}
+		messages = append(req.CompactionConsumed[:skip:skip], messages[1:]...)
+	}
 	var input []json.RawMessage
+	start := 0
 	retained := make([]googleHistoryRecord, 0, len(history.Records))
 	for index := 0; index < len(messages); {
+		if index == skip {
+			start = len(input)
+		}
 		message := messages[index]
 		if message.Role == session.System {
 			index++
@@ -279,6 +307,9 @@ func (p GoogleInteractionsProvider) renderGoogleInput(ctx context.Context, histo
 			for end < len(messages) && messages[end].Role == session.Assistant {
 				end++
 			}
+		}
+		if index < skip && end > skip {
+			return nil, nil, errors.New("Google summary cuts a native output")
 		}
 		group := messages[index:end]
 		if message.Role == session.Assistant {
@@ -293,6 +324,13 @@ func (p GoogleInteractionsProvider) renderGoogleInput(ctx context.Context, histo
 				input = append(input, cloneRawMessages(record.Output)...)
 				retained = append(retained, record)
 			} else {
+				if req.Compaction {
+					for _, record := range history.Records {
+						if record.Prefix == prefix {
+							return nil, nil, errors.New("Google summary differs from native output")
+						}
+					}
+				}
 				steps, err := renderGoogleCanonicalAssistant(group)
 				if err != nil {
 					return nil, nil, err
@@ -307,6 +345,9 @@ func (p GoogleInteractionsProvider) renderGoogleInput(ctx context.Context, histo
 			input = append(input, step...)
 		}
 		index = end
+	}
+	if skip > 0 {
+		input = append(checkpoint, input[start:]...)
 	}
 	return input, retained, nil
 }

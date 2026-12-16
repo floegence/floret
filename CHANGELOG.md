@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.166.0
+
+- Retain the ordered tool catalog through compaction retries and capacity
+  changes. Disable execution and reuse verified native ranges in DeepSeek
+  Responses and Google Interactions, including previously stored history.
+
 ## v7.165.0
 
 - Fit complete summary requests to client output capacity and use verified

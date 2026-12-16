@@ -6,6 +6,7 @@
 
 - 2026-12-15: Document [shared Retry history selection and projection v15](api/runtime.md#failed-turn-retry-and-queued-interactions).
 
+- 2026-12-15: Record [summary declaration stability and read-only native replay](api/runtime.md#visual-compaction-and-media-locators).
 - 2026-12-15: Document the single [compaction generator](api/runtime.md#visual-compaction-and-media-locators), native history ranges, per-attempt measurements and live operation progress.
 
 - 2026-12-15: Update [DeepSeek Flash](api/provider.md) and the [nine-provider catalog review](../scripts/model-catalog/README.md).

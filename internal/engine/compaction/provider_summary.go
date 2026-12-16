@@ -176,12 +176,6 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 				}
 				continue
 			}
-			if fragments == nil && len(req.Tools)+len(req.HostedTools) > 0 {
-				// Definitions can consume the entire budget. Prior exchanges remain input.
-				g.Base.Tools = nil
-				g.Base.HostedTools = nil
-				continue
-			}
 			if fragments == nil {
 				fragments = sessioncompaction.SummaryFragments(history[start:end], start)
 				continue
@@ -506,7 +500,7 @@ func (g ProviderSummaryGenerator) BatchRequest(prep sessioncompaction.Preparatio
 		req.Tools = nil
 		req.PreviousState = nil
 	}
-	if req.PreviousState != nil && req.PreviousState.ReusePolicy != provider.StateReuseCanonicalHistory {
+	if req.PreviousState != nil && !req.PreviousState.CanReplayCompaction() {
 		req.PreviousState = nil
 	}
 	req.DisableProviderState = req.PreviousState == nil

@@ -984,7 +984,11 @@ generating, retrying, validating and installing. One operation clock spans
 batches, retries and convergence attempts. Terminal views clear the snapshot.
 Debug events also report measurement source, input limit, offered definitions,
 capacity reductions and native cache-read presence per batch and attempt. The
-adapter can further restrict declarations. Stream and last-text durations start
+writer retains the full ordered catalog through output refits, splits and retries.
+DeepSeek Responses and Google Interactions disable calls on the wire and bind
+native output to the original range before replacing consumed input with the
+checkpoint. Summary responses cannot publish continuation state.
+Stream and last-text durations start
 at dispatch. These diagnostics never advance the user-facing phase or include
 summary text.
 The writer reserves total output and safety margin against the whole route

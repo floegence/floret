@@ -18,7 +18,8 @@ func (e *Engine) summaryBase(ctx context.Context, opts Options, step int, histor
 	opts.providerState = nil
 	if reason == compaction.ReasonContextLineage {
 		// The old projection cannot enter the current prompt ledger.
-		return provider.Request{Provider: opts.ProviderName, Model: opts.Model, Messages: assembleMessages(systemPromptForOptions(e, opts), nil), Tools: appendControlToolDefinitions(opts.toolDefinitions, opts.ControlSpec), Reasoning: opts.Reasoning}, nil
+		return provider.Request{Provider: opts.ProviderName, Model: opts.Model, Messages: assembleMessages(systemPromptForOptions(e, opts), nil), Tools: appendControlToolDefinitions(opts.toolDefinitions, opts.ControlSpec),
+			HostedTools: hostedToolDefinitions(convertHostedToolDefinitions(opts.HostedToolDefinitions)), PromptScopeID: opts.PromptScopeID, Reasoning: opts.Reasoning}, nil
 	}
 	req, err := e.providerRequest(ctx, cache.NewPreparedStore(e.prompt), opts, step, history)
 	if err != nil {

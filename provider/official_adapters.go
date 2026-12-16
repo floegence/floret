@@ -205,9 +205,22 @@ func NewGoogleInteractions(options GoogleInteractionsOptions) (Gateway, error) {
 			return adapters.GoogleInteractionAttachment{Kind: resolved.Kind, MIMEType: resolved.MIMEType, Data: resolved.Data, URI: resolved.URI, Text: resolved.Text}, err
 		}
 	}
-	return &officialGateway{
+	return &googleGateway{&officialGateway{
 		identity: identity, capabilities: capabilities, transport: transport,
-	}, nil
+	}}, nil
+}
+
+type googleGateway struct{ *officialGateway }
+
+func (g *googleGateway) PrepareCompaction(ctx context.Context, request Request, consumed, fragmented []Message) (PreparedRequest, error) {
+	if request.ReusePolicy != nil && request.ReusePolicy.PreferContinuation || len(request.Messages) < 2 || request.Messages[len(request.Messages)-1].Role != RoleUser {
+		return nil, errors.New("invalid Google summary request")
+	}
+	req := g.request(request)
+	req.Compaction = true
+	req.CompactionConsumed = internalMessages(consumed)
+	req.CompactionFragmented = internalMessages(fragmented)
+	return g.prepare(ctx, request, req)
 }
 
 func googleInteractionsCapabilities(capabilities Capabilities) Capabilities {
@@ -515,6 +528,10 @@ func cloneStringMap(values map[string]string) map[string]string {
 
 // Prepare counts and dispatches the same frozen official wire body.
 func (gateway *officialGateway) Prepare(ctx context.Context, request Request) (PreparedRequest, error) {
+	return gateway.prepare(ctx, request, gateway.request(request))
+}
+
+func (gateway *officialGateway) prepare(ctx context.Context, request Request, req internalprovider.Request) (PreparedRequest, error) {
 	if err := request.Validate(); err != nil {
 		return nil, err
 	}
@@ -522,7 +539,7 @@ func (gateway *officialGateway) Prepare(ctx context.Context, request Request) (P
 	if !ok {
 		return nil, errors.New("official transport does not prepare requests")
 	}
-	prepared, err := preparer.PrepareRequest(ctx, gateway.request(request))
+	prepared, err := preparer.PrepareRequest(ctx, req)
 	if err != nil {
 		return nil, officialPreparationError(err)
 	}
