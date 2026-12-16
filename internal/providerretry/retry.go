@@ -84,7 +84,7 @@ func HTTPAdvice(status int, code string, headers http.Header, received time.Time
 		a.Category = Transient
 	case "request_timeout", "timeout_error":
 		a.Category = Timeout
-	case "basispoints_tool_arguments_stalled":
+	case "basispoints_tool_arguments_stalled", "upstream_http2_stream_error":
 		a.Category = Interrupted
 	}
 	// Authentication and invalid contracts always outrank server retry hints.

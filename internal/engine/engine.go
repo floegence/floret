@@ -16,6 +16,7 @@ import (
 	"github.com/floegence/floret/v7/internal/citation"
 	"github.com/floegence/floret/v7/internal/configbridge"
 	"github.com/floegence/floret/v7/internal/controlstate"
+	summarywriter "github.com/floegence/floret/v7/internal/engine/compaction"
 	"github.com/floegence/floret/v7/internal/event"
 	"github.com/floegence/floret/v7/internal/memory"
 	"github.com/floegence/floret/v7/internal/provider"
@@ -175,7 +176,9 @@ type EffectResultFinalizationResult struct {
 type EffectResultFinalizer func(context.Context, EffectResultFinalizationRequest) (EffectResultFinalizationResult, error)
 
 type Options struct {
-	CompactionPrompt compaction.PromptOptions
+	CompactionPrompt     compaction.PromptOptions
+	BackgroundCompaction bool
+	SummaryReasoning     provider.ReasoningCapability
 	// MessageRevisionID is read from the admitted canonical path, never a host hint.
 	MessageRevisionID string
 	GoalToolName      string
@@ -461,6 +464,8 @@ type committedCompaction struct {
 
 type CompactionRequest struct {
 	SummaryInputLimit, SummaryWindow int64
+	SummaryMeasurements              []summarywriter.Measurement
+	SummaryCandidate                 *summarywriter.Candidate
 	SummaryBase                      func() (provider.Request, error)
 	SummaryProgress                  func(phase string, batch, attempt int, facts map[string]any)
 
@@ -513,16 +518,18 @@ type ManualCompactionRequest struct {
 var ErrGoalContinuationUnneeded = errors.New("goal continuation is no longer needed")
 
 type Engine struct {
-	provider     provider.Provider
-	tools        *tools.Registry
-	store        session.TranscriptStore
-	prompt       cache.Store
-	memory       *memory.Manager
-	sink         event.Sink
-	stopHook     StopHook
-	compactor    CompactionManager
-	options      Options
-	attemptEpoch int
+	provider         provider.Provider
+	tools            *tools.Registry
+	store            session.TranscriptStore
+	prompt           cache.Store
+	memory           *memory.Manager
+	sink             event.Sink
+	stopHook         StopHook
+	compactor        CompactionManager
+	options          Options
+	attemptEpoch     int
+	candidate        *summarywriter.Candidate
+	candidateHistory cache.ProviderRequestRecord
 }
 
 type turnState struct {
@@ -954,6 +961,9 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 		}
 	}
 	pressureTracker := NewContextPressureTracker(opts.PromptScopeID)
+	if opts.BackgroundCompaction {
+		defer e.finishSummaryCandidate(opts)
+	}
 	if !supplementalTurn {
 		if err := e.restorePressureAnchor(ctx, pressureTracker, opts); err != nil {
 			if isExecutionCancellation(ctx, err) {
@@ -1062,6 +1072,9 @@ steps:
 		if compacted {
 			noProgress = 0
 			repeats = toolRepeatGuard{}
+		}
+		if opts.BackgroundCompaction && e.candidate == nil && !supplementalTurn && !compacted {
+			e.startSummaryCandidate(ctx, opts, activeHistory, req)
 		}
 		var stepOutput StepOutput
 		var providerLatency int64
@@ -3477,8 +3490,10 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 		}
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptStart, ContextCompactDebugStatusRunning, trigger, reason, beforePressure, usage, lifecycle, attemptDebug, nil, time.Time{})
 		result, active, err = manager.Compact(ctx, CompactionRequest{
-			SummaryInputLimit: opts.MaxInputTokens,
-			SummaryWindow:     opts.ContextPolicy.ContextWindowTokens,
+			SummaryInputLimit:   opts.MaxInputTokens,
+			SummaryMeasurements: tracker.summaryMeasurements(),
+			SummaryCandidate:    e.candidateForHistory(history, trigger, reason, compactAttempt),
+			SummaryWindow:       opts.ContextPolicy.ContextWindowTokens,
 			SummaryBase: func() (provider.Request, error) {
 				return e.summaryBase(ctx, opts, step, history, reason)
 			},

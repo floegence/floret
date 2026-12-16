@@ -50,11 +50,12 @@ type turnExecutionOptions struct {
 
 	providerRequestTimeoutPolicy ProviderRequestTimeoutPolicy
 
-	loopLimits      LoopLimits
-	runLabels       RunLabels
-	capabilities    CapabilityOptions
-	threadTitleMode ThreadTitleMode
-	initialized     bool
+	loopLimits           LoopLimits
+	runLabels            RunLabels
+	capabilities         CapabilityOptions
+	backgroundCompaction bool
+	threadTitleMode      ThreadTitleMode
+	initialized          bool
 }
 
 type modelGatewayCapabilities struct {

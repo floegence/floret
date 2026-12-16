@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v7.165.0
+
+- Fit complete summary requests to client output capacity and use verified
+  prefix measurements. Restore the full budget on a truncated fit. Select
+  short reasoning independently and retry structured HTTP/2 interruptions.
+- Expose current first-text latency and retry diagnostics in compaction
+  progress. Add opt-in run-local background compaction for concurrent gateways.
+
 ## v7.164.2
 
 - Keep the latest interaction together with trailing environment and Goal

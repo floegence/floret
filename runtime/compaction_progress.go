@@ -9,10 +9,15 @@ import (
 // CompactionProgress describes the in-flight summary without exposing model text.
 // Batch and Attempt are one-based when known. StartedAt covers the operation.
 type CompactionProgress struct {
-	OperationID string    `json:"operation_id"`
-	Phase       string    `json:"phase"`
-	Batch       int       `json:"batch,omitempty"`
-	Attempt     int       `json:"attempt,omitempty"`
+	OperationID string `json:"operation_id"`
+	Phase       string `json:"phase"`
+	Batch       int    `json:"batch,omitempty"`
+	Attempt     int    `json:"attempt,omitempty"`
+	// FirstTextMS measures the current physical request. Retries and the
+	// latest reason span the operation, including output regeneration.
+	FirstTextMS int64     `json:"first_text_ms,omitempty"`
+	Retries     int       `json:"retries,omitempty"`
+	RetryReason string    `json:"retry_reason,omitempty"`
 	Generation  int       `json:"generation,omitempty"`
 	StartedAt   time.Time `json:"started_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
@@ -69,6 +74,16 @@ func compactionRunProgress(previous *ThreadRunProgress, ev Event) (*ThreadRunPro
 			if d.SummaryAttempt == active.Attempt && (d.SummaryBatch != active.Batch || order <= summaryPhaseOrder[active.Phase]) {
 				return nil, false
 			}
+		}
+		if d.CompactionConvergenceAttempt != active.Generation || d.SummaryAttempt != active.Attempt {
+			current.FirstTextMS = 0
+		}
+		switch d.SummaryPhase {
+		case "generating":
+			current.FirstTextMS = int64FromMetadata(ev.Metadata, "summary_first_text_ms")
+		case "retrying":
+			current.Retries++
+			current.RetryReason = stringFromMetadata(ev.Metadata, "summary_retry_reason")
 		}
 		current.Generation, current.Phase = d.CompactionConvergenceAttempt, d.SummaryPhase
 		current.Batch, current.Attempt = d.SummaryBatch, d.SummaryAttempt

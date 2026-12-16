@@ -944,6 +944,20 @@ See [runtime source](../../runtime/thread_wait.go) and
 
 ## Visual Compaction And Media Locators
 
+The writer tries the configured reserve first. Client-controlled gateways with a
+known ceiling can fit a complete remaining prefix at 8,192 or 4,096 tokens.
+Truncation discards that output and restores full-budget ordered splitting.
+Native calibration requires a verified frozen input boundary within the run.
+`CompactionProgress` exposes `FirstTextMS`, `Retries` and `RetryReason` for host
+details. The metadata-only `stream_finished` phase records timing and usage.
+
+`WithAgentBackgroundCompaction` explicitly opts into one speculative text request
+per run at 80% pressure. It requires stable authorization and concurrent gateway
+support. A fresh canonical cut and matching provider payload and account-bound
+measurement are required before foreground use. The owner joins the worker and
+reports `background_finished` usage, reuse and overlap even when unused.
+See [fit and candidate tests](../../internal/engine/compaction/summary_fit_test.go).
+
 `MessageAttachment.Locator()` hashes the complete descriptor using versioned,
 fixed field encoding and returns `media:v1:<sha256>`. This additive public method
 supports authorized host rereads without exposing resource refs in model text.

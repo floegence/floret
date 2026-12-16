@@ -700,6 +700,7 @@ func (host *Host) turnRunner(ctx context.Context, threadID identity.ThreadID, ag
 		EffectAuthorizationGate: opts.effectAuthorizationGate, Sink: opts.sink,
 		ToolSurfaceProvider: opts.toolSurfaceProvider, IDGenerator: opts.idGenerator,
 		ProviderRequestTimeoutPolicy: opts.providerRequestTimeoutPolicy, ProviderRetryPolicy: opts.providerRetryPolicy, LoopLimits: opts.loopLimits, RunLabels: opts.runLabels, Capabilities: opts.capabilities, ThreadTitleMode: opts.threadTitleMode,
+		BackgroundCompaction: opts.backgroundCompaction,
 	})
 	if err != nil {
 		return nil, err
@@ -1101,8 +1102,9 @@ func (agent *Agent) turnExecutionOptions() turnExecutionOptions {
 		tools:                    agent.tools, effectAuthorizationGate: agent.effectAuthorization,
 		sink: agent.eventSink, toolSurfaceProvider: agent.toolSurface, idGenerator: agent.idGenerator,
 		providerRequestTimeoutPolicy: agent.providerRequestTimeoutPolicy, providerRetryPolicy: agent.providerRetryPolicy, loopLimits: agent.loopLimits, capabilities: agent.capabilities,
-		runLabels:       cloneRunLabels(agent.runLabels),
-		threadTitleMode: agent.threadTitleMode, initialized: true,
+		runLabels:            cloneRunLabels(agent.runLabels),
+		backgroundCompaction: agent.backgroundCompaction,
+		threadTitleMode:      agent.threadTitleMode, initialized: true,
 	}
 }
 

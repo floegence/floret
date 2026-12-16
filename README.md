@@ -83,6 +83,22 @@ alone cannot prove a cache hit. Report cache usage with `Usage.ReportCacheReadTo
 `ThreadRunProgress.Compaction` exposes the operation, batch, physical attempt,
 generation, phase and server timestamps. The ordinary phase stays compatible.
 Progress events exclude summary content and disappear on settlement.
+`FirstTextMS` measures time to the first nonempty text of the current attempt.
+`Retries` and `RetryReason` describe scheduled replacements across the operation.
+
+For client-controlled prepared requests with a known model ceiling, the writer
+tries the full reserve first, then 8,192 and 4,096 tokens when those are smaller
+and compatible. Every probe measures its final instruction. An exact input count
+wins over a matching native input prefix plus the frozen suffix estimate. An
+incomplete fitted answer restarts at the same exchange with the full reserve.
+The writing target of 1,024–2,048 tokens yields to essential facts and the hard
+limit. The writer selects supported off, minimal or low reasoning independently.
+
+`runtime.WithAgentBackgroundCompaction()` opts into one additional, potentially
+billable text summary per run from 80% pressure. Only use this with concurrent
+gateways and stable run authorization. The current cut, frozen input boundary
+and payload must still match. Unused candidates expire within the run and are
+never installed independently. Debug metadata reports usage and overlap.
 
 Gateways declare provider.OutputControlClient or provider.OutputControlServer.
 Client-controlled prepared requests implement PreparedRequestOutputLimiter to

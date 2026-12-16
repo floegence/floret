@@ -72,7 +72,7 @@ func TestHostedCompactionUsesExplicitPreparer(t *testing.T) {
 					}
 				case "stream_finished":
 					finished++
-					if ev.Metadata["summary_cache_read_reported"] != false || ev.Metadata["summary_last_text_ms"] == nil || ev.Metadata["summary_stream_ms"] == nil {
+					if ev.Metadata["summary_cache_read_reported"] != false || ev.Metadata["summary_first_text_ms"] == nil || ev.Metadata["summary_last_text_ms"] == nil || ev.Metadata["summary_stream_ms"] == nil {
 						t.Fatalf("invalid stream evidence: %+v", ev.Metadata)
 					}
 				}
@@ -97,6 +97,13 @@ func TestHostedCompactionUsesExplicitPreparer(t *testing.T) {
 	}
 }
 
+func TestBackgroundCompactionRequiresExplicitOptIn(t *testing.T) {
+	wire := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "compact", StateCompatibilityKey: "test:compact"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported})
+	if compactionTestAgent(t, wire).backgroundCompaction || !compactionTestAgent(t, wire, WithAgentBackgroundCompaction()).backgroundCompaction {
+		t.Fatal("background compaction must be explicitly enabled")
+	}
+}
+
 func TestCompactionProgressRejectsLateAttempts(t *testing.T) {
 	now := time.Now()
 	current := &ThreadRunProgress{
@@ -110,9 +117,9 @@ func TestCompactionProgressRejectsLateAttempts(t *testing.T) {
 		OperationID: "active", Stage: observation.CompactionDebugStageSummaryProgress,
 		CompactionConvergenceAttempt: 1, SummaryPhase: "generating", SummaryBatch: 2, SummaryAttempt: 4,
 	}
-	event := Event{CompactionDebug: debug, Timestamp: now.Add(time.Second)}
+	event := Event{CompactionDebug: debug, Timestamp: now.Add(time.Second), Metadata: map[string]any{"summary_first_text_ms": int64(720)}}
 	next, changed := compactionRunProgress(current, event)
-	if !changed || next.Compaction.Phase != "generating" || current.Compaction.Phase != "waiting" || next.Compaction.StartedAt != now {
+	if !changed || next.Compaction.FirstTextMS != 720 || next.Compaction.Phase != "generating" || current.Compaction.Phase != "waiting" || next.Compaction.StartedAt != now {
 		t.Fatal("lost or mutated active progress")
 	}
 	for _, change := range []func(*Event){
@@ -131,8 +138,13 @@ func TestCompactionProgressRejectsLateAttempts(t *testing.T) {
 			t.Fatal("accepted stale progress")
 		}
 	}
+	debug.SummaryPhase = "retrying"
+	event.Metadata = map[string]any{"summary_retry_reason": "stream_interrupted"}
+	if next, changed = compactionRunProgress(next, event); !changed || next.Compaction.Retries != 1 || next.Compaction.RetryReason != "stream_interrupted" {
+		t.Fatal("missing current retry diagnostics")
+	}
 	debug.SummaryPhase, debug.SummaryAttempt = "requesting", 5
-	if next, changed = compactionRunProgress(next, event); !changed || next.Compaction.Phase != "requesting" {
+	if next, changed = compactionRunProgress(next, event); !changed || next.Compaction.FirstTextMS != 0 || next.Compaction.Retries != 1 || next.Compaction.Phase != "requesting" {
 		t.Fatal("rejected a new attempt")
 	}
 	debug.Stage = observation.CompactionDebugStageRequestRebuildStart

@@ -7,6 +7,7 @@ import (
 	"math"
 	"time"
 
+	summarywriter "github.com/floegence/floret/v7/internal/engine/compaction"
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/requestestimate"
@@ -46,6 +47,7 @@ type RequestShapeHashes = cache.RequestShapeHashes
 type PressureAnchorState = cache.PressureAnchorState
 
 type ContextPressureTracker struct {
+	summaryInputs        []summarywriter.Measurement
 	softNoopFingerprint  string
 	promptScopeID        string
 	anchor               PressureAnchorState
@@ -58,6 +60,13 @@ type ContextPressureTracker struct {
 
 func NewContextPressureTracker(promptScopeID string) *ContextPressureTracker {
 	return &ContextPressureTracker{promptScopeID: promptScopeID, inputReferenceTokens: -1}
+}
+
+func (t *ContextPressureTracker) summaryMeasurements() []summarywriter.Measurement {
+	if t == nil {
+		return nil
+	}
+	return t.summaryInputs
 }
 
 func (t *ContextPressureTracker) SetAnchor(anchor PressureAnchorState, request cache.ProviderRequestRecord) {
@@ -155,6 +164,16 @@ func (t *ContextPressureTracker) ObserveSuccess(req provider.Request, history []
 	pressure.RequestOutputTokens = req.ContextPressure.RequestOutputTokens
 	pressure.OutputControl = req.ContextPressure.OutputControl
 	pressure.SafetyMarginTokens = req.ContextPressure.SafetyMarginTokens
+	// A cut usually predates the most recent request. Retain a small set of
+	// input-only proofs for this run, never transcripts or execution references.
+	if source == contextpolicy.PressureSourceProviderUsage && prefix.Valid() && prefix.Boundary == "input" &&
+		req.PromptScopeID == t.promptScopeID && req.EphemeralUser == nil && req.RequestEstimate.Breakdown.OpaqueBytes == 0 && req.RequestEstimate.Breakdown.AttachmentTokens == 0 {
+		const maxProofs = 8
+		t.summaryInputs = append(t.summaryInputs, summarywriter.Measurement{Prefix: prefix, Tokens: normalized.WindowInputTokens, Provider: req.Provider, Model: req.Model, Scope: req.PromptScopeID})
+		if len(t.summaryInputs) > maxProofs {
+			t.summaryInputs = t.summaryInputs[1:]
+		}
+	}
 	anchor := pressureAnchorForRequest(req, history, normalized, pressure, prefix)
 	if anchor.InputMeasurementQualified {
 		t.SetAnchor(anchor, cache.ProviderRequestRecord{

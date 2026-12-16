@@ -326,12 +326,13 @@ type providerHostOptions struct {
 
 	ProviderRequestTimeoutPolicy ProviderRequestTimeoutPolicy
 
-	ProviderRetryPolicy ProviderRetryPolicy
-	LoopLimits          LoopLimits
-	RunLabels           RunLabels
-	SubAgentRunTimeout  time.Duration
-	Capabilities        CapabilityOptions
-	ThreadTitleMode     ThreadTitleMode
+	ProviderRetryPolicy  ProviderRetryPolicy
+	LoopLimits           LoopLimits
+	RunLabels            RunLabels
+	SubAgentRunTimeout   time.Duration
+	Capabilities         CapabilityOptions
+	BackgroundCompaction bool
+	ThreadTitleMode      ThreadTitleMode
 }
 
 type LoopLimits struct {
@@ -1408,6 +1409,7 @@ func newProviderHost(opts providerHostOptions) (*providerHost, error) {
 		SubAgentRunTimeout:           opts.SubAgentRunTimeout,
 		Capabilities:                 opts.Capabilities,
 		ThreadTitleMode:              titleMode,
+		BackgroundCompaction:         opts.BackgroundCompaction,
 		modelGatewayCapabilities:     opts.modelGatewayCapabilities,
 		StateCompatibilityKey:        runtimeStateCompatibilityKey(cfg, opts),
 	})
@@ -1871,6 +1873,7 @@ type harnessOptions struct {
 	Sink                     event.Sink
 	SinkPolicy               event.SinkPolicy
 	Title                    agentharness.TitleGenerator
+	BackgroundCompaction     bool
 	ThreadTitleMode          ThreadTitleMode
 	modelGatewayCapabilities modelGatewayCapabilities
 	NewID                    func(string) string
@@ -1960,6 +1963,7 @@ func newHarnessWithProvider(cfg runtimeConfig, p provider.Provider, opts harness
 		ToolSurfaceProvider:          opts.ToolSurfaceProvider,
 		TitleGenerator:               titleGenerator,
 		CompactionPrompt:             compaction.PromptOptions{},
+		BackgroundCompaction:         opts.BackgroundCompaction,
 		Reasoning:                    model.Reasoning,
 		TurnPolicy:                   turnPolicy,
 		ProviderRequestTimeoutPolicy: providerattempt.RequestTimeoutPolicy(opts.ProviderRequestTimeoutPolicy),

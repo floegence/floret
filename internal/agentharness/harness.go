@@ -93,6 +93,7 @@ type Options struct {
 	GoalsEnabled             bool
 	UserInputDisabled        bool
 	BuiltinToolNames         engine.BuiltinToolNames
+	BackgroundCompaction     bool
 	CompactionGenerator      compaction.SummaryGenerator
 	CompactionPrompt         compaction.PromptOptions
 	CompactionPromptIdentity string
@@ -1267,7 +1268,9 @@ func statusForExecutionError(ctx context.Context, err error) engine.Status {
 
 func (h *AgentHarness) engineOptions() engine.Options {
 	engineOptions := engine.Options{ProviderRequestTimeoutPolicy: h.options.ProviderRequestTimeoutPolicy, ProviderRetryPolicy: h.options.ProviderRetryPolicy, StateCompatibilityKey: strings.TrimSpace(h.options.StateCompatibilityKey)}
+	engineOptions.BackgroundCompaction = h.options.BackgroundCompaction && h.options.CompactionGenerator == nil
 	engineOptions.CompactionPrompt = h.options.CompactionPrompt
+	engineOptions.SummaryReasoning = h.options.Reasoning
 	policy := h.options.TurnPolicy
 	limits := h.options.LoopLimits
 	if policy.ContextPolicy.ContextWindowTokens > 0 ||
@@ -1901,9 +1904,11 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 			}
 		}
 		generator = enginecompaction.ProviderSummaryGenerator{
-			InputLimit:  req.SummaryInputLimit,
-			RouteWindow: req.SummaryWindow,
-			Base:        base, Progress: req.SummaryProgress,
+			InputLimit:   req.SummaryInputLimit,
+			Measurements: req.SummaryMeasurements,
+			Candidate:    req.SummaryCandidate,
+			RouteWindow:  req.SummaryWindow,
+			Base:         base, Progress: req.SummaryProgress,
 			TimeoutPolicy: m.thread.harness.options.ProviderRequestTimeoutPolicy,
 			RetryPolicy:   m.thread.harness.options.ProviderRetryPolicy,
 			Provider:      req.Provider,

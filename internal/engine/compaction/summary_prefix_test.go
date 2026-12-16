@@ -17,6 +17,8 @@ import (
 )
 
 type summaryWireFixture struct {
+	count  func(provider.Request) (int64, bool)
+	stream func(provider.Request) (<-chan provider.StreamEvent, error)
 	input  int64
 	tool   bool
 	sent   []provider.Request
@@ -56,6 +58,9 @@ func (h *summaryWireHandle) TokenEstimate() provider.TokenEstimate {
 	return provider.TokenEstimate{EstimatedInputTokens: 100}
 }
 func (h *summaryWireHandle) CountPreparedInput(context.Context) (int64, bool) {
+	if h.owner.count != nil {
+		return h.owner.count(h.req)
+	}
 	if h.req.Cache.Enabled {
 		return h.owner.input, true
 	}
@@ -66,6 +71,9 @@ func (h *summaryWireHandle) Stream(context.Context) (<-chan provider.StreamEvent
 		return nil, errors.New("streamed a closed request")
 	}
 	h.owner.sent = append(h.owner.sent, h.req)
+	if h.owner.stream != nil {
+		return h.owner.stream(h.req)
+	}
 	events := make(chan provider.StreamEvent, 4)
 	events <- provider.StreamEvent{Type: provider.Delta, Text: "synthetic fact"}
 	if h.req.Cache.Enabled && h.owner.tool {
@@ -151,7 +159,7 @@ func TestSummaryFullProbePreservesLowDensityHistory(t *testing.T) {
 			t.Fatalf("warm=%v details=%+v err=%v", warm, details, err)
 		}
 		got := wire.sent[0].Messages
-		if len(got) != len(history)+1 || !reflect.DeepEqual(got[:len(history)], history) || !strings.Contains(got[len(history)].Content, "4,096") {
+		if len(got) != len(history)+1 || !reflect.DeepEqual(got[:len(history)], history) || !strings.Contains(got[len(history)].Content, "1,024–2,048") {
 			t.Fatal("history, checkpoint or writer directive changed")
 		}
 	}

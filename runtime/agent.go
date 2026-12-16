@@ -33,12 +33,13 @@ type Agent struct {
 
 	providerRequestTimeoutPolicy ProviderRequestTimeoutPolicy
 
-	loopLimits         LoopLimits
-	runLabels          RunLabels
-	capabilities       CapabilityOptions
-	threadTitleMode    ThreadTitleMode
-	subAgentRunTimeout time.Duration
-	manualCompactions  ManualCompactionSource
+	loopLimits           LoopLimits
+	runLabels            RunLabels
+	capabilities         CapabilityOptions
+	backgroundCompaction bool
+	threadTitleMode      ThreadTitleMode
+	subAgentRunTimeout   time.Duration
+	manualCompactions    ManualCompactionSource
 }
 
 // AgentOption configures one immutable Agent capability at construction time.
@@ -239,6 +240,17 @@ func WithAgentCapabilities(capabilities CapabilityOptions) AgentOption {
 	return AgentOption{category: "capabilities", apply: func(builder *agentBuilder) error {
 		capabilities.SkillSources = append([]string(nil), capabilities.SkillSources...)
 		builder.agent.capabilities = capabilities
+		return nil
+	}}
+}
+
+// WithAgentBackgroundCompaction allows one speculative, text-only summary
+// request per run near the automatic threshold. Opt in only for gateways that
+// support concurrent calls and whose authorization holds for the entire run.
+// A discarded request can still incur provider charges.
+func WithAgentBackgroundCompaction() AgentOption {
+	return AgentOption{category: "background_compaction", apply: func(builder *agentBuilder) error {
+		builder.agent.backgroundCompaction = true
 		return nil
 	}}
 }

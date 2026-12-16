@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-15: Document [summary fitting, opt-in background work and progress metrics](api/runtime.md#visual-compaction-and-media-locators).
+
 - 2026-12-15: Document the [interaction boundary for trailing runtime facts](api/runtime.md#visual-compaction-and-media-locators).
 
 - 2026-12-15: Document [shared Retry history selection and projection v15](api/runtime.md#failed-turn-retry-and-queued-interactions).
