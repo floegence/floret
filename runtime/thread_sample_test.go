@@ -1,7 +1,9 @@
 package runtime
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
@@ -12,7 +14,20 @@ import (
 	"github.com/floegence/floret/v7/storage"
 )
 
+type sampleSourceGateway struct {
+	automaticTitleGateway
+	observed chan provider.Request
+}
+
+func (g *sampleSourceGateway) Stream(ctx context.Context, req provider.Request) (<-chan provider.Event, error) {
+	if req.LogicalRequestID != "thread_title" {
+		g.observed <- req
+	}
+	return g.automaticTitleGateway.Stream(ctx, req)
+}
+
 type sampleGateway struct {
+	source provider.Request
 	automaticTitleGateway
 	requests chan provider.Request
 	events   chan provider.Event
@@ -39,7 +54,8 @@ func sampleFixture(t *testing.T, source storage.Source) (ThreadService, ThreadSa
 			t.Error(err)
 		}
 	})
-	main, err := testAgent(&automaticTitleGateway{})
+	business := &sampleSourceGateway{observed: make(chan provider.Request, 2)}
+	main, err := testAgent(business)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +75,7 @@ func sampleFixture(t *testing.T, source storage.Source) (ThreadService, ThreadSa
 	if view.Failure != nil {
 		t.Fatal(view.Failure)
 	}
-	g := &sampleGateway{requests: make(chan provider.Request, 2), events: make(chan provider.Event, 8)}
+	g := &sampleGateway{source: <-business.observed, requests: make(chan provider.Request, 2), events: make(chan provider.Event, 8)}
 	agent, err := testAgent(g)
 	if err != nil {
 		t.Fatal(err)
@@ -162,5 +178,62 @@ func TestThreadSampleCancellationAndConcurrentSend(t *testing.T) {
 				t.Fatalf("stale result: %v", err)
 			}
 		})
+	}
+}
+
+// Only this explicit capability can receive historical declarations.
+type prefixSampleGateway struct {
+	*sampleGateway
+	prefix bool
+	route  string
+}
+
+func (g *prefixSampleGateway) Identity() provider.Identity {
+	id := g.sampleGateway.Identity()
+	id.StateCompatibilityKey += g.route
+	return id
+}
+
+func (g *prefixSampleGateway) StreamThreadSample(ctx context.Context, req provider.Request) (<-chan provider.Event, error) {
+	g.prefix = true
+	return g.sampleGateway.Stream(ctx, req)
+}
+
+func TestThreadSampleSourcePrefix(t *testing.T) {
+	for _, route := range []string{"", "-other"} {
+		svc, input, agent, base := sampleFixture(t, storage.ThreadMemory())
+		g := &prefixSampleGateway{sampleGateway: base, route: route}
+		agent.gateway = g
+		agent.configuration.SystemPrompt = "isolated"
+		g.events <- provider.Event{Type: provider.EventDelta, Text: "ok"}
+		g.events <- provider.Event{Type: provider.EventDone, Reason: "stop"}
+		if _, err := svc.(ThreadSampler).Sample(t.Context(), agent, input); err != nil {
+			t.Fatal(err)
+		}
+		req := <-g.requests
+		if route != "" {
+			if g.prefix || len(req.Tools) > 0 || req.Messages[0].Text != "isolated" {
+				t.Fatal("crossed route boundary")
+			}
+			continue
+		}
+		src := base.source
+		mainTools, err := json.Marshal(src.Tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sampleTools, err := json.Marshal(req.Tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !g.prefix || len(req.Messages) != len(src.Messages)+2 || !reflect.DeepEqual(req.Messages[:len(src.Messages)], src.Messages) || req.Messages[len(req.Messages)-1].Text != input.Instruction {
+			t.Fatal("messages did not extend the last source request")
+		}
+		if !bytes.Equal(mainTools, sampleTools) || len(req.Tools) == 0 || req.Reasoning != src.Reasoning || req.ReusePolicy.PromptCacheNamespace != src.ReusePolicy.PromptCacheNamespace || !req.ReusePolicy.PromptCacheEnabled {
+			t.Fatal("changed source declarations, reasoning or cache policy")
+		}
+		if req.ReusePolicy.PreferContinuation || req.ReusePolicy.ProviderStateAllowed || req.PreviousState != nil || req.RunID == src.RunID || req.MaxOutputTokens != 128 {
+			t.Fatal("sample lost isolation")
+		}
 	}
 }

@@ -65,6 +65,17 @@ type Gateway interface {
 	Stream(context.Context, Request) (<-chan Event, error)
 }
 
+// ThreadSampleGateway opts a sampling Agent into reuse of a verified source
+// request. StreamThreadSample receives the source system prompt, reasoning,
+// ordered declarations and cache namespace, with the sample instruction last.
+// Declarations are inert. Disable tool execution before dispatch and omit any
+// tools that cannot be disabled. Never continue or publish provider state.
+// Unmatched samples use the ordinary tool-free Stream contract.
+type ThreadSampleGateway interface {
+	Gateway
+	StreamThreadSample(context.Context, Request) (<-chan Event, error)
+}
+
 // Identity describes one provider/model transport and its opaque-state
 // compatibility boundary.
 type Identity struct {

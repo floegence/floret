@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Add `provider.ThreadSampleGateway` for read-only reuse of the latest verified
+  request prefix. The default `ThreadSampler` path remains tool-free.
+
 ## v7.166.2
 
 - Keep reasoning and native assistant parts together when selecting and

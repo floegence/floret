@@ -1368,3 +1368,46 @@ func TestCanonicalProjectionV11UpgradePreservesRecordedFacts(t *testing.T) {
 		t.Fatalf("post-upgrade drift accepted: %v", err)
 	}
 }
+
+func TestSampleSurfaceRequiresExactDispatch(t *testing.T) {
+	ctx := t.Context()
+	ref := PromptScopeRef{ThreadID: "t", PromptScopeID: "t", RunID: "r", TurnID: "turn"}
+	history := []session.Message{{Role: session.User, Kind: session.MessageKindCompactionSummary, Content: "summary", CompactionGeneration: 1}, {Role: session.Assistant, Content: "answer"}}
+	surface, err := normalizeTurnSurface(TurnSurfaceSnapshot{Provider: "p", Model: "m", StateCompatibilityKey: "route", AdapterVersion: Version, CacheNamespace: "scope", SystemPrompt: "latest", ReasoningLevel: "low", Tools: []ToolDefinition{{Name: "read"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := ProviderRequestRecord{ThreadID: "t", PromptScopeID: "t", TurnID: "turn", RunID: "r", Provider: "p", Model: "m", TurnSurface: surface, CacheNamespace: "scope", ContextProjectionRevision: ContextProjectionRevision, CanonicalMessageCount: 1, CanonicalHistoryPrefixHash: HashStrings(canonicalMessageHash(history[0]))}
+	for name, change := range map[string]func(*ProviderRequestRecord){
+		"match":     func(*ProviderRequestRecord) {},
+		"turn":      func(r *ProviderRequestRecord) { r.TurnID = "other" },
+		"run":       func(r *ProviderRequestRecord) { r.RunID = "other" },
+		"ephemeral": func(r *ProviderRequestRecord) { r.HasEphemeralOverlay = true },
+		"disabled":  func(r *ProviderRequestRecord) { r.CacheRetention = RetentionNone },
+		"model":     func(r *ProviderRequestRecord) { r.Model = "other" },
+		"history":   func(r *ProviderRequestRecord) { r.CanonicalHistoryPrefixHash = "other" },
+		"corrupt":   func(r *ProviderRequestRecord) { r.TurnSurface.SystemPrompt = "changed" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store := NewMemoryStore()
+			if err := store.AppendProviderRequest(ctx, record); err != nil {
+				t.Fatal(err)
+			}
+			last := record
+			change(&last)
+			if err := store.AppendProviderRequest(ctx, last); err != nil {
+				t.Fatal(err)
+			}
+			got, ok, err := SampleSurface(ctx, store, ref, "p", "m", "route", history)
+			if name == "corrupt" {
+				if !errors.Is(err, ErrTurnSurfaceDrift) {
+					t.Fatalf("expected drift, got %v", err)
+				}
+				return
+			}
+			if err != nil || ok != (name == "match") || ok && (got.SystemPrompt != "latest" || got.ReasoningLevel != "low") {
+				t.Fatalf("matched=%v err=%v", ok, err)
+			}
+		})
+	}
+}

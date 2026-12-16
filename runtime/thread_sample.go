@@ -17,8 +17,8 @@ import (
 )
 
 // ThreadSampler is an optional ThreadService capability. The host supplies a
-// freshly authorized Agent for one auxiliary request. Only its static system
-// prompt, provider and request limits are used. No turn or tool is admitted.
+// freshly authorized Agent for one auxiliary request. Its gateway may opt into
+// source prefix reuse via provider.ThreadSampleGateway. No turn or tool is admitted.
 type ThreadSampler interface {
 	Sample(context.Context, *Agent, ThreadSampleInput) (ThreadSampleResult, error)
 }
@@ -75,14 +75,6 @@ func (service *threadRuntimeService) Sample(ctx context.Context, agent *Agent, i
 		return empty, err
 	}
 	opts := agent.turnExecutionOptions()
-	gateway, err := projectedModelProvider(opts.config, opts.modelGateway, opts.modelGatewayIdentity, opts.modelGatewayCapabilities)
-	if err != nil {
-		return empty, err
-	}
-	if system := opts.config.SystemPrompt; system != "" {
-		messages = append([]session.Message{{Role: session.System, Content: system}}, messages...)
-	}
-	messages = append(messages, session.Message{Role: session.User, Content: input.Instruction})
 	id, err := randomIdentity("sample")
 	if err != nil {
 		return empty, err
@@ -91,9 +83,39 @@ func (service *threadRuntimeService) Sample(ctx context.Context, agent *Agent, i
 		ThreadID: input.ThreadID.String(), TurnID: input.ExpectedTurnID.String(),
 		RunID: id, TraceID: id, PromptScopeID: input.ThreadID.String(),
 		LogicalRequestID: id, AttemptID: id + ":attempt:1", AttemptEpoch: 1, Attempt: 1, Step: 1,
-		Provider: opts.modelGatewayIdentity.Provider, Model: opts.modelGatewayIdentity.Model, Messages: messages,
+		Provider: opts.modelGatewayIdentity.Provider, Model: opts.modelGatewayIdentity.Model,
 		Reasoning:       provider.ShortRequestReasoningSelection(configbridge.ReasoningCapability(*opts.modelGatewayCapabilities.Reasoning)),
 		MaxOutputTokens: input.MaxOutputTokens, DisableProviderState: true, Cache: cache.CachePolicy{Enabled: true, Namespace: input.ThreadID.String()},
+	}
+	system := opts.config.SystemPrompt
+	instruction := session.Message{Role: session.User, Content: input.Instruction}
+	if samples, ok := agent.gateway.(publicprovider.ThreadSampleGateway); ok {
+		ref := cache.PromptScopeRef{ThreadID: request.ThreadID, PromptScopeID: request.PromptScopeID, TurnID: request.TurnID, RunID: input.ExpectedRunID.String()}
+		surface, matched, err := cache.SampleSurface(ctx, service.host.store.prompt, ref, request.Provider, request.Model, opts.modelGatewayIdentity.StateCompatibilityKey, messages)
+		if err != nil {
+			return empty, runtimeHostError(err)
+		}
+		if matched {
+			if err := applySampleSurface(&request, surface); err != nil {
+				return empty, err
+			}
+			system = surface.SystemPrompt
+			// A prediction instruction is not a new canonical user boundary for
+			// providers which retain reasoning only within the current user turn.
+			request.EphemeralUser = &provider.EphemeralUserMessage{Message: instruction, HistoryInsertAt: len(messages)}
+			opts.modelGateway = agentGatewayAdapter{gateway: sampleStream{samples}, executionGate: agent.executionGate}
+		}
+	}
+	if system != "" {
+		messages = append([]session.Message{{Role: session.System, Content: system}}, messages...)
+	}
+	if request.EphemeralUser == nil {
+		messages = append(messages, instruction)
+	}
+	request.Messages = messages
+	gateway, err := projectedModelProvider(opts.config, opts.modelGateway, opts.modelGatewayIdentity, opts.modelGatewayCapabilities)
+	if err != nil {
+		return empty, err
 	}
 	// Never hold an actor lock or a storage transaction across provider I/O.
 	result, err := collectThreadSample(ctx, gateway, request, agent.providerRequestTimeoutPolicy)
@@ -109,6 +131,30 @@ func (service *threadRuntimeService) Sample(ctx context.Context, agent *Agent, i
 	}
 	result.SourceTurnID, result.SourceRunID = input.ExpectedTurnID, input.ExpectedRunID
 	return result, nil
+}
+
+func applySampleSurface(request *provider.Request, surface cache.TurnSurfaceSnapshot) error {
+	// The ordinary engine normalizes declaration order after freezing the surface.
+	local, hosted, err := cache.NormalizeToolsetChecked(surface.Tools, surface.HostedTools, cache.ToolsetOptions{AllowControlTools: true})
+	if err != nil {
+		return err
+	}
+	request.Tools = local
+	for _, tool := range hosted {
+		request.HostedTools = append(request.HostedTools, provider.HostedToolDefinition(tool))
+	}
+	request.Reasoning = provider.ReasoningSelection{Level: provider.ReasoningLevel(surface.ReasoningLevel), BudgetTokens: surface.ReasoningBudgetTokens}
+	request.Cache.Namespace = surface.CacheNamespace
+	return nil
+}
+
+// Keep the ordinary message projection, execution gate and stream validator.
+type sampleStream struct {
+	publicprovider.ThreadSampleGateway
+}
+
+func (s sampleStream) Stream(ctx context.Context, req publicprovider.Request) (<-chan publicprovider.Event, error) {
+	return s.StreamThreadSample(ctx, req)
 }
 
 func (service *threadRuntimeService) sampleLeaf(ctx context.Context, input ThreadSampleInput) (string, error) {
@@ -203,7 +249,7 @@ func collectThreadSample(ctx context.Context, gateway provider.Provider, request
 				continue
 			case provider.Done:
 				reason, inferred := provider.NormalizeFinishReason(event.Reason, len(event.ToolCalls) > 0, false, text.Len() > 0)
-				if (inferred && event.Reason != "") || !provider.IsTerminalNaturalFinish(reason) || strings.TrimSpace(text.String()) == "" || !utf8.ValidString(text.String()) {
+				if len(event.ToolCalls) > 0 || (inferred && event.Reason != "") || !provider.IsTerminalNaturalFinish(reason) || strings.TrimSpace(text.String()) == "" || !utf8.ValidString(text.String()) {
 					return result, errors.New("incomplete thread sample")
 				}
 				if event.Usage.Available || event.Usage.InputTokensReported || event.Usage.InputTokens > 0 || event.Usage.OutputTokens > 0 {

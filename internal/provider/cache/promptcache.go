@@ -1133,6 +1133,24 @@ func ResolveTurnSurface(ctx context.Context, store Store, promptScopeID, turnID 
 	return frozen, true, err
 }
 
+// SampleSurface validates the last actual dispatch, including any tool refresh
+// since the initial checkpoint. Only its detached configuration is reusable.
+func SampleSurface(ctx context.Context, store Store, ref PromptScopeRef, provider, model, compatibilityKey string, history []session.Message) (TurnSurfaceSnapshot, bool, error) {
+	previous, found, err := LatestProviderRequest(ctx, store, ref.PromptScopeID)
+	if err != nil || !found {
+		return TurnSurfaceSnapshot{}, false, err
+	}
+	s := previous.TurnSurface
+	if previous.PromptScopeID != ref.PromptScopeID || previous.ThreadID != ref.ThreadID || previous.TurnID != ref.TurnID || previous.RunID != ref.RunID ||
+		previous.Provider != provider || previous.Model != model || previous.HasEphemeralOverlay || previous.CacheRetention == RetentionNone ||
+		previous.ContextProjectionRevision != ContextProjectionRevision || s.Hash == "" || s.AdapterVersion != Version || s.StateCompatibilityKey != compatibilityKey ||
+		s.CacheNamespace == "" || previous.CacheNamespace != s.CacheNamespace || s.Provider != provider || s.Model != model || !MatchesCanonicalHistoryPrefix(previous, history) {
+		return TurnSurfaceSnapshot{}, false, nil
+	}
+	snapshot, err := normalizeTurnSurface(s)
+	return snapshot, err == nil, err
+}
+
 // InitialTurnSurface returns a detached first checkpoint without constructing
 // substitute configuration when the Turn has not dispatched a provider request.
 func InitialTurnSurface(ctx context.Context, store Store, promptScopeID, turnID string) (TurnSurfaceSnapshot, bool, error) {

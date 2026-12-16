@@ -365,11 +365,24 @@ wait owner. See the [tool input contract](tools.md#tool-requested-user-input).
 The v7.162 API adds `ThreadSampler` as an optional capability on the existing
 service. A host authorizes the caller and destination provider for the complete
 thread before each `Sample(ctx, agent, input)`. Supply an Agent with the desired
-static system prompt, gateway and timeout policy. The sampler uses short-request
+static system prompt, gateway and timeout policy. By default it uses short-request
 reasoning, a positive output budget and one attempt. Its final user-role
 instruction is transient. It reads the same canonical context as execution,
 including compaction and managed facts. It does not collect dynamic facts,
-expose tool definitions, resume native provider state or run the Agent factory.
+resume native provider state or run the Agent factory.
+
+A dedicated `provider.ThreadSampleGateway` opts into prefix reuse. Authorize it
+for the source system prompt and declarations as well as the conversation.
+Floret checks the latest checkpoint against the exact thread, turn, run,
+provider, model, compatibility key, projection and canonical history prefix.
+A match uses `StreamThreadSample` with the frozen system prompt, ordered tool
+catalog, reasoning and cache namespace. Put the entire sampling task in the
+final instruction. The gateway must disable tool use before dispatch and drop
+any declaration it cannot disable. No tools are dispatched by the sampler.
+Missing or incompatible checkpoints, disabled caching and ephemeral overlays
+use the original tool-free `Stream` path with the sampling Agent's prompt.
+Storage and integrity failures stop the request. Prefix reuse never guarantees
+a provider cache hit. Check reported cache reads in the returned usage.
 
 `ThreadSampleInput` requires an idle, completed source with matching TurnID and
 RunID. Pending controls and queued work return `ErrThreadBusy`. A mismatched
