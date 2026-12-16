@@ -2,8 +2,14 @@
 
 ## Unreleased
 
-- Add `provider.ThreadSampleGateway` for read-only reuse of the latest verified
-  request prefix. The default `ThreadSampler` path remains tool-free.
+## v7.167.0
+
+- Add `provider.ThreadSampleGateway` for read-only reuse of a verified request
+  prefix, including the system prompt, reasoning settings, ordered tool
+  declarations and prompt cache namespace. The default `ThreadSampler` path
+  remains tool-free.
+- Allow local replay of canonical native history at the same journal leaf.
+  Sampling cannot resume a remote response or replace the next turn's state.
 
 ## v7.166.2
 
