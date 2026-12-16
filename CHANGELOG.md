@@ -5,8 +5,8 @@
 ## v7.166.0
 
 - Retain the ordered tool catalog through compaction retries and capacity
-  changes. Disable execution and reuse verified native ranges in DeepSeek
-  Responses and Google Interactions, including previously stored history.
+  changes. Disable execution in built-in gateways and reuse verified native
+  ranges in DeepSeek Responses, Anthropic Messages and Google Interactions.
 
 ## v7.165.0
 

@@ -541,8 +541,8 @@ func (u Usage) Normalized() Usage {
 
 // CompactionPreparer is an optional RequestPreparer extension. The last user
 // message is the summary instruction. Tools are historical declarations only:
-// before dispatch, prohibit execution or omit executable definitions. Replay
-// only verified native input through the cut, never remote continuation. A
+// preserve the ordered definitions and prohibit execution before dispatch.
+// Replay only verified native input through the cut, never remote continuation. A
 // gateway without this capability receives no tools or state for summaries.
 // Consumed and fragmented are validation-only canonical history for native
 // state. Never send them to the model. Consumed precedes this batch. Fragmented

@@ -205,16 +205,14 @@ func NewGoogleInteractions(options GoogleInteractionsOptions) (Gateway, error) {
 			return adapters.GoogleInteractionAttachment{Kind: resolved.Kind, MIMEType: resolved.MIMEType, Data: resolved.Data, URI: resolved.URI, Text: resolved.Text}, err
 		}
 	}
-	return &googleGateway{&officialGateway{
+	return &officialGateway{
 		identity: identity, capabilities: capabilities, transport: transport,
-	}}, nil
+	}, nil
 }
 
-type googleGateway struct{ *officialGateway }
-
-func (g *googleGateway) PrepareCompaction(ctx context.Context, request Request, consumed, fragmented []Message) (PreparedRequest, error) {
+func (g *officialGateway) PrepareCompaction(ctx context.Context, request Request, consumed, fragmented []Message) (PreparedRequest, error) {
 	if request.ReusePolicy != nil && request.ReusePolicy.PreferContinuation || len(request.Messages) < 2 || request.Messages[len(request.Messages)-1].Role != RoleUser {
-		return nil, errors.New("invalid Google summary request")
+		return nil, errors.New("invalid summary request")
 	}
 	req := g.request(request)
 	req.Compaction = true

@@ -100,6 +100,25 @@ func TestOfficialOrderedSchemaHTTPFrozenRetries(t *testing.T) {
 			if !bytes.Equal(before["tools"], after["tools"]) || refit.RenderedPayloadFingerprint() == fingerprint {
 				t.Fatal("refit changed tools or retained stale fingerprint")
 			}
+			schema["required"] = []string{"file_path", "content"}
+			req.Messages = append(req.Messages, provider.Message{Role: provider.RoleUser, Text: "summarize"})
+			summary, err := gateway.(provider.CompactionPreparer).PrepareCompaction(t.Context(), req, nil, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer summary.Close()
+			var compact map[string]json.RawMessage
+			if err := json.Unmarshal(drain(summary), &compact); err != nil {
+				t.Fatal(err)
+			}
+			want := `"none"`
+			if kind == "anthropic" {
+				want = `{"type":"none"}`
+			}
+			if !bytes.Equal(before["tools"], compact["tools"]) || string(compact["tool_choice"]) != want {
+				t.Fatal("summary changed tools or allowed execution")
+			}
+
 		})
 	}
 }

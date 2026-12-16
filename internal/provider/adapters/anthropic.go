@@ -34,6 +34,7 @@ type AnthropicProvider struct {
 }
 
 type anthropicRequest struct {
+	ToolChoice   map[string]string      `json:"tool_choice,omitempty"`
 	Stream       bool                   `json:"stream,omitempty"`
 	Temperature  *float64               `json:"temperature,omitempty"`
 	TopP         *float64               `json:"top_p,omitempty"`

@@ -75,8 +75,8 @@ and a validated next business request.
 
 The writer freezes the current ordered tool declarations for gateways implementing
 `provider.CompactionPreparer`. Capacity retries reduce the covered range or fail.
-DeepSeek Responses and Google Interactions disable calls with `tool_choice: none`
-and replay the verified native range, including signed steps and search receipts.
+Built-in gateways disable execution with protocol tool choice and replay the
+verified native range, including signed steps and search receipts.
 Gateways without this contract receive tool-free requests. Native Responses history is validated by
 `ResponsesHistoryOptions.PrepareCompaction` without remote continuation or state
 publication. A provider tool event invalidates the candidate. Prompt similarity

@@ -172,6 +172,17 @@ func (p GoogleInteractionsProvider) PrepareRequest(ctx context.Context, req prov
 	if req.EphemeralUser != nil {
 		history.Records = nil
 	}
+	if req.Compaction && len(req.CompactionFragmented) > 0 {
+		original := history
+		n := len(req.CompactionConsumed)
+		original.Messages = append(req.CompactionConsumed[:n:n], req.CompactionFragmented...)
+		if _, _, err := p.renderGoogleInput(ctx, original, provider.Request{Compaction: true}); err != nil {
+			return nil, err
+		}
+		// Fragment messages contain their own source labels and checkpoint.
+		history.Records = nil
+		req.CompactionConsumed = nil
+	}
 	steps, records, err := p.renderGoogleInput(ctx, history, req)
 	if err != nil {
 		return nil, err

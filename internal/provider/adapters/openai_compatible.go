@@ -365,6 +365,9 @@ func (p OpenAICompatibleProvider) chatRequestBody(req provider.Request) ([]byte,
 	}
 	if len(chatReq.Tools) > 0 {
 		chatReq.ToolChoice = "auto"
+		if req.Compaction {
+			chatReq.ToolChoice = "none"
+		}
 	}
 	if req.Cache.Enabled && p.Cache.PromptCacheKey {
 		chatReq.PromptCacheKey = req.Cache.Namespace

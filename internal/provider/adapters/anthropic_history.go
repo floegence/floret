@@ -107,6 +107,12 @@ func canonicalAnthropicMessages(messages []anthropicMessage) ([]anthropicMessage
 	return out, nil
 }
 func prepareAnthropicHistory(canonical []anthropicMessage, previous *provider.State, identity string) (anthropicHistory, error) {
+	return prepareAnthropicRange(canonical, previous, identity, nil, 0)
+}
+
+// Native records are indexed by canonical assistant groups. Replace the
+// consumed range before filtering unsigned reasoning, while indices still match.
+func prepareAnthropicRange(canonical []anthropicMessage, previous *provider.State, identity string, checkpoint []anthropicMessage, skip int) (anthropicHistory, error) {
 	h := anthropicHistory{canonical: canonical, identity: identity, bridge: -1}
 	records := []anthropicHistoryRecord{}
 	if previous != nil {
@@ -164,6 +170,14 @@ func prepareAnthropicHistory(canonical []anthropicMessage, previous *provider.St
 		cursor = record.Start + 1
 	}
 	h.input = append(h.input, canonical[cursor:]...)
+	if skip > 0 {
+		h.input = append(checkpoint[:len(checkpoint):len(checkpoint)], h.input[skip:]...)
+		if h.bridge < skip {
+			h.bridge = -1
+		} else {
+			h.bridge += len(checkpoint) - skip
+		}
+	}
 	// Unsigned historical reasoning remains canonical; it is never forged as
 	// a signed block or recast as the assistant's visible answer.
 	clean := make([]anthropicMessage, 0, len(h.input))

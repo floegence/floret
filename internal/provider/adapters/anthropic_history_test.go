@@ -45,6 +45,14 @@ func TestAnthropicHistoryCanonicalRoundTripAndContinuation(t *testing.T) {
 	if strings.Count(string(raw), "opaque") != 1 || !strings.Contains(string(raw), `"thinking":""`) || !strings.Contains(string(raw), "encrypted") || strings.Contains(string(raw), "floret_reasoning") {
 		t.Fatalf("native replay=%s", raw)
 	}
+	subset, err := prepareAnthropicRange(next, state, "account", historyMessages(t, anthropicMessage{Role: "user", Content: "checkpoint"}), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, _ := json.Marshal(subset.input)
+	if len(subset.input) != 3 || !strings.Contains(string(replay), "checkpoint") || strings.Contains(string(replay), "question") || !strings.Contains(string(replay), "opaque") {
+		t.Fatal("later summary lost native output or leaked consumed history")
+	}
 	if _, err = prepareAnthropicHistory(next, state, "another-account"); err == nil {
 		t.Fatal("crossed account boundary")
 	}

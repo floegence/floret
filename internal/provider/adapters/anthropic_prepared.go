@@ -188,7 +188,42 @@ func (p AnthropicProvider) PrepareRequest(ctx context.Context, req provider.Requ
 	if !allowed {
 		previous = nil
 	}
-	history, err := prepareAnthropicHistory(canonical, previous, identity)
+	var checkpoint []anthropicMessage
+	skip := 0
+	if req.Compaction {
+		allowed = false
+		if len(body.Tools) > 0 {
+			body.ToolChoice = map[string]string{"type": "none"}
+		}
+		if len(req.CompactionConsumed) > 0 || len(req.CompactionFragmented) > 0 {
+			source := req.CompactionConsumed
+			if len(req.CompactionFragmented) > 0 {
+				source = append(source[:len(source):len(source)], req.CompactionFragmented...)
+			}
+			prior := anthropicRequest{Messages: renderAnthropicMessages(source, nil)}
+			if err := p.resolveAttachments(ctx, provider.Request{Messages: source}, &prior); err != nil {
+				return nil, err
+			}
+			prefix, err := canonicalAnthropicMessages(prior.Messages)
+			if err != nil {
+				return nil, err
+			}
+			if len(req.CompactionFragmented) > 0 {
+				if _, err := prepareAnthropicHistory(prefix, previous, identity); err != nil {
+					return nil, err
+				}
+				previous = nil
+			} else {
+				if len(canonical) < 3 || canonical[0].Role != "user" {
+					return nil, errors.New("invalid Anthropic summary boundary")
+				}
+				checkpoint = canonical[:1]
+				skip = len(prefix)
+				canonical = append(prefix, canonical[1:]...)
+			}
+		}
+	}
+	history, err := prepareAnthropicRange(canonical, previous, identity, checkpoint, skip)
 	if err != nil {
 		return nil, err
 	}
