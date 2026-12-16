@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/floegence/floret/v7/florettest"
 	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage"
 )
@@ -234,6 +235,48 @@ func TestThreadSampleSourcePrefix(t *testing.T) {
 		}
 		if req.ReusePolicy.PreferContinuation || req.ReusePolicy.ProviderStateAllowed || req.PreviousState != nil || req.RunID == src.RunID || req.MaxOutputTokens != 128 {
 			t.Fatal("sample lost isolation")
+		}
+	}
+}
+
+func TestThreadSampleReplaysOnlyCanonicalNativeHistory(t *testing.T) {
+	ctx := t.Context()
+	for _, policy := range []provider.StateReusePolicy{provider.StateReuseCanonicalHistory, provider.StateReuseExactSurface} {
+		step := nativeHistoryStep("source", false)
+		step.Events[1].ResponseState.ReusePolicy = policy
+		g := &prefixSampleGateway{sampleGateway: &sampleGateway{requests: make(chan provider.Request, 1), events: make(chan provider.Event, 2)}}
+		main := florettest.NewScriptedGateway(g.Identity(), g.Capabilities(), step, nativeHistoryStep("next", false))
+		host, err := Open(ctx, Options{Storage: storage.ThreadMemory()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = host.Shutdown(context.Background()) })
+		svc, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return testAgent(main) }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		thread, err := svc.Create(ctx, CreateThreadInput{RequestKey: "create"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := sendNativeTurn(t, svc, thread.ThreadID, "first")
+		agent, err := testAgent(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.events <- provider.Event{Type: provider.EventDelta, Text: "transient"}
+		g.events <- provider.Event{Type: provider.EventDone, Reason: "stop", ResponseState: &provider.State{Kind: "native", ID: "discard"}}
+		if _, err := svc.(ThreadSampler).Sample(ctx, agent, ThreadSampleInput{ThreadID: view.ThreadID, ExpectedTurnID: view.TurnID, ExpectedRunID: view.RunID, Instruction: "one suggestion", MaxOutputTokens: 128}); err != nil {
+			t.Fatal(err)
+		}
+		req := <-g.requests
+		want := policy == provider.StateReuseCanonicalHistory
+		if !g.prefix || req.ReusePolicy.PreferContinuation || req.ReusePolicy.ProviderStateAllowed != want || (req.PreviousState != nil) != want || want && req.PreviousState.ID != "source" {
+			t.Fatalf("wrong native replay policy %q: %+v", policy, req.ReusePolicy)
+		}
+		sendNativeTurn(t, svc, thread.ThreadID, "next")
+		if next := main.Requests()[1]; next.PreviousState == nil || next.PreviousState.ID != "source" {
+			t.Fatal("sampling replaced the ordinary continuation")
 		}
 	}
 }

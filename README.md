@@ -567,6 +567,7 @@ an output budget. The caller owns the transient text and separate provider usage
 By default the request omits tools. A dedicated `provider.ThreadSampleGateway`
 can reuse the verified source prompt, ordered tool declarations, reasoning
 settings and cache namespace. It must disable execution before dispatch.
+Native history is limited to verified local replay without remote continuation.
 
 The optional `runtime.ThreadToolResultReader.LookupToolResult` reads confirmed
 local tool arguments and output from the active journal path using exact thread,

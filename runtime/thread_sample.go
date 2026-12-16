@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/agentharness"
 	"github.com/floegence/floret/v7/internal/configbridge"
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
@@ -88,7 +89,7 @@ func (service *threadRuntimeService) Sample(ctx context.Context, agent *Agent, i
 		MaxOutputTokens: input.MaxOutputTokens, DisableProviderState: true, Cache: cache.CachePolicy{Enabled: true, Namespace: input.ThreadID.String()},
 	}
 	system := opts.config.SystemPrompt
-	instruction := session.Message{Role: session.User, Content: input.Instruction}
+	reuse := false
 	if samples, ok := agent.gateway.(publicprovider.ThreadSampleGateway); ok {
 		ref := cache.PromptScopeRef{ThreadID: request.ThreadID, PromptScopeID: request.PromptScopeID, TurnID: request.TurnID, RunID: input.ExpectedRunID.String()}
 		surface, matched, err := cache.SampleSurface(ctx, service.host.store.prompt, ref, request.Provider, request.Model, opts.modelGatewayIdentity.StateCompatibilityKey, messages)
@@ -100,17 +101,23 @@ func (service *threadRuntimeService) Sample(ctx context.Context, agent *Agent, i
 				return empty, err
 			}
 			system = surface.SystemPrompt
-			// A prediction instruction is not a new canonical user boundary for
-			// providers which retain reasoning only within the current user turn.
-			request.EphemeralUser = &provider.EphemeralUserMessage{Message: instruction, HistoryInsertAt: len(messages)}
-			opts.modelGateway = agentGatewayAdapter{gateway: sampleStream{samples}, executionGate: agent.executionGate}
+			previous, err := agentharness.ProviderStateForLeaf(ctx, service.host.store.repo, request.ThreadID, leaf, surface.StateCompatibilityKey)
+			if err != nil {
+				return empty, runtimeHostError(err)
+			}
+			if previous != nil && previous.ReusePolicy == provider.StateReuseCanonicalHistory {
+				request.PreviousState = previous
+				request.DisableProviderState = false
+			}
+			reuse = true
+			opts.modelGateway = agentGatewayAdapter{gateway: sampleStream{samples, input.Instruction}, executionGate: agent.executionGate}
 		}
 	}
 	if system != "" {
 		messages = append([]session.Message{{Role: session.System, Content: system}}, messages...)
 	}
-	if request.EphemeralUser == nil {
-		messages = append(messages, instruction)
+	if !reuse {
+		messages = append(messages, session.Message{Role: session.User, Content: input.Instruction})
 	}
 	request.Messages = messages
 	gateway, err := projectedModelProvider(opts.config, opts.modelGateway, opts.modelGatewayIdentity, opts.modelGatewayCapabilities)
@@ -151,9 +158,13 @@ func applySampleSurface(request *provider.Request, surface cache.TurnSurfaceSnap
 // Keep the ordinary message projection, execution gate and stream validator.
 type sampleStream struct {
 	publicprovider.ThreadSampleGateway
+	instruction string
 }
 
 func (s sampleStream) Stream(ctx context.Context, req publicprovider.Request) (<-chan publicprovider.Event, error) {
+	// Append after projection so the transient instruction cannot change the
+	// reasoning boundary of the most recent canonical user message.
+	req.Messages = append(req.Messages, publicprovider.Message{Role: publicprovider.RoleUser, Text: s.instruction})
 	return s.StreamThreadSample(ctx, req)
 }
 

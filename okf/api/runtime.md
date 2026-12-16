@@ -379,6 +379,9 @@ A match uses `StreamThreadSample` with the frozen system prompt, ordered tool
 catalog, reasoning and cache namespace. Put the entire sampling task in the
 final instruction. The gateway must disable tool use before dispatch and drop
 any declaration it cannot disable. No tools are dispatched by the sampler.
+Only native records bound to the same leaf and compatibility key with
+`StateReuseCanonicalHistory` may supply local replay input. Verify their binding
+to canonical messages, never send a continuation ID, and discard response state.
 Missing or incompatible checkpoints, disabled caching and ephemeral overlays
 use the original tool-free `Stream` path with the sampling Agent's prompt.
 Storage and integrity failures stop the request. Prefix reuse never guarantees

@@ -211,12 +211,14 @@ type TurnResult struct {
 	AdmissionRunning   bool
 }
 
-func (h *AgentHarness) providerState(ctx context.Context, threadID, leafEntryID, compatibilityKey string) (*provider.State, error) {
+// ProviderStateForLeaf reads detached native history only at its exact authorized
+// journal boundary. The caller still enforces its request-specific reuse policy.
+func ProviderStateForLeaf(ctx context.Context, repo sessiontree.JournalRepo, threadID, leafEntryID, compatibilityKey string) (*provider.State, error) {
 	compatibilityKey = strings.TrimSpace(compatibilityKey)
 	if compatibilityKey == "" {
 		return nil, nil
 	}
-	providerStates, ok := h.options.Repo.(sessiontree.ProviderStateReader)
+	providerStates, ok := repo.(sessiontree.ProviderStateReader)
 	if !ok {
 		return nil, errors.New("session tree repo does not support provider state authority")
 	}
@@ -797,7 +799,7 @@ func (t *Thread) runAccepted(ctx context.Context, opts RunOptions, retry bool) (
 		return t.finalizeFailedTurn(persistCtx, turnID, runID, statusForExecutionError(ctx, err), err, "turn_surface_load_error", engine.FailureOriginStorage)
 	}
 	stateStarted := time.Now()
-	previousProviderState, err := t.harness.providerState(ctx, t.id, providerStateLeafID, stateCompatibilityKey)
+	previousProviderState, err := ProviderStateForLeaf(ctx, t.harness.options.Repo, t.id, providerStateLeafID, stateCompatibilityKey)
 	if err != nil {
 		persistCtx, cancelPersist := turnFinalizationContext(ctx)
 		defer cancelPersist()
