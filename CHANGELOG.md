@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.168.1
+
+- Retain hosted search definitions and disable execution on DeepSeek Responses
+  and Anthropic Messages summary requests. Report unsupported isolation as a
+  failure and continue legal ordinary requests under optional pressure.
+- Bound streaming progress updates within each reading interest.
+
 ## v7.168.0
 
 - Preserve ordinary reasoning and tool selection across summary batches,

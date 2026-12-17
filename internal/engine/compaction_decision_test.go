@@ -91,21 +91,66 @@ func TestCompactionTimeoutIsFailureForEveryTrigger(t *testing.T) {
 	}
 }
 
-func TestHostedConflictDefersOnlyOptionalCompaction(t *testing.T) {
+func TestHostedConflictReportsFailureAtBothPressureLevels(t *testing.T) {
 	for _, hard := range []bool{false, true} {
 		cause := provider.ErrCompactionHostedToolsConflict
-		e := &Engine{sink: &event.Recorder{}, compactor: decisionFailingCompactor{cause}}
+		rec := &event.Recorder{}
+		e := &Engine{sink: rec, compactor: decisionFailingCompactor{cause}}
 		policy := contextpolicy.Policy{ContextWindowTokens: 1000, ReservedOutputTokens: 100}
 		opts := Options{RunID: "run", ThreadID: "thread", TurnID: "turn", Model: "model", ContextPolicy: policy}
 		history := []session.Message{{Role: session.User, Content: "old"}, {Role: session.Assistant, Content: "answer"}, {Role: session.User, Content: "new"}}
 		pressure := contextpolicy.ContextPressure{CompactionNeeded: true, HardLimitExceeded: hard}
 		_, _, _, err := e.runCompaction(t.Context(), opts, 1, history, NewContextPressureTracker("scope"), 1, false, compaction.TriggerPreRequest, compaction.ReasonThreshold, contextpolicy.Usage{InputTokens: 900}, nil, pressure, ManualCompactionRequest{}, compactionRequestSnapshot(provider.Request{ContextPolicy: policy}, nil), ContextCompactDebugNextActionProviderRequest)
-		want := ErrCompactionNoop
-		if hard {
-			want = cause
+		failures := 0
+		for _, ev := range rec.Events {
+			if ev.Type == event.ContextCompact && ev.Metadata.(map[string]any)["phase"] == "failed" && ev.Err == cause.Error() {
+				failures++
+			}
 		}
-		if !errors.Is(err, want) {
+		if !errors.Is(err, cause) || errors.Is(err, ErrCompactionNoop) || failures != 1 {
 			t.Fatalf("hard=%t conflict=%v", hard, err)
 		}
+	}
+}
+
+func TestHostedConflictDefersOnlySameOptionalSurface(t *testing.T) {
+	wire := &headroomProvider{count: 117000, measured: 117000}
+	rec := &event.Recorder{}
+	opts := Options{Model: "fixture", ProviderName: "fixture", RunID: "run", ThreadID: "thread", TurnID: "turn", ContextPolicy: contextpolicy.Policy{ContextWindowTokens: 128000, ModelMaxOutputTokens: 64000}, HostedToolDefinitions: []provider.HostedToolDefinition{{Name: "web_search", Type: "web_search"}}}
+	e, err := New(Config{Provider: wire, Options: opts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sink = rec
+	e.compactor = decisionFailingCompactor{provider.ErrCompactionHostedToolsConflict}
+	tracker := NewContextPressureTracker(e.options.PromptScopeID)
+	history := []session.Message{{Role: session.User, EntryID: "old", Content: "old"}, {Role: session.Assistant, EntryID: "answer", Content: "answer"}, {Role: session.User, EntryID: "new", Content: "new"}}
+	for step := 1; step <= 2; step++ {
+		history[2].Content += " continued"
+		req, _, installed, err := e.prepareOrdinaryRequest(t.Context(), e.options, step, history, tracker, nil, nil)
+		if err != nil || installed || !req.ContextPressure.CompactionNeeded || req.ContextPressure.HardLimitExceeded || len(req.HostedTools) != 1 || tracker.hostedConflict == "" {
+			t.Fatalf("step %d: pressure=%+v, failure=%v conflict=%q", step, req.ContextPressure, err, tracker.hostedConflict)
+		}
+		changed := req
+		changed.RawPlan.HostedToolsetHash = "different"
+		if hostedConflictIdentity(changed) == tracker.hostedConflict {
+			t.Fatal("new declaration retained a conflict")
+		}
+		if err := closePreparedRequest(req); err != nil {
+			t.Fatal(err)
+		}
+	}
+	failures := 0
+	for _, ev := range rec.Events {
+		if ev.Type == event.ContextCompact && ev.Metadata.(map[string]any)["phase"] == "failed" {
+			failures++
+		}
+	}
+	if failures != 1 {
+		t.Fatalf("reported %d conflicts", failures)
+	}
+	wire.count, wire.measured = 128000, 128000
+	if _, _, _, err = e.prepareOrdinaryRequest(t.Context(), e.options, 3, history, tracker, nil, nil); !errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
+		t.Fatalf("hard limit bypassed: %v", err)
 	}
 }

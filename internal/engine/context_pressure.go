@@ -49,6 +49,7 @@ type PressureAnchorState = cache.PressureAnchorState
 type ContextPressureTracker struct {
 	summaryInputs        []summarywriter.Measurement
 	softNoopFingerprint  string
+	hostedConflict       string
 	promptScopeID        string
 	anchor               PressureAnchorState
 	anchorRequest        cache.ProviderRequestRecord
@@ -189,6 +190,16 @@ func (t *ContextPressureTracker) ObserveSuccess(req provider.Request, history []
 		t.inputReferenceScope = normalized.InputTokenScope
 	}
 	return pressure, anchor
+}
+
+// Only an unrepresentable hosted tool surface is stable across history
+// growth. Never remember a server error or an unidentified surface.
+func hostedConflictIdentity(req provider.Request) string {
+	plan := req.RawPlan
+	if len(req.HostedTools) == 0 || plan.HostedToolsetHash == "" || plan.RenderLineageKey == "" {
+		return ""
+	}
+	return cache.HashStrings(req.RunID, req.PromptScopeID, plan.RenderLineageKey, plan.ToolsetID, plan.HostedToolsetHash)
 }
 
 func softNoopIdentity(req provider.Request) string {

@@ -52,6 +52,9 @@ func TestOfficialOrderedSchemaHTTPFrozenRetries(t *testing.T) {
 			}
 			schema := map[string]any{"type": "object", "properties": map[string]any{"content": tools.String("body"), "file_path": tools.String("path")}, "required": []string{"file_path", "content"}, "additionalProperties": false}
 			req := provider.Request{RunID: "run", PromptScopeID: "scope", Messages: []provider.Message{{Role: provider.RoleUser, Text: "write"}}, Tools: []tools.ToolDefinition{{Name: "write", InputSchema: schema}}, MaxOutputTokens: 1000}
+			if kind == "anthropic" {
+				req.HostedTools = []provider.HostedToolDefinition{{Name: "web_search", Type: "web_search", Options: map[string]any{"wire_shape": "anthropic_server_web_search"}}}
+			}
 			prepared, err := gateway.(provider.RequestPreparer).Prepare(t.Context(), req)
 			if err != nil {
 				t.Fatal(err)
@@ -111,7 +114,14 @@ func TestOfficialOrderedSchemaHTTPFrozenRetries(t *testing.T) {
 			if err := json.Unmarshal(drain(summary), &compact); err != nil {
 				t.Fatal(err)
 			}
-			if !bytes.Equal(before["tools"], compact["tools"]) || !bytes.Equal(before["tool_choice"], compact["tool_choice"]) {
+			choice := before["tool_choice"]
+			if kind == "anthropic" {
+				if !bytes.Contains(before["tools"], []byte("web_search")) || choice != nil {
+					t.Fatal("unexpected ordinary hosted search surface")
+				}
+				choice = []byte(`{"type":"none"}`)
+			}
+			if !bytes.Equal(before["tools"], compact["tools"]) || !bytes.Equal(choice, compact["tool_choice"]) {
 				t.Fatal("summary changed tools or tool choice")
 			}
 

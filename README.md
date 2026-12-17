@@ -75,11 +75,14 @@ and a validated next business request.
 
 The writer freezes the current ordered tool declarations for gateways implementing
 `provider.CompactionPreparer`. Capacity retries reduce the covered range or fail.
-Built-in gateways preserve tool choice and reasoning settings and replay the
-verified native range, including signed steps and search receipts. The runtime
-rejects local calls. Gateways that cannot prevent hosted execution while
-preserving the prefix return `provider.ErrCompactionHostedToolsConflict`
-before dispatch. Optional threshold compaction defers to the legal request.
+Built-in gateways preserve reasoning and replay the verified native range,
+including signed steps and search receipts. Local-only requests keep their tool
+selection. With hosted search, DeepSeek Responses sends `tool_choice: "none"`
+and Anthropic Messages sends `tool_choice: {"type":"none"}` with the original
+tools. A protocol unable to express isolation returns
+`provider.ErrCompactionHostedToolsConflict`. The engine reports a failure once
+per unchanged surface under soft pressure and continues the legal request.
+Manual and required compaction propagate the error.
 Gateways without this contract receive tool-free requests. Native Responses history is validated by
 `ResponsesHistoryOptions.PrepareCompaction` without remote continuation or state
 publication. A provider tool event invalidates the candidate. Prompt similarity

@@ -1001,11 +1001,14 @@ batches, retries and convergence attempts. Terminal views clear the snapshot.
 Debug events also report measurement source, input limit, offered definitions,
 capacity reductions and native cache-read presence per batch and attempt. The
 writer retains the full ordered catalog through output refits, splits and retries.
-Built-in gateways preserve ordinary reasoning and tool selection. Local calls
-abort the summary before dispatch. Gateways must prevent hosted side effects
-with a cache-compatible protocol control or return
-`provider.ErrCompactionHostedToolsConflict` before sending. This defers soft
-threshold work and stops manual and required compaction. Stateful adapters bind
+Keep ordinary reasoning and local-only tool selection. With native search,
+DeepSeek Responses and Anthropic Messages retain tool definitions and send
+their explicit no-tool choice. A tool event invalidates the checkpoint.
+Only a protocol that lacks this control may return `provider.ErrCompactionHostedToolsConflict`
+before dispatch. Record that failure once for the same tool surface within a
+run under soft pressure and proceed with the legal ordinary request. Always
+recheck manual or required compaction. Provider errors follow normal failure
+handling and never establish an unsupported surface. Stateful adapters bind
 native output to the original range before replacing consumed input with the
 checkpoint. Summary responses cannot publish continuation state.
 The initial cut, preflight and tail shrinking keep adjacent native assistant

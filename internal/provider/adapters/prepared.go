@@ -77,6 +77,9 @@ func (p OpenAICompatibleProvider) PrepareRequest(ctx context.Context, req provid
 	}
 	req.Cache = policy
 	if err := validateOpenAICompatibleHostedTools(req.HostedTools); err != nil {
+		if req.Compaction {
+			return nil, provider.ErrCompactionHostedToolsConflict
+		}
 		return nil, err
 	}
 	body, err := p.chatRequestBody(req)

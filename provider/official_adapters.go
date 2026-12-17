@@ -219,9 +219,6 @@ func (g *officialGateway) PrepareCompaction(ctx context.Context, request Request
 	if request.ReusePolicy != nil && request.ReusePolicy.PreferContinuation || len(request.Messages) < 2 || request.Messages[len(request.Messages)-1].Role != RoleUser {
 		return nil, errors.New("invalid summary request")
 	}
-	if len(request.HostedTools) > 0 {
-		return nil, ErrCompactionHostedToolsConflict
-	}
 	req := g.request(request)
 	req.Compaction = true
 	req.CompactionConsumed = internalMessages(consumed)

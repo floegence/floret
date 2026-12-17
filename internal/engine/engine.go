@@ -3057,6 +3057,12 @@ func (e *Engine) prepareOrdinaryRequest(ctx context.Context, opts Options, step 
 		}
 		return provider.Request{}, history, compacted, err
 	}
+	if tracker.hostedConflict != "" && !req.ContextPressure.HardLimitExceeded {
+		if tracker.hostedConflict == hostedConflictIdentity(req) {
+			return req, history, compacted, nil
+		}
+		tracker.hostedConflict = ""
+	}
 	early, err := e.summaryHeadroomReached(ctx, opts, history, req)
 	if err != nil {
 		return provider.Request{}, history, false, errors.Join(err, closePreparedRequest(req))
@@ -3071,6 +3077,12 @@ func (e *Engine) prepareOrdinaryRequest(ctx context.Context, opts Options, step 
 			reason = compaction.ReasonSummaryHeadroom
 		}
 		next, replacement, compactErr := e.compactForPressure(ctx, opts, step, history, tracker, 1, false, compaction.TriggerPreRequest, reason, req.ContextPressure, compactionRequestSnapshot(req, tracker), metrics, failures)
+		if errors.Is(compactErr, provider.ErrCompactionHostedToolsConflict) && !isExecutionCancellation(ctx, compactErr) {
+			// Failure was reported by runCompaction. This already prepared
+			// ordinary request remains legal under optional pressure.
+			tracker.hostedConflict = hostedConflictIdentity(req)
+			return req, history, false, nil
+		}
 		if errors.Is(compactErr, ErrCompactionNoop) {
 			tracker.softNoopFingerprint = softNoopIdentity(req)
 			return req, history, false, nil
@@ -3536,11 +3548,11 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			if isExecutionCancellation(ctx, err) {
 				status = ContextCompactDebugStatusCancelled
 			}
-			e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptComplete, status, trigger, reason, beforePressure, usage, lifecycle, withCompactionNextAction(attemptDebug, compactionErrorNextAction(ctx, trigger, reason, nextAction, err)), err, attemptStarted)
-			if softPressure && errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
-				e.emitCompactionNoop(opts, step, operationID, trigger, provider.ErrCompactionHostedToolsConflict.Error(), beforePressure, usage, lifecycle)
-				return history, provider.Request{}, compaction.Result{}, ErrCompactionNoop
+			action := compactionErrorNextAction(ctx, trigger, reason, nextAction, err)
+			if softPressure && status != ContextCompactDebugStatusCancelled && errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
+				action = ContextCompactDebugNextActionProviderRequest
 			}
+			e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageGenerateAttemptComplete, status, trigger, reason, beforePressure, usage, lifecycle, withCompactionNextAction(attemptDebug, action), err, attemptStarted)
 			if manualCompactionNoopError(err, trigger, reason) || (softPressure && errors.Is(err, compaction.ErrNoCutPoint)) {
 				e.emitCompactionNoop(opts, step, operationID, trigger, "no_compactable_context", beforePressure, usage, lifecycle)
 				return append([]session.Message(nil), history...), provider.Request{}, compaction.Result{}, ErrCompactionNoop

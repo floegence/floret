@@ -3,7 +3,6 @@ package provider_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -57,10 +56,6 @@ func TestDeepSeekCompactionReplaysNativeRangeAndDefinitions(t *testing.T) {
 	answer := provider.Message{Role: provider.RoleAssistant, Text: "answer", Reasoning: "consider"}
 	req.Messages = append(req.Messages, answer, user("retained tail"))
 	writer := gw.(provider.CompactionPreparer)
-	if _, err := writer.PrepareCompaction(t.Context(), req, nil, nil); !errors.Is(err, provider.ErrCompactionHostedToolsConflict) {
-		t.Fatal("prepared a summary with active hosted search")
-	}
-	req.HostedTools = nil
 	normal := send()
 	req.ReusePolicy = &provider.RequestReusePolicy{ProviderStateAllowed: true}
 	summarize := func(consumed []provider.Message) payload {
@@ -79,7 +74,7 @@ func TestDeepSeekCompactionReplaysNativeRangeAndDefinitions(t *testing.T) {
 			}
 		}
 		p := <-received
-		if normal.Choice != "auto" || p.Choice != normal.Choice || !bytes.Equal(normal.Tools, p.Tools) || bytes.Contains(p.Tools, []byte("web_search")) {
+		if normal.Choice != "auto" || p.Choice != "none" || !bytes.Equal(normal.Tools, p.Tools) || !bytes.Contains(p.Tools, []byte("web_search")) {
 			t.Fatal("changed tool catalog or choice")
 		}
 		return p

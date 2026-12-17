@@ -147,6 +147,9 @@ func (p GoogleInteractionsProvider) PrepareRequest(ctx context.Context, req prov
 		return nil, errors.New("negative Google Interactions output token limit")
 	}
 	if err := validateGoogleHostedTools(req.HostedTools); err != nil {
+		if req.Compaction {
+			return nil, provider.ErrCompactionHostedToolsConflict
+		}
 		return nil, err
 	}
 	if err := provider.ValidateState(req.PreviousState); err != nil {

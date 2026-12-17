@@ -192,6 +192,9 @@ func (p AnthropicProvider) PrepareRequest(ctx context.Context, req provider.Requ
 	skip := 0
 	if req.Compaction {
 		allowed = false
+		if len(req.HostedTools) > 0 {
+			body.ToolChoice = map[string]string{"type": "none"}
+		}
 		if len(req.CompactionConsumed) > 0 || len(req.CompactionFragmented) > 0 {
 			source := req.CompactionConsumed
 			if len(req.CompactionFragmented) > 0 {
