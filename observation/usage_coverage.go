@@ -5,11 +5,14 @@ import "time"
 // UsageCoverage describes the evidence behind cumulative final usage. Zero
 // Samples means coverage is unavailable (including earlier stored snapshots).
 type UsageCoverage struct {
-	Samples       int64 `json:"samples"`
-	MissingInput  bool  `json:"missing_input,omitempty"`
-	MissingOutput bool  `json:"missing_output,omitempty"`
-	MissingWindow bool  `json:"missing_window,omitempty"`
-	MissingCache  bool  `json:"missing_cache,omitempty"`
+	// SeparateReasoningTokens sums native reasoning reported outside output.
+	// A zero value does not prove that reasoning was measured.
+	SeparateReasoningTokens int64 `json:"separate_reasoning_tokens,omitempty"`
+	Samples                 int64 `json:"samples"`
+	MissingInput            bool  `json:"missing_input,omitempty"`
+	MissingOutput           bool  `json:"missing_output,omitempty"`
+	MissingWindow           bool  `json:"missing_window,omitempty"`
+	MissingCache            bool  `json:"missing_cache,omitempty"`
 	// RequestInput and ExecutionInput are disjoint. Only request input can
 	// contribute to a measured window peak or the corresponding cache ratio.
 	RequestInput      int64     `json:"request_input,omitempty"`

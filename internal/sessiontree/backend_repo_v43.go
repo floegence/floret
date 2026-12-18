@@ -15,7 +15,7 @@ import (
 const backendDomainV43Version = 43
 
 func ValidateThreadCatalogBaseline(tx spi.ReadTx) error {
-	return ValidateThreadCatalogBaselineVersion(tx, backendDomainV45Version)
+	return ValidateThreadCatalogBaselineVersion(tx, backendDomainV46Version)
 }
 
 // Parent keys start with a tuple string; this ordinal cannot alias a thread.

@@ -75,7 +75,7 @@ func testManifestUpgradeRestart(t *testing.T, version int) {
 		if err != nil {
 			return err
 		}
-		if manifest.Version != backendDomainV45Version {
+		if manifest.Version != backendDomainV46Version {
 			t.Fatal("not upgraded")
 		}
 		_, current, err := NewCurrentBackendRepoInTransaction(t.Context(), backend, tx, time.Now, false)

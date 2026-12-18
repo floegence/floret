@@ -673,6 +673,8 @@ reports. Compute a complete hit rate only with complete cache and input evidence
 and positive request input. Use summed hits divided by summed request input.
 A peak pairs one request's measured input with its own window. No samples means
 no coverage evidence, including on earlier frozen totals. Estimates are separate.
+`SeparateReasoningTokens` sums only native positive reasoning outside the
+reported output. Zero can mean missing evidence. Never infer a billing total.
 
 After a final provider-usage context status is appended successfully,
 `runtime.Event.ThreadUsageTotals` publishes the updated value from that same

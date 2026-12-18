@@ -20,6 +20,9 @@ func (totals *ThreadTokenUsageTotals) observeFinal(status observation.ContextSta
 	}
 	c.Samples++
 	native := u.Available && u.Source == "native"
+	if native && !u.OutputIncludesReasoning && u.ReasoningTokens > 0 {
+		c.SeparateReasoningTokens += u.ReasoningTokens
+	}
 	if !native || (!u.OutputTokensReported && u.OutputTokens == 0) {
 		c.MissingOutput = true
 	}

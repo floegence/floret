@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.170.0
+
+- Expose positive native reasoning counts outside the output total in
+  observation.UsageCoverage.SeparateReasoningTokens. Domain 46 and logical
+  23 preserve historical counters and fence incompatible readers.
+
 ## v7.169.1
 
 - Preserve explicit zero cache reads across DeepSeek, Anthropic, Google and

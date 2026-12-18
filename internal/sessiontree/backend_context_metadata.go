@@ -13,7 +13,7 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
-const contextMetadataNamespace = "floret.sessiontree.context-source-metadata.v2"
+const contextMetadataNamespace = "floret.sessiontree.context-source-metadata.v3"
 
 type contextProjectionWindowReader struct{ repo *BackendRepo }
 

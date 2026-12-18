@@ -24,7 +24,7 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		florettest.Step{Events: []provider.Event{
 			{Type: provider.EventUsage, Usage: provider.Usage{
 				InputTokens: 80, OutputTokens: 20, CacheReadTokens: 15, CacheWriteTokens: 5,
-				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 100, TotalTokens: 120, Source: "native", Available: true,
+				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 100, ReasoningTokens: 8, TotalTokens: 128, Source: "native", Available: true,
 			}},
 			{Type: provider.EventDelta, Text: "done"},
 			{Type: provider.EventDone, Reason: "stop"},
@@ -32,7 +32,7 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		florettest.Step{Events: []provider.Event{
 			{Type: provider.EventUsage, Usage: provider.Usage{
 				InputTokens: 40, OutputTokens: 10, CacheReadTokens: 30,
-				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 70, TotalTokens: 80, Source: "native", Available: true,
+				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 70, ReasoningTokens: 6, OutputIncludesReasoning: true, TotalTokens: 80, Source: "native", Available: true,
 			}},
 			{Type: provider.EventDelta, Text: "done again"},
 			{Type: provider.EventDone, Reason: "stop"},
@@ -117,7 +117,7 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		batch, err := reader.ReadThreadUsage(t.Context(), threadquery.Scope{Authority: "test", ThreadIDs: []identity.ThreadID{created.ThreadID, created.ThreadID}})
 		s := batch[created.ThreadID]
 		c := s.Coverage
-		if err != nil || len(batch) != 1 || s.Totals == nil || *s.Totals != want || c.Samples != 2 || c.CacheCoveredInput != 170 || c.CacheHits != 45 || c.Peak.InputTokens != 100 || c.Peak.WindowTokens != config.DefaultContextWindowTokens || c.MissingCache || c.MissingOutput {
+		if err != nil || len(batch) != 1 || s.Totals == nil || *s.Totals != want || c.Samples != 2 || c.SeparateReasoningTokens != 8 || c.CacheCoveredInput != 170 || c.CacheHits != 45 || c.Peak.InputTokens != 100 || c.Peak.WindowTokens != config.DefaultContextWindowTokens || c.MissingCache || c.MissingOutput {
 			t.Fatalf("usage %+v %+v %v", s, c, err)
 		}
 		if _, err := reader.ReadThreadUsage(t.Context(), threadquery.Scope{ThreadIDs: []identity.ThreadID{created.ThreadID}}); err == nil {

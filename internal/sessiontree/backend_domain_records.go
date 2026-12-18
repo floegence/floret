@@ -114,6 +114,8 @@ func encodeBackendDomainRecord(format backendDomainFormat, kind, id, threadID st
 				envelope = "sessiontree-v44-manifest"
 			case backendDomainV45Version:
 				envelope = "sessiontree-v45-manifest"
+			case backendDomainV46Version:
+				envelope = "sessiontree-v46-manifest"
 			}
 		}
 	}
@@ -199,6 +201,12 @@ func decodeBackendDomainRecord(format backendDomainFormat, encoded []byte) (back
 		payload, err = storagecodec.DecodeEnvelope(encoded, "sessiontree-v45-manifest")
 		if err == nil {
 			manifestVersion = backendDomainV45Version
+		}
+	}
+	if err != nil && format.version == backendDomainV32Version {
+		payload, err = storagecodec.DecodeEnvelope(encoded, "sessiontree-v46-manifest")
+		if err == nil {
+			manifestVersion = backendDomainV46Version
 		}
 	}
 	if err != nil {
@@ -493,7 +501,7 @@ func loadBackendDomain(ctx context.Context, tx spi.ReadTx, now func() time.Time,
 		}
 	}
 	validate := format.validate
-	if manifest.Version >= backendDomainV35Version && manifest.Version <= backendDomainV45Version {
+	if manifest.Version >= backendDomainV35Version && manifest.Version <= backendDomainV46Version {
 		validate = validateBackendDomainV35Memory
 	}
 	if err := validate(memory); err != nil {

@@ -15,7 +15,7 @@ import (
 )
 
 const directoryRecordKinds = `'floret.domain.prompt.v2','floret.domain.sessiontree.locators.v32','floret.domain.sessiontree.outputs.v39','floret.domain.sessiontree.v17','floret.layout.prompt-owner.v1','floret.sessiontree.child-membership.v1','floret.system','floret.query.documents.v2'`
-const memberRecordKinds = `'floret.domain.prompt.v2','floret.domain.sessiontree.bodies.v30','floret.domain.sessiontree.locators.v32','floret.domain.sessiontree.outputs.v39','floret.domain.sessiontree.v17','floret.prompt.lookups.v1','floret.prompt.request-locators.v1','floret.query.documents.v2','floret.query.manifests.v1','floret.sessiontree.activity-fields.v6','floret.sessiontree.body-text-facts.v1','floret.sessiontree.context-source-metadata.v1','floret.sessiontree.context-source-metadata.v2','floret.sessiontree.item-membership.v8','floret.sessiontree.projection-sources.v7','floret.sessiontree.sparse-sources.v3'`
+const memberRecordKinds = `'floret.domain.prompt.v2','floret.domain.sessiontree.bodies.v30','floret.domain.sessiontree.locators.v32','floret.domain.sessiontree.outputs.v39','floret.domain.sessiontree.v17','floret.prompt.lookups.v1','floret.prompt.request-locators.v1','floret.query.documents.v2','floret.query.manifests.v1','floret.sessiontree.activity-fields.v6','floret.sessiontree.body-text-facts.v1','floret.sessiontree.context-source-metadata.v1','floret.sessiontree.context-source-metadata.v2','floret.sessiontree.context-source-metadata.v3','floret.sessiontree.item-membership.v8','floret.sessiontree.projection-sources.v7','floret.sessiontree.sparse-sources.v3'`
 
 func verifyOfflineNamespace(ctx context.Context, tx *sql.Tx, catalog bool) error {
 	kinds, table := memberRecordKinds, "main.floret_backend_records"

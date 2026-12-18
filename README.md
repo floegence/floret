@@ -88,7 +88,8 @@ Gateways without this contract receive tool-free requests. Native Responses hist
 publication. A provider tool event invalidates the candidate. Prompt similarity
 alone cannot prove a cache hit. Report cache usage with `Usage.ReportCacheReadTokens`.
 Read authorized thread totals, reporting coverage and the highest measured
-request window ratio via `runtime.ThreadUsageReader`. Older totals without
+request window ratio via `runtime.ThreadUsageReader`. Separate native reasoning counts are disclosed
+only when outside the normalized output. Older totals without
 coverage cannot establish a cache hit rate. See [runtime usage](okf/api/runtime.md).
 
 `ThreadRunProgress.Compaction` exposes the operation, batch, physical attempt,

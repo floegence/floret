@@ -3996,6 +3996,7 @@ field RequestObservation.RequestEstimate github.com/floegence/floret/v7/config.R
 field RequestObservation.ProjectedPressure github.com/floegence/floret/v7/config.ContextPressure tag="json:\"projected_context_pressure,omitempty\""
 func SortContextStatuses func(statuses []github.com/floegence/floret/v7/observation.ContextStatus)
 type UsageCoverage struct
+field UsageCoverage.SeparateReasoningTokens int64 tag="json:\"separate_reasoning_tokens,omitempty\""
 field UsageCoverage.Samples int64 tag="json:\"samples\""
 field UsageCoverage.MissingInput bool tag="json:\"missing_input,omitempty\""
 field UsageCoverage.MissingOutput bool tag="json:\"missing_output,omitempty\""

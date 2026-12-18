@@ -104,7 +104,7 @@ from the selected path after a leaf change. The fixed fence rejects prior
 formats. Convert formats 6 through 9 with the offline operator. Do not
 start a host between installation steps. Back up the complete stopped layout,
 verify file identities and content, and retain the original until acceptance.
-The logical schema is 22 and the domain schema is 45. Monolithic formats are
+The logical schema is 23 and the domain schema is 46. Monolithic formats are
 not runtime inputs of this constructor.
 
 ## Domain migration
@@ -374,6 +374,11 @@ No new recovery ledger is created. Older writers reject this envelope. Startup
 validates source and current invariants atomically and current restart is read-only.
 
 ## Frozen edit context
+
+Domain schema 46 appends 45 -> 46 with logical 22 -> 23 for separate reasoning
+counts in new summaries. The transactional manifest update preserves earlier
+snapshot bytes. Version 3 context source metadata can reconstruct the original
+reasoning inclusion flag from its source.
 
 Domain schema 45 appends 44 -> 45 together with logical 21 -> 22. Only the
 manifest and logical fence advance. New final observations preserve reporting

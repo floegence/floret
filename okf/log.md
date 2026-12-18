@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-17: Specify [separate reasoning](api/runtime.md) and the [domain 46 upgrade](api/storage.md).
+
 - 2026-12-17: Document [usage coverage](api/runtime.md) and its [storage fence](api/storage.md).
 
 - 2026-12-17: Clarify [hosted search during compression](api/runtime.md#visual-compaction-and-media-locators) and optional failure handling.

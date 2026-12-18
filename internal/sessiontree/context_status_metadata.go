@@ -14,23 +14,25 @@ import (
 // confirmed/estimated selection predicate. The final selected measurements
 // always come from their complete canonical records.
 type contextStatusMetadata struct {
-	Scope            string                   `json:"scope,omitempty"`
-	Source           string                   `json:"source,omitempty"`
-	OutputReported   bool                     `json:"output_reported,omitempty"`
-	CacheReported    bool                     `json:"cache_reported,omitempty"`
-	Window           int64                    `json:"window,omitempty"`
-	WindowInput      int64                    `json:"window_input,omitempty"`
-	InputReported    bool                     `json:"input_reported,omitempty"`
-	Available        bool                     `json:"available,omitempty"`
-	Provider         string                   `json:"provider"`
-	Model            string                   `json:"model"`
-	Phase            observation.ContextPhase `json:"phase"`
-	ObservedAt       time.Time                `json:"observed_at"`
-	Confirmed        bool                     `json:"confirmed"`
-	InputTokens      int64                    `json:"input_tokens"`
-	OutputTokens     int64                    `json:"output_tokens"`
-	CacheReadTokens  int64                    `json:"cache_read_tokens"`
-	CacheWriteTokens int64                    `json:"cache_write_tokens"`
+	ReasoningTokens         int64                    `json:"reasoning_tokens,omitempty"`
+	OutputIncludesReasoning bool                     `json:"output_includes_reasoning,omitempty"`
+	Scope                   string                   `json:"scope,omitempty"`
+	Source                  string                   `json:"source,omitempty"`
+	OutputReported          bool                     `json:"output_reported,omitempty"`
+	CacheReported           bool                     `json:"cache_reported,omitempty"`
+	Window                  int64                    `json:"window,omitempty"`
+	WindowInput             int64                    `json:"window_input,omitempty"`
+	InputReported           bool                     `json:"input_reported,omitempty"`
+	Available               bool                     `json:"available,omitempty"`
+	Provider                string                   `json:"provider"`
+	Model                   string                   `json:"model"`
+	Phase                   observation.ContextPhase `json:"phase"`
+	ObservedAt              time.Time                `json:"observed_at"`
+	Confirmed               bool                     `json:"confirmed"`
+	InputTokens             int64                    `json:"input_tokens"`
+	OutputTokens            int64                    `json:"output_tokens"`
+	CacheReadTokens         int64                    `json:"cache_read_tokens"`
+	CacheWriteTokens        int64                    `json:"cache_write_tokens"`
 }
 
 func contextStatusMetadataFor(entry Entry) (*contextStatusMetadata, error) {
@@ -42,6 +44,7 @@ func contextStatusMetadataFor(entry Entry) (*contextStatusMetadata, error) {
 		return nil, err
 	}
 	return &contextStatusMetadata{
+		ReasoningTokens: status.Usage.ReasoningTokens, OutputIncludesReasoning: status.Usage.OutputIncludesReasoning,
 		Scope:            status.Usage.InputTokenScope,
 		Source:           status.Usage.Source,
 		OutputReported:   status.Usage.OutputTokensReported,
@@ -70,6 +73,7 @@ func (metadata *contextStatusMetadata) status(entry Entry) (observation.ContextS
 		ThreadID: identity.ThreadID(entry.ThreadID), TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID),
 		Provider: metadata.Provider, Model: metadata.Model, Phase: metadata.Phase, ObservedAt: metadata.ObservedAt,
 		Usage: observation.ProviderUsage{
+			ReasoningTokens: metadata.ReasoningTokens, OutputIncludesReasoning: metadata.OutputIncludesReasoning,
 			Source: metadata.Source, Available: metadata.Available, InputTokensReported: metadata.InputReported, InputTokenScope: metadata.Scope,
 			OutputTokensReported: metadata.OutputReported, CacheReadTokensReported: metadata.CacheReported, WindowInputTokens: metadata.WindowInput,
 			InputTokens: metadata.InputTokens, OutputTokens: metadata.OutputTokens, CacheReadTokens: metadata.CacheReadTokens, CacheWriteTokens: metadata.CacheWriteTokens,
