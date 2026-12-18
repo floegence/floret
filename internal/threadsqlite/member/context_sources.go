@@ -12,6 +12,12 @@ func (journal *Journal) ContextSources() ([]byte, error) {
 	return raw, err
 }
 
+func (journal *Journal) ReadingContext() ([]byte, error) {
+	var raw []byte
+	err := journal.tx.QueryRowContext(journal.ctx, `SELECT reading_context FROM `+journal.database+`floret_thread_header WHERE singleton=1`).Scan(&raw)
+	return raw, err
+}
+
 func (journal *Journal) StoreContextSources(raw, display []byte) error {
 	if journal.readOnly || (raw == nil) != (display == nil) || raw != nil && (!json.Valid(raw) || !json.Valid(display)) {
 		return spi.ErrInvalidArgument

@@ -16,6 +16,7 @@ func providerUsageFromAny(value any) ProviderUsage {
 		return *v
 	case map[string]any:
 		return ProviderUsage{
+			CacheReadTokensReported: boolFromAny(v["cache_read_tokens_reported"], false), OutputTokensReported: boolFromAny(v["output_tokens_reported"], false),
 			InputTokensReported: boolFromAny(v["input_tokens_reported"], false), InputTokenScope: stringFromAny(v["input_token_scope"]),
 			InputTokens:             int64FromAny(v["input_tokens"], 0),
 			OutputTokens:            int64FromAny(v["output_tokens"], 0),

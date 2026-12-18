@@ -179,8 +179,10 @@ func OfflineSourceDomainVersion(records spi.ReadTx) (int, error) {
 		return 42, nil
 	case logicalSchemaV20:
 		return 43, nil
-	case logicalSchemaCurrent:
+	case logicalSchemaV21:
 		return 44, nil
+	case logicalSchemaCurrent:
+		return 45, nil
 	default:
 		return 0, spi.ErrMigrationRequired
 	}

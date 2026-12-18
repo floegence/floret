@@ -2447,6 +2447,7 @@ func runtimeCompactionDebugEventWithError(raw, sanitized event.Event, sanitizedE
 func observationProviderUsage(in provider.Usage) observation.ProviderUsage {
 	in = in.Normalized()
 	return observation.ProviderUsage{
+		CacheReadTokensReported: in.CacheReadTokensReported, OutputTokensReported: in.OutputTokensReported,
 		InputTokens:         in.InputTokens,
 		OutputTokens:        in.OutputTokens,
 		InputTokensReported: in.InputTokensReported, InputTokenScope: in.InputTokenScope,

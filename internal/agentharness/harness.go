@@ -1751,6 +1751,7 @@ func compactionDecisionFromMetadata(meta map[string]any) *observation.Compaction
 func subAgentObservationProviderUsage(in provider.Usage) observation.ProviderUsage {
 	in = in.Normalized()
 	return observation.ProviderUsage{
+		CacheReadTokensReported: in.CacheReadTokensReported, OutputTokensReported: in.OutputTokensReported,
 		InputTokens:         in.InputTokens,
 		OutputTokens:        in.OutputTokens,
 		InputTokensReported: in.InputTokensReported, InputTokenScope: in.InputTokenScope,

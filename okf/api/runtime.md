@@ -665,6 +665,15 @@ across the thread. Final usage reaches both projections through the same
 attempt-scoped event decoder. Projected request estimates are never included in
 totals.
 
+`ThreadUsageReader.ReadThreadUsage` reads up to 128 distinct authorized thread
+summaries per call (at most 128 IDs before deduplication). Missing or unavailable
+members are omitted. Each snapshot replaces prior values for that thread.
+`Coverage` distinguishes native request input, provider execution and missing
+reports. Compute a complete hit rate only with complete cache and input evidence
+and positive request input. Use summed hits divided by summed request input.
+A peak pairs one request's measured input with its own window. No samples means
+no coverage evidence, including on earlier frozen totals. Estimates are separate.
+
 After a final provider-usage context status is appended successfully,
 `runtime.Event.ThreadUsageTotals` publishes the updated value from that same
 canonical fold. It is absent from projected requests, stream usage, rejected

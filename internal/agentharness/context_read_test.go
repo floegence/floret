@@ -75,6 +75,7 @@ func TestThreadDetailContextAccumulatesCanonicalProviderUsageOnly(t *testing.T) 
 		t.Fatal(err)
 	}
 	if snapshot.UsageTotals == nil || *snapshot.UsageTotals != (ThreadTokenUsageTotals{
+		Coverage:    observation.UsageCoverage{Samples: 2, Provider: "test", Model: "scripted", MissingInput: true, MissingCache: true, MissingWindow: true, MissingOutput: true},
 		InputTokens: 120, OutputTokens: 30, CacheReadTokens: 45, CacheWriteTokens: 5,
 	}) {
 		t.Fatalf("usage totals=%#v", snapshot.UsageTotals)

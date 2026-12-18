@@ -14,6 +14,7 @@ import (
 	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/runtime"
 	"github.com/floegence/floret/v7/storage"
+	"github.com/floegence/floret/v7/threadquery"
 )
 
 func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *testing.T) {
@@ -23,7 +24,7 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		florettest.Step{Events: []provider.Event{
 			{Type: provider.EventUsage, Usage: provider.Usage{
 				InputTokens: 80, OutputTokens: 20, CacheReadTokens: 15, CacheWriteTokens: 5,
-				WindowInputTokens: 100, TotalTokens: 120, Source: "native", Available: true,
+				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 100, TotalTokens: 120, Source: "native", Available: true,
 			}},
 			{Type: provider.EventDelta, Text: "done"},
 			{Type: provider.EventDone, Reason: "stop"},
@@ -31,7 +32,7 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		florettest.Step{Events: []provider.Event{
 			{Type: provider.EventUsage, Usage: provider.Usage{
 				InputTokens: 40, OutputTokens: 10, CacheReadTokens: 30,
-				WindowInputTokens: 70, TotalTokens: 80, Source: "native", Available: true,
+				InputTokenScope: "request_input", InputTokensReported: true, CacheReadTokensReported: true, OutputTokensReported: true, WindowInputTokens: 70, TotalTokens: 80, Source: "native", Available: true,
 			}},
 			{Type: provider.EventDelta, Text: "done again"},
 			{Type: provider.EventDone, Reason: "stop"},
@@ -111,6 +112,18 @@ func TestThreadContextReaderAccumulatesFinalProviderUsageFromEngineEvents(t *tes
 		t.Fatal(err)
 	}
 	waitForThreadUsageTotals(t, reopenedService.(runtime.ThreadContextReader), created.ThreadID, want)
+	for range 2 {
+		reader := reopenedService.(runtime.ThreadUsageReader)
+		batch, err := reader.ReadThreadUsage(t.Context(), threadquery.Scope{Authority: "test", ThreadIDs: []identity.ThreadID{created.ThreadID, created.ThreadID}})
+		s := batch[created.ThreadID]
+		c := s.Coverage
+		if err != nil || len(batch) != 1 || s.Totals == nil || *s.Totals != want || c.Samples != 2 || c.CacheCoveredInput != 170 || c.CacheHits != 45 || c.Peak.InputTokens != 100 || c.Peak.WindowTokens != config.DefaultContextWindowTokens || c.MissingCache || c.MissingOutput {
+			t.Fatalf("usage %+v %+v %v", s, c, err)
+		}
+		if _, err := reader.ReadThreadUsage(t.Context(), threadquery.Scope{ThreadIDs: []identity.ThreadID{created.ThreadID}}); err == nil {
+			t.Fatal("missing authority accepted")
+		}
+	}
 	if got := recorder.snapshot(); len(got) != 2 {
 		t.Fatalf("restart emitted duplicate live totals=%#v", got)
 	}

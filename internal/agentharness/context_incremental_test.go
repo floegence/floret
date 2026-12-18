@@ -70,6 +70,11 @@ func TestIncrementalContextMatchesCanonicalPrefixes(t *testing.T) {
 		prior = got
 		frozen, _ = json.Marshal(got)
 	}
+	// Check the new evidence separately and preserve the digest of every released field.
+	if c := prior.UsageTotals.Coverage; c.Samples != 2 || !c.MixedModels || !c.MissingInput || !c.MissingWindow || !c.MissingCache || !c.MissingOutput {
+		t.Fatal(c)
+	}
+	prior.UsageTotals.Coverage = observation.UsageCoverage{}
 	encoded, _ := json.Marshal(prior)
 	const historicalSHA256 = "f72e7eb61faeeafae5c64bf50ca48e379ca9a127f6b838f044237a477cb35572"
 	if got := fmt.Sprintf("%x", sha256.Sum256(encoded)); got != historicalSHA256 {

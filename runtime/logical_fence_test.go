@@ -113,7 +113,7 @@ func logicalFenceDomainManifestVersion(t *testing.T, tx spi.ReadTx) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	payload, err := storagecodec.DecodeEnvelope(encoded, "sessiontree-v44-manifest")
+	payload, err := storagecodec.DecodeEnvelope(encoded, "sessiontree-v45-manifest")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func logicalFenceDomainManifestVersion(t *testing.T, tx spi.ReadTx) int {
 	return manifest.Version
 }
 
-func downgradeCurrentFenceToV20(t *testing.T, file string) {
+func downgradeCurrentFence(t *testing.T, file string, version int) {
 	t.Helper()
 	db, err := sql.Open("sqlite", file)
 	if err != nil {
@@ -146,7 +146,7 @@ func downgradeCurrentFenceToV20(t *testing.T, file string) {
 	if err := db.QueryRow("SELECT value FROM floret_backend_records WHERE namespace=? AND key=?", "floret.domain.sessiontree.v17", manifestKey).Scan(&encoded); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := storagecodec.DecodeEnvelope(encoded, "sessiontree-v44-manifest")
+	payload, err := storagecodec.DecodeEnvelope(encoded, "sessiontree-v45-manifest")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,10 +167,10 @@ func downgradeCurrentFenceToV20(t *testing.T, file string) {
 		MigrationCursor []byte `json:"migration_cursor,omitempty"`
 		MigrationRoots  int64  `json:"migration_roots,omitempty"`
 	}
-	if err := json.Unmarshal(record.Value, &manifest); err != nil || record.Version != 32 || record.Kind != "manifest" || manifest.Version != 44 {
+	if err := json.Unmarshal(record.Value, &manifest); err != nil || record.Version != 32 || record.Kind != "manifest" || manifest.Version != 45 {
 		t.Fatalf("unexpected current manifest record %+v %+v: %v", record, manifest, err)
 	}
-	manifest.Version = 43
+	manifest.Version = version + 23
 	record.Value, err = json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
@@ -179,11 +179,15 @@ func downgradeCurrentFenceToV20(t *testing.T, file string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err = storagecodec.EncodeEnvelope("sessiontree-v43-manifest", payload)
+	encoded, err = storagecodec.EncodeEnvelope(fmt.Sprintf("sessiontree-v%d-manifest", manifest.Version), payload)
 	if err != nil {
 		t.Fatal(err)
 	}
-	logical, err := json.Marshal(logicalSchemaEnvelope{Version: legacyV20LogicalSchemaVersion, Fingerprint: legacyV20LogicalSchemaFingerprint})
+	marker := logicalSchemaEnvelope{Version: legacyV20LogicalSchemaVersion, Fingerprint: legacyV20LogicalSchemaFingerprint}
+	if version == 21 {
+		marker = logicalSchemaEnvelope{Version: legacyV21LogicalSchemaVersion, Fingerprint: legacyV21LogicalSchemaFingerprint}
+	}
+	logical, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,8 +266,14 @@ func TestLogicalV11ReleasedDomainMigratesAndRestarts(t *testing.T) {
 }
 
 func TestLogicalV20DomainUpgradeAndFencePreserveRecords(t *testing.T) {
+	testDomainUpgradeAndFencePreserveRecords(t, 20)
+}
+func TestLogicalV21DomainUpgradeAndFencePreserveRecords(t *testing.T) {
+	testDomainUpgradeAndFencePreserveRecords(t, 21)
+}
+func testDomainUpgradeAndFencePreserveRecords(t *testing.T, version int) {
 	file := logicalFenceFixture(t, true)
-	downgradeCurrentFenceToV20(t, file)
+	downgradeCurrentFence(t, file, version)
 	canonicalBefore := logicalFenceDigestFiltered(t, file, false, false)
 	var upgradedBefore [32]byte
 	for round := range 2 {
@@ -280,8 +290,8 @@ func TestLogicalV20DomainUpgradeAndFencePreserveRecords(t *testing.T) {
 			t.Fatalf("round %d logical schema: %s %v", round, state, err)
 		}
 		if err := host.backend.View(t.Context(), func(tx spi.ReadTx) error {
-			if got := logicalFenceDomainManifestVersion(t, tx); got != 44 {
-				t.Fatalf("round %d domain schema=%d, want 44", round, got)
+			if got := logicalFenceDomainManifestVersion(t, tx); got != 45 {
+				t.Fatalf("round %d domain schema=%d, want 45", round, got)
 			}
 			return nil
 		}); err != nil {
@@ -312,10 +322,16 @@ func TestLogicalV20RequiresExactReleasedFingerprint(t *testing.T) {
 }
 
 func TestLogicalV20DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
+	testDomainUpgradeAndFenceRollBackTogether(t, 20)
+}
+func TestLogicalV21DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
+	testDomainUpgradeAndFenceRollBackTogether(t, 21)
+}
+func testDomainUpgradeAndFenceRollBackTogether(t *testing.T, version int) {
 	for _, failure := range []string{"write", "cancel", "panic", "fingerprint", "future-domain"} {
 		t.Run(failure, func(t *testing.T) {
 			file := logicalFenceFixture(t, true)
-			downgradeCurrentFenceToV20(t, file)
+			downgradeCurrentFence(t, file, version)
 			backend, err := storagebridge.Open(t.Context(), storagebridge.Source(publicstorage.SQLite(file)))
 			if err != nil {
 				t.Fatal(err)
@@ -324,7 +340,7 @@ func TestLogicalV20DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
 			if failure == "fingerprint" || failure == "future-domain" {
 				if err := backend.Update(t.Context(), func(tx spi.WriteTx) error {
 					if failure == "fingerprint" {
-						marker, err := json.Marshal(logicalSchemaEnvelope{Version: legacyV20LogicalSchemaVersion, Fingerprint: "drift"})
+						marker, err := json.Marshal(logicalSchemaEnvelope{Version: strconv.Itoa(version), Fingerprint: "drift"})
 						if err != nil {
 							return err
 						}
@@ -621,4 +637,8 @@ func testReleasedLogicalFingerprint(t *testing.T, version, released string) {
 			}
 		})
 	}
+}
+
+func TestLogicalV21RequiresExactReleasedFingerprint(t *testing.T) {
+	testReleasedLogicalFingerprint(t, legacyV21LogicalSchemaVersion, legacyV21LogicalSchemaFingerprint)
 }

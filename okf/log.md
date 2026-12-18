@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-17: Document [usage coverage](api/runtime.md) and its [storage fence](api/storage.md).
+
 - 2026-12-17: Clarify [hosted search during compression](api/runtime.md#visual-compaction-and-media-locators) and optional failure handling.
 
 - 2026-12-16: Bound [progress-only reading updates](api/thread-updates.md#scoped-item-windows) within a single reading interest and leaf.

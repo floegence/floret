@@ -125,7 +125,7 @@ func (service *threadRuntimeService) openReading(ctx context.Context, scope thre
 		Attention:           AttentionSummary{ApprovalCount: current.Approvals, InputCount: current.PendingCount - current.Approvals},
 		Goal:                (*ThreadReadingGoal)(header.Goal),
 		ModelContextEntryID: current.ModelSource, Policy: ThreadContextPolicy(header.Context.Policy),
-		UsageTotals: (*ThreadTokenUsageTotals)(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),
+		UsageTotals: threadTokenUsageTotals(header.Context.Totals), Confirmed: (*ThreadReadingUsage)(header.Context.Confirmed), Estimate: (*ThreadReadingUsage)(header.Context.Estimate),
 	}
 	opening.TurnContent = (*ThreadReadingTurnContent)(header.TurnContent)
 	for name, controls := range header.ControlPages {

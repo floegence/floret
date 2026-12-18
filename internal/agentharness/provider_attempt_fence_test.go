@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/floegence/floret/v7/observation"
 	"strings"
 	"testing"
 	"time"
@@ -140,6 +141,7 @@ func TestTurnProjectionPublishesCanonicalThreadUsageTotals(t *testing.T) {
 		t.Fatal(err)
 	}
 	if snapshot.UsageTotals == nil || *snapshot.UsageTotals != (ThreadTokenUsageTotals{
+		Coverage:    observation.UsageCoverage{Samples: 2, Provider: "test", Model: "scripted", MissingInput: true, MissingCache: true, MissingWindow: true, MissingOutput: false},
 		InputTokens: 120, OutputTokens: 30, CacheReadTokens: 45, CacheWriteTokens: 5,
 	}) {
 		t.Fatalf("canonical totals=%#v", snapshot.UsageTotals)

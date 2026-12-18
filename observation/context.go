@@ -96,6 +96,8 @@ type Event struct {
 }
 
 type ProviderUsage struct {
+	CacheReadTokensReported bool `json:"cache_read_tokens_reported,omitempty"`
+	OutputTokensReported    bool `json:"output_tokens_reported,omitempty"`
 	// InputTokensReported distinguishes an explicit input zero from missing input usage.
 	InputTokensReported bool `json:"input_tokens_reported,omitempty"`
 	// InputTokenScope is request_input, provider_execution, or unknown. It is not inferred from model names.

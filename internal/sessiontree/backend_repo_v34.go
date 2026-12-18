@@ -150,9 +150,18 @@ func migrateCurrentManifest(ctx context.Context, tx spi.WriteTx, source backendD
 		}
 	}
 	if source.Version == backendDomainV43Version {
-		return migrateBackendDomainV43ToV44(ctx, tx, source)
+		if err := migrateBackendDomainV43ToV44(ctx, tx, source); err != nil {
+			return err
+		}
+		source, err = readV32Manifest(tx)
+		if err != nil {
+			return err
+		}
 	}
-	if source.Version != backendDomainV44Version {
+	if source.Version == backendDomainV44Version {
+		return migrateBackendDomainV44ToV45(ctx, tx, source)
+	}
+	if source.Version != backendDomainV45Version {
 		return ErrAuthorityCorrupt
 	}
 	return ctx.Err()

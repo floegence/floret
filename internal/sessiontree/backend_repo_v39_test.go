@@ -46,6 +46,7 @@ func TestOutputSchemaMigrationPreservesHistoryAndBoundedRestart(t *testing.T) {
 	t.Run("domain41", func(t *testing.T) { testManifestUpgradeRestart(t, backendDomainV41Version) })
 	t.Run("domain42", func(t *testing.T) { testManifestUpgradeRestart(t, backendDomainV42Version) })
 	t.Run("domain43", func(t *testing.T) { testManifestUpgradeRestart(t, backendDomainV43Version) })
+	t.Run("domain44", func(t *testing.T) { testManifestUpgradeRestart(t, backendDomainV44Version) })
 }
 
 func testManifestUpgradeRestart(t *testing.T, version int) {
@@ -74,7 +75,7 @@ func testManifestUpgradeRestart(t *testing.T, version int) {
 		if err != nil {
 			return err
 		}
-		if manifest.Version != backendDomainV44Version {
+		if manifest.Version != backendDomainV45Version {
 			t.Fatal("not upgraded")
 		}
 		_, current, err := NewCurrentBackendRepoInTransaction(t.Context(), backend, tx, time.Now, false)
@@ -98,6 +99,7 @@ func TestOutputSchemaMigrationAtomicFailure(t *testing.T) {
 		testManifestUpgradeFailure(t, backendDomainV42Version, migrateBackendDomainV42ToV43)
 	})
 	t.Run("domain43", func(t *testing.T) { testManifestUpgradeFailure(t, backendDomainV43Version, migrateCurrentManifest) })
+	t.Run("domain44", func(t *testing.T) { testManifestUpgradeFailure(t, backendDomainV44Version, migrateCurrentManifest) })
 }
 
 func testManifestUpgradeFailure(t *testing.T, version int, migrate func(context.Context, spi.WriteTx, backendDomainManifest) error) {

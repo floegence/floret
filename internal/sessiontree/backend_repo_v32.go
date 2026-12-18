@@ -82,7 +82,7 @@ func InitializeFreshCurrentRecords(ctx context.Context, tx spi.WriteTx) error {
 	if err := initChildMembership(tx, "ready"); err != nil {
 		return err
 	}
-	return putBackendDomainRecordContext(ctx, tx, backendDomainV32Format, backendDomainKey(backendDomainRecordManifest), backendDomainRecordManifest, "", "", 0, backendDomainManifest{Version: backendDomainV44Version})
+	return putBackendDomainRecordContext(ctx, tx, backendDomainV32Format, backendDomainKey(backendDomainRecordManifest), backendDomainRecordManifest, "", "", 0, backendDomainManifest{Version: backendDomainV45Version})
 }
 
 func backendKeyRangeEnd(prefix []byte) []byte {

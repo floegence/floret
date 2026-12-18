@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"fmt"
+	"github.com/floegence/floret/v7/config"
 	"time"
 
 	"github.com/floegence/floret/v7/identity"
@@ -13,6 +14,14 @@ import (
 // confirmed/estimated selection predicate. The final selected measurements
 // always come from their complete canonical records.
 type contextStatusMetadata struct {
+	Scope            string                   `json:"scope,omitempty"`
+	Source           string                   `json:"source,omitempty"`
+	OutputReported   bool                     `json:"output_reported,omitempty"`
+	CacheReported    bool                     `json:"cache_reported,omitempty"`
+	Window           int64                    `json:"window,omitempty"`
+	WindowInput      int64                    `json:"window_input,omitempty"`
+	InputReported    bool                     `json:"input_reported,omitempty"`
+	Available        bool                     `json:"available,omitempty"`
 	Provider         string                   `json:"provider"`
 	Model            string                   `json:"model"`
 	Phase            observation.ContextPhase `json:"phase"`
@@ -32,12 +41,38 @@ func contextStatusMetadataFor(entry Entry) (*contextStatusMetadata, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &contextStatusMetadata{Provider: status.Provider, Model: status.Model, Phase: status.Phase, ObservedAt: status.ObservedAt, Confirmed: status.Phase == observation.ContextPhaseProviderUsage && status.Usage.Available && status.Usage.HasInputUsage(), InputTokens: status.Usage.InputTokens, OutputTokens: status.Usage.OutputTokens, CacheReadTokens: status.Usage.CacheReadTokens, CacheWriteTokens: status.Usage.CacheWriteTokens}, nil
+	return &contextStatusMetadata{
+		Scope:            status.Usage.InputTokenScope,
+		Source:           status.Usage.Source,
+		OutputReported:   status.Usage.OutputTokensReported,
+		CacheReported:    status.Usage.CacheReadTokensReported,
+		Window:           status.ContextPressure.ContextWindowTokens,
+		WindowInput:      status.Usage.WindowInputTokens,
+		InputReported:    status.Usage.InputTokensReported,
+		Available:        status.Usage.Available,
+		Provider:         status.Provider,
+		Model:            status.Model,
+		Phase:            status.Phase,
+		ObservedAt:       status.ObservedAt,
+		Confirmed:        status.Phase == observation.ContextPhaseProviderUsage && status.Usage.Available && status.Usage.HasInputUsage(),
+		InputTokens:      status.Usage.InputTokens,
+		OutputTokens:     status.Usage.OutputTokens,
+		CacheReadTokens:  status.Usage.CacheReadTokens,
+		CacheWriteTokens: status.Usage.CacheWriteTokens,
+	}, nil
 }
 
 func (metadata *contextStatusMetadata) status(entry Entry) (observation.ContextStatus, error) {
 	if !metadata.Phase.Valid() || metadata.Confirmed && metadata.Phase != observation.ContextPhaseProviderUsage || entry.ThreadID == "" || entry.TurnID == "" || entry.RunID == "" {
 		return observation.ContextStatus{}, fmt.Errorf("%w: invalid context source metadata", ErrAuthorityCorrupt)
 	}
-	return observation.ContextStatus{ThreadID: identity.ThreadID(entry.ThreadID), TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID), Provider: metadata.Provider, Model: metadata.Model, Phase: metadata.Phase, ObservedAt: metadata.ObservedAt, Usage: observation.ProviderUsage{Available: metadata.Confirmed, InputTokensReported: metadata.Confirmed, InputTokenScope: "request_input", InputTokens: metadata.InputTokens, OutputTokens: metadata.OutputTokens, CacheReadTokens: metadata.CacheReadTokens, CacheWriteTokens: metadata.CacheWriteTokens}}, nil
+	return observation.ContextStatus{
+		ThreadID: identity.ThreadID(entry.ThreadID), TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID),
+		Provider: metadata.Provider, Model: metadata.Model, Phase: metadata.Phase, ObservedAt: metadata.ObservedAt,
+		Usage: observation.ProviderUsage{
+			Source: metadata.Source, Available: metadata.Available, InputTokensReported: metadata.InputReported, InputTokenScope: metadata.Scope,
+			OutputTokensReported: metadata.OutputReported, CacheReadTokensReported: metadata.CacheReported, WindowInputTokens: metadata.WindowInput,
+			InputTokens: metadata.InputTokens, OutputTokens: metadata.OutputTokens, CacheReadTokens: metadata.CacheReadTokens, CacheWriteTokens: metadata.CacheWriteTokens,
+		}, ContextPressure: config.ContextPressure{ContextWindowTokens: metadata.Window},
+	}, nil
 }

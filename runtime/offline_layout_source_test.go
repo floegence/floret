@@ -21,7 +21,8 @@ func TestOfflineSourceDomainVersionTracksLogicalFence(t *testing.T) {
 	}{
 		{name: "logical19", version: legacyV19LogicalSchemaVersion, fingerprint: legacyV19LogicalSchemaFingerprint, want: 42},
 		{name: "logical20", version: legacyV20LogicalSchemaVersion, fingerprint: legacyV20LogicalSchemaFingerprint, want: 43},
-		{name: "logical21", version: logicalSchemaVersion, fingerprint: logicalSchemaFingerprint, want: 44},
+		{name: "logical21", version: legacyV21LogicalSchemaVersion, fingerprint: legacyV21LogicalSchemaFingerprint, want: 44},
+		{name: "logical22", version: logicalSchemaVersion, fingerprint: logicalSchemaFingerprint, want: 45},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			backend, err := storagebridge.Open(t.Context(), storagebridge.Source(publicstorage.Memory()))

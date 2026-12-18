@@ -19,10 +19,11 @@ type ThreadContextSnapshot struct {
 }
 
 type ThreadTokenUsageTotals struct {
-	InputTokens      int64 `json:"input_tokens,omitempty"`
-	OutputTokens     int64 `json:"output_tokens,omitempty"`
-	CacheReadTokens  int64 `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens int64 `json:"cache_write_tokens,omitempty"`
+	Coverage         observation.UsageCoverage `json:"coverage,omitzero"`
+	InputTokens      int64                     `json:"input_tokens,omitempty"`
+	OutputTokens     int64                     `json:"output_tokens,omitempty"`
+	CacheReadTokens  int64                     `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int64                     `json:"cache_write_tokens,omitempty"`
 }
 
 func (totals *ThreadTokenUsageTotals) Add(usage observation.ProviderUsage) {
@@ -151,8 +152,12 @@ func (projection *ThreadContextProjection) Observe(entry Entry) error {
 		if status.Phase == observation.ContextPhaseProviderUsage {
 			if out.UsageTotals == nil {
 				out.UsageTotals = &ThreadTokenUsageTotals{}
+			} else if out.UsageTotals.Coverage.Samples == 0 {
+				// Frozen legacy totals have no proof of reporting coverage.
+				c := &out.UsageTotals.Coverage
+				c.MissingInput, c.MissingOutput, c.MissingWindow, c.MissingCache = true, true, true, true
 			}
-			out.UsageTotals.Add(status.Usage)
+			out.UsageTotals.observeFinal(status)
 		}
 		out.Usage = &status
 		projection.usageProjection.ApplyStatus(status)
