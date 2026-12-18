@@ -609,8 +609,9 @@ func anthropicCacheControlFor(req provider.Request, capability catalog.CacheCapa
 func normalizeAnthropicUsage(payload anthropicUsage, model catalog.Model) provider.Usage {
 	usage := provider.Usage{
 		InputTokensReported: payload.inputReported, InputTokenScope: "request_input",
-		InputTokens:       payload.InputTokens,
-		OutputTokens:      payload.OutputTokens,
+		InputTokens:             payload.InputTokens,
+		OutputTokens:            payload.OutputTokens,
+		CacheReadTokensReported: payload.readReported, OutputTokensReported: payload.outputReported,
 		CacheReadTokens:   payload.CacheReadInputTokens,
 		CacheWriteTokens:  payload.CacheCreationInputTokens,
 		Source:            provider.UsageNative,

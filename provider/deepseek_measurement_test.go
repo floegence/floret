@@ -22,6 +22,7 @@ func TestDeepSeekPreparedInputMeasurement(t *testing.T) {
 		hosted, want                  bool
 	}{
 		{"input", "https://api.deepseek.com", "completed", `{"input_tokens":100,"input_tokens_details":{"cached_tokens":40},"output_tokens":3,"total_tokens":103}`, false, true},
+		{"zero", "https://api.deepseek.com", "completed", `{"input_tokens":100,"input_tokens_details":{"cached_tokens":0},"output_tokens":3}`, false, false},
 		{"missing_count", "https://api.deepseek.com", "completed", `{}`, false, false},
 		{"inconsistent_count", "https://api.deepseek.com", "completed", `{"input_tokens":100,"output_tokens":3,"total_tokens":999}`, false, false},
 		{"hosted", "https://api.deepseek.com", "completed", `{"input_tokens":100,"output_tokens":3,"total_tokens":103}`, true, false},
@@ -64,6 +65,9 @@ func TestDeepSeekPreparedInputMeasurement(t *testing.T) {
 				if event.Type == provider.EventUsage {
 					usage = event.Usage
 				}
+			}
+			if usage.CacheReadTokensReported != (tc.name == "zero" || tc.name == "input") {
+				t.Fatalf("cache read presence: %+v", usage)
 			}
 			if (usage.Measurement != nil) != tc.want {
 				t.Fatalf("measurement = %+v", usage.Measurement)

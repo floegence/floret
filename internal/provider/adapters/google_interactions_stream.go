@@ -811,6 +811,7 @@ func normalizeGoogleUsage(value *googleUsage, model catalog.Model) provider.Usag
 		usage.ReasoningTokens = *value.ThoughtTokens
 	}
 	if value.CachedInputTokens != nil {
+		usage.CacheReadTokensReported = true
 		usage.CacheReadTokens = *value.CachedInputTokens
 	}
 	if value.TotalTokens != nil {

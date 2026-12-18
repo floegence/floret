@@ -63,6 +63,7 @@ func (r chatRequest) MarshalJSON() ([]byte, error) {
 }
 
 type usagePayload struct {
+	outputReported          bool
 	totalReported           bool
 	inputReported           bool
 	PromptTokens            int64        `json:"prompt_tokens"`
@@ -86,16 +87,18 @@ func (u *usagePayload) UnmarshalJSON(raw []byte) error {
 	*u = usagePayload(decoded)
 	value, exists := fields["total_tokens"]
 	u.totalReported = exists && string(value) != "null"
+	value, exists = fields["completion_tokens"]
+	u.outputReported = exists && string(value) != "null"
 	value, exists = fields["prompt_tokens"]
 	u.inputReported = exists && string(value) != "null"
 	return nil
 }
 
 type tokenDetails struct {
-	CachedTokens     int64 `json:"cached_tokens"`
-	CacheReadTokens  int64 `json:"cache_read_tokens"`
-	CacheWriteTokens int64 `json:"cache_write_tokens"`
-	ReasoningTokens  int64 `json:"reasoning_tokens"`
+	CachedTokens     *int64 `json:"cached_tokens"`
+	CacheReadTokens  *int64 `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	ReasoningTokens  int64  `json:"reasoning_tokens"`
 }
 
 type chatMessage struct {
@@ -952,7 +955,14 @@ func looksLikeContextOverflow(body []byte) bool {
 }
 
 func normalizeUsage(payload usagePayload, model catalog.Model) provider.Usage {
-	cacheRead := payload.PromptTokensDetails.CachedTokens + payload.PromptTokensDetails.CacheReadTokens
+	details := payload.PromptTokensDetails
+	var cacheRead int64
+	if details.CachedTokens != nil {
+		cacheRead = *details.CachedTokens
+	}
+	if details.CacheReadTokens != nil {
+		cacheRead += *details.CacheReadTokens
+	}
 	cacheWrite := payload.PromptTokensDetails.CacheWriteTokens
 	reasoning := payload.ReasoningTokens + payload.CompletionTokensDetails.ReasoningTokens
 	input := payload.PromptTokens
@@ -966,11 +976,12 @@ func normalizeUsage(payload usagePayload, model catalog.Model) provider.Usage {
 		OutputIncludesReasoning: true,
 		TotalTokensReported:     payload.totalReported,
 		ReasoningTokens:         reasoning,
-		CacheReadTokens:         cacheRead,
-		CacheWriteTokens:        cacheWrite,
-		TotalTokens:             payload.TotalTokens,
-		Source:                  provider.UsageNative,
-		WindowInputTokens:       payload.PromptTokens,
+		CacheReadTokensReported: details.CachedTokens != nil || details.CacheReadTokens != nil, OutputTokensReported: payload.outputReported,
+		CacheReadTokens:   cacheRead,
+		CacheWriteTokens:  cacheWrite,
+		TotalTokens:       payload.TotalTokens,
+		Source:            provider.UsageNative,
+		WindowInputTokens: payload.PromptTokens,
 	}.Normalized()
 	if model.ID != "" {
 		usage.CostUSD = catalog.CostForUsage(model, usage)

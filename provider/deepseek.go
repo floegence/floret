@@ -695,7 +695,7 @@ type deepSeekResponse struct {
 		Output       *int64 `json:"output_tokens"`
 		Total        *int64 `json:"total_tokens"`
 		InputDetails struct {
-			Cached int64 `json:"cached_tokens"`
+			Cached *int64 `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
 		OutputDetails struct {
 			Reasoning int64 `json:"reasoning_tokens"`
@@ -1120,12 +1120,16 @@ func (g *deepSeekGateway) readStream(ctx context.Context, response *http.Respons
 				if u.Output != nil {
 					output = *u.Output
 				}
-				cached, reason := u.InputDetails.Cached, u.OutputDetails.Reasoning
+				var cached int64
+				if u.InputDetails.Cached != nil {
+					cached = *u.InputDetails.Cached
+				}
+				reason := u.OutputDetails.Reasoning
 				if input < 0 || output < 0 || cached < 0 || cached > input || reason < 0 || reason > output {
 					fail(errors.New("invalid DeepSeek usage"))
 					return true
 				}
-				usage := Usage{InputTokensReported: u.Input != nil, OutputTokensReported: u.Output != nil, InputTokenScope: "request_input", InputTokens: input - cached, CacheReadTokens: cached, OutputTokens: output - reason, ReasoningTokens: reason, TotalTokens: input + output, WindowInputTokens: input, Source: "native", Available: true}
+				usage := Usage{CacheReadTokensReported: u.InputDetails.Cached != nil, InputTokensReported: u.Input != nil, OutputTokensReported: u.Output != nil, InputTokenScope: "request_input", InputTokens: input - cached, CacheReadTokens: cached, OutputTokens: output - reason, ReasoningTokens: reason, TotalTokens: input + output, WindowInputTokens: input, Source: "native", Available: true}
 				if measurement != nil && r.Status == "completed" && len(searches) == 0 && input > 0 && u.Output != nil && u.Total != nil && *u.Total >= input && *u.Total-input == output {
 					measurement.ResponseID = r.ID
 					usage.Measurement = measurement

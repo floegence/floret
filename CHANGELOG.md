@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.169.1
+
+- Preserve explicit zero cache reads across DeepSeek, Anthropic, Google and
+  OpenAI-compatible adapters so missing reports remain distinguishable.
+
 ## v7.169.0
 
 - Add authorized thread usage summaries, native cache and output reporting
@@ -531,12 +536,6 @@
 
 ## Unreleased
 
-## v7.169.0
-
-- Add authorized thread usage summaries, native cache and output reporting
-  evidence and measured window peaks. Domain 45 and logical 22 preserve existing
-  records and fence earlier readers after automatic upgrade.
-
 - Preserve canonical completed host-work notices admitted after a failed-turn retry checkpoint. Retry and restart retain the confirmed tool result without replaying its effect, while ordinary message suffixes still fail prefix validation.
 
 - Read latest editable input through cancellable, bounded metadata pages and
@@ -630,12 +629,6 @@
 - Preserve built-in semantic identity across Goal, input, Activity, restart and the schema 36 to 37 migration.
 
 ## Unreleased
-
-## v7.169.0
-
-- Add authorized thread usage summaries, native cache and output reporting
-  evidence and measured window peaks. Domain 45 and logical 22 preserve existing
-  records and fence earlier readers after automatic upgrade.
 
 - Route malformed non-empty model tool arguments through the existing bounded
   Engine correction episode. Preserve raw DeepSeek call history and confirmed
