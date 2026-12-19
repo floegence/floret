@@ -1653,7 +1653,11 @@ The optional `Goal` identifies its source entry, effective version and status.
 current draft interval and a subscription starting at `ViewVersion`. A cold
 thread starts at version zero. Apply the subscription's draft changes in order.
 Refresh durable facts when `ReadingChanged` is set and synchronize committed
-content when `ReadingLeaf` advances. Reopen on invalidation or overflow.
+content when `ReadingLeaf` advances. For a reading-tail removal, use
+`ThreadItemChange.DraftDisposition`: `ThreadDraftPublished` transfers the item to
+committed content, while `ThreadDraftWithdrawn` removes it without replacement.
+Neither a control change nor its absence identifies a publication. Reopen on
+invalidation or overflow.
 The root page shares a transaction with `ControlPages` (up to four per set),
 `CurrentGoal`, `CurrentUsage` and the current cancellation and failure. Reading
 updates carry scalar usage and goal changes directly. Hosts may keep accepting

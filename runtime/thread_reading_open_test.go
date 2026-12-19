@@ -174,6 +174,60 @@ func TestObserveReadingRegistersWithoutPreparingAnActor(t *testing.T) {
 	}
 }
 
+func TestJoinedReadingPublishesEditedDraftBeyondOpening(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	host := reopenDeferredMemberWithAcceptedTurn(t)
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return nil, errors.ErrUnsupported }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := public.(*threadRuntimeService)
+	actor := service.runtime("thread")
+	view, page, err := service.loadSourceWindow(ctx, ThreadWindowInput{ThreadID: "thread", Limit: 1, ActivityFields: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := actor.apply(ctx, func() error {
+		if err := service.installSourceTail(actor, view, page); err != nil {
+			return err
+		}
+		actor.state.messageEditActive = true
+		draft := ThreadItem{ID: "answer", Kind: ThreadItemAssistant, TurnID: "turn", RunID: "run", Live: true, Ordinal: 2, Text: "Final paragraph."}
+		actor.state.view.Items = append(actor.state.view.Items, draft)
+		actor.observedItemIDs = map[string]bool{draft.ID: true}
+		actor.markItemSnapshot(draft, ThreadItemAdded)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	appendAnswer := func(id, body string) {
+		t.Helper()
+		entry := sessiontree.Entry{ThreadID: "thread", TurnID: "turn", RunID: "run", Type: sessiontree.EntryAssistantMessage, Message: session.Message{Role: session.Assistant, ContentSourceID: id, Content: body}}
+		if _, err := host.store.repo.Append(ctx, entry, sessiontree.AppendOptions{ID: id + "-entry"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendAnswer("progress", "Earlier paragraph.")
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{"thread"}}
+	opening, stream, err := service.ObserveReading(ctx, scope, "thread", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	if opening.Committed.Page.LeafID != "progress-entry" || len(opening.Drafts) != 1 || opening.Drafts[0].ID != "answer" {
+		t.Fatalf("expected one active draft beyond the resident leaf: %+v", opening)
+	}
+	appendAnswer("answer", "Final paragraph.")
+	if err := actor.apply(ctx, func() error { return service.advanceAdmission(ctx, actor) }); err != nil {
+		t.Fatal(err)
+	}
+	update, err := stream.Next(ctx)
+	if err != nil || len(update.Items) != 1 || update.Items[0].ItemID != "answer" || update.Items[0].DraftDisposition != ThreadDraftPublished || update.ReadingLeaf != "answer-entry" || !update.ReadingChanged {
+		t.Fatalf("draft handoff at leaf %q, changed=%t, items=%+v, err=%v", update.ReadingLeaf, update.ReadingChanged, update.Items, err)
+	}
+}
+
 func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -241,7 +295,12 @@ func TestObserveReadingDeliversDraftAcrossColdAndWarmOpenings(t *testing.T) {
 			}
 			client.base = update.ViewVersion
 			for _, change := range update.Items {
-				removed = removed || change.ItemID == draftID && change.Kind == ThreadItemRemoved
+				if change.ItemID == draftID && change.Kind == ThreadItemRemoved {
+					if change.DraftDisposition != ThreadDraftPublished {
+						t.Fatalf("committed draft was not published: %+v", change)
+					}
+					removed = true
+				}
 			}
 		}
 	}

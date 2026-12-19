@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.171.0
+
+- Distinguish published and withdrawn drafts on reading-tail removals. Advance
+  joined readers past an edited turn's opening using the committed leaf depth
+  from the same bounded read.
+
 ## v7.170.0
 
 - Expose positive native reasoning counts outside the output total in

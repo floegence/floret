@@ -130,6 +130,7 @@ func readMemberWindowProjection(ctx context.Context, tx spi.ReadTx, meta ThreadM
 		if err != nil {
 			return result, err
 		}
+		result.LeafDepth = leaf.Depth
 	}
 	read := func(sel member.SourceSelection, visit func(member.EntryEvent) (bool, error)) error {
 		return visitMemberSelection(ctx, tx, meta, leaf, sel, visit)

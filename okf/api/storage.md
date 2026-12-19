@@ -72,7 +72,13 @@ current lifecycle facts, the effective goal, scalar usage and up to four entries
 from each nonempty control set, all from the root page transaction. A resident
 reader can join an already committed descendant of its execution's leaf using
 indexed ancestry and draft membership. When committed order changes, the
-subscriber receives the updated bounded draft interval.
+subscriber receives the updated bounded draft interval. Both full and bounded
+projections carry the committed leaf depth from their read transaction so a
+later publication can advance beyond a joined opening even if it skips the
+opening leaf. Reading-tail removals carry `draft_disposition`: `published`
+for transfer to committed membership, `withdrawn` for removal without transfer.
+This applies to individual changes and reordered intervals. A removal conveys
+no body or new read authority. Control invalidation is independent.
 For indexed committed prose, `ReadItemText` with `Before` and a reading pin
 seeks the interval ending at `OffsetBytes`. Each response starts on a UTF-8
 boundary and returns its exact starting byte even when the JSON budget shortens

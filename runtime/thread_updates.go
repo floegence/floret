@@ -58,13 +58,21 @@ const (
 	ThreadItemBodyUpdated ThreadItemChangeKind = "body"
 )
 
+type ThreadDraftDisposition string
+
+const (
+	ThreadDraftPublished ThreadDraftDisposition = "published"
+	ThreadDraftWithdrawn ThreadDraftDisposition = "withdrawn"
+)
+
 // ThreadItemChange is an explicit mutation, never an instruction to infer a diff.
 type ThreadItemChange struct {
-	Kind   ThreadItemChangeKind `json:"kind"`
-	ItemID string               `json:"item_id"`
-	Item   *ThreadItem          `json:"item,omitempty"`
-	Append *ThreadTextAppend    `json:"append,omitempty"`
-	Body   *ThreadItemBody      `json:"body,omitempty"`
+	Kind             ThreadItemChangeKind   `json:"kind"`
+	ItemID           string                 `json:"item_id"`
+	Item             *ThreadItem            `json:"item,omitempty"`
+	Append           *ThreadTextAppend      `json:"append,omitempty"`
+	Body             *ThreadItemBody        `json:"body,omitempty"`
+	DraftDisposition ThreadDraftDisposition `json:"draft_disposition,omitempty"`
 }
 
 // ThreadRuntimeFacts contains the small execution facts needed by host cleanup
@@ -609,7 +617,7 @@ func (actor *threadRuntimeState) runtimeFactsUpdate(base uint64) ThreadUpdate {
 	var leaf string
 	var depth int64
 	if actor.sourceWindow != nil {
-		leaf = actor.sourceWindow.leaf
+		leaf, depth = actor.sourceWindow.leaf, actor.sourceWindow.depth
 	} else if actor.canonical != nil {
 		leaf, depth = actor.canonical.leafID, actor.canonical.depth
 	}

@@ -301,9 +301,17 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 			}
 			changes := make([]ThreadItemChange, 0, len(drafts)+len(interest.items))
 			for id := range interest.items {
-				if _, exists := actor.readingDrafts[id]; !exists {
-					changes = append(changes, ThreadItemChange{Kind: ThreadItemRemoved, ItemID: id})
+				if _, exists := actor.readingDrafts[id]; exists {
+					continue
 				}
+				change := ThreadItemChange{Kind: ThreadItemRemoved, ItemID: id}
+				if index := actor.itemIndexByID(id); index >= 0 {
+					item := &actor.state.view.Items[index]
+					if item.CanonicalOrdinal != 0 && !item.Live {
+						change = ThreadItemChange{Kind: ThreadItemReplaced, ItemID: id, Item: item}
+					}
+				}
+				changes = append(changes, change)
 			}
 			for index := range drafts {
 				item := &drafts[index]
@@ -368,7 +376,7 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 				if wanted {
 					delete(interest.items, change.ItemID)
 					delete(interest.bodies, change.ItemID)
-					update.Items = append(update.Items, ThreadItemChange{Kind: ThreadItemRemoved, ItemID: change.ItemID})
+					update.Items = append(update.Items, ThreadItemChange{Kind: ThreadItemRemoved, ItemID: change.ItemID, DraftDisposition: ThreadDraftPublished})
 				}
 				continue
 			}
@@ -431,6 +439,9 @@ func (subscription *ThreadUpdateSubscription) projectWindowUpdate(actor *threadR
 			interest.bodies[change.ItemID] = *change.Body
 		} else if change.Kind == ThreadItemRemoved {
 			delete(interest.bodies, change.ItemID)
+			if interest.sourceInput.ReadingTail {
+				change.DraftDisposition = ThreadDraftWithdrawn
+			}
 		}
 		update.Items = append(update.Items, change)
 		if change.Kind == ThreadItemRemoved {

@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-18: Specify [draft removal and joined reading publication](api/storage.md).
+
 - 2026-12-17: Specify [separate reasoning](api/runtime.md) and the [domain 46 upgrade](api/storage.md).
 
 - 2026-12-17: Document [usage coverage](api/runtime.md) and its [storage fence](api/storage.md).

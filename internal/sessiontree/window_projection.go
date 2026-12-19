@@ -20,6 +20,7 @@ type WindowProjectionReader interface {
 }
 
 type WindowProjection struct {
+	LeafDepth         int64
 	Lifecycle         *WindowLifecycle
 	Meta              ThreadMeta
 	Summary           *WindowSummary

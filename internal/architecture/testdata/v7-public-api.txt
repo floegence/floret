@@ -1729,6 +1729,9 @@ field ThreadContextSnapshot.UpdatedAt time.Time tag="json:\"updated_at,omitempty
 type ThreadContextUsage struct
 field ThreadContextUsage.Confirmed *github.com/floegence/floret/v7/observation.ContextStatus tag="json:\"confirmed,omitempty\""
 field ThreadContextUsage.Estimate *github.com/floegence/floret/v7/observation.ContextStatus tag="json:\"estimate,omitempty\""
+type ThreadDraftDisposition string
+const ThreadDraftPublished github.com/floegence/floret/v7/runtime.ThreadDraftDisposition = "published"
+const ThreadDraftWithdrawn github.com/floegence/floret/v7/runtime.ThreadDraftDisposition = "withdrawn"
 type ThreadExecutionTarget struct
 field ThreadExecutionTarget.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field ThreadExecutionTarget.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id\""
@@ -1826,6 +1829,7 @@ field ThreadItemChange.ItemID string tag="json:\"item_id\""
 field ThreadItemChange.Item *github.com/floegence/floret/v7/runtime.ThreadItem tag="json:\"item,omitempty\""
 field ThreadItemChange.Append *github.com/floegence/floret/v7/runtime.ThreadTextAppend tag="json:\"append,omitempty\""
 field ThreadItemChange.Body *github.com/floegence/floret/v7/runtime.ThreadItemBody tag="json:\"body,omitempty\""
+field ThreadItemChange.DraftDisposition github.com/floegence/floret/v7/runtime.ThreadDraftDisposition tag="json:\"draft_disposition,omitempty\""
 type ThreadItemChangeKind string
 const ThreadItemGoal github.com/floegence/floret/v7/runtime.ThreadItemKind = "goal"
 const ThreadItemInteraction github.com/floegence/floret/v7/runtime.ThreadItemKind = "interaction"

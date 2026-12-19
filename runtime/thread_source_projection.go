@@ -22,6 +22,7 @@ type threadSourceProjection struct {
 	anchorUnavailable   bool
 	input               ThreadWindowInput
 	leaf                string
+	depth               int64
 	items               []ThreadItem
 	interactions        []ThreadInteraction
 	sources             int
@@ -354,5 +355,5 @@ func (service *threadRuntimeService) projectSourceWindow(ctx context.Context, in
 		value := publicThreadItemRange(input.ThreadID, *page.SkippedRange)
 		skipped = &value
 	}
-	return view, threadSourceProjection{skippedRange: skipped, meta: window.Meta, resolvedAnchor: page.ResolvedAnchorID, summary: window.Summary, leaf: page.LeafID, items: selectedItems, interactions: interactions, sources: len(sources), hasBefore: page.HasBefore, hasAfter: page.HasAfter, anchorUnavailable: page.AnchorUnavailable}, nil
+	return view, threadSourceProjection{skippedRange: skipped, meta: window.Meta, resolvedAnchor: page.ResolvedAnchorID, summary: window.Summary, leaf: page.LeafID, depth: window.LeafDepth, items: selectedItems, interactions: interactions, sources: len(sources), hasBefore: page.HasBefore, hasAfter: page.HasAfter, anchorUnavailable: page.AnchorUnavailable}, nil
 }

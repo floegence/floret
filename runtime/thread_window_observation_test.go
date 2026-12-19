@@ -128,6 +128,40 @@ func TestThreadWindowPreviewBoundedAndQueueRelease(t *testing.T) {
 	}
 }
 
+func TestReadingDraftRemovalDistinguishesPublicationFromWithdrawal(t *testing.T) {
+	for _, reorder := range []bool{false, true} {
+		actor := &threadRuntimeState{state: threadRuntimeData{view: ThreadView{Items: []ThreadItem{
+			{ID: "answer", Kind: ThreadItemAssistant, CanonicalOrdinal: 42},
+		}}}}
+		sub := &ThreadUpdateSubscription{readingOnly: true, authorized: map[string]bool{"thread": true}, windows: map[string]threadWindowInterest{
+			"thread": {sourceInput: readingObservationWindow("thread"), items: map[string]bool{"answer": true, "discarded": true}, tail: true, limit: 4},
+		}}
+		update := ThreadUpdate{ThreadID: "thread", ViewVersion: 1, canonicalLeaf: "same", Items: []ThreadItemChange{
+			{Kind: ThreadItemReplaced, ItemID: "answer", Item: &actor.state.view.Items[0]},
+			{Kind: ThreadItemRemoved, ItemID: "discarded"},
+		}}
+		if reorder {
+			update.ItemOrder = &ThreadComponent[[]string]{Value: []string{"answer"}}
+		}
+		projected, ok := sub.projectWindowUpdate(actor, update)
+		if !ok || projected.ReadingLeaf != "same" || projected.ReadingChanged || len(projected.Items) != 2 {
+			t.Fatalf("reorder=%t: unexpected control or leaf update: %+v", reorder, projected)
+		}
+		want := map[string]string{"answer": "published", "discarded": "withdrawn"}
+		for _, change := range projected.Items {
+			encoded, err := json.Marshal(change)
+			var wire map[string]string
+			if err != nil || json.Unmarshal(encoded, &wire) != nil || change.Kind != ThreadItemRemoved || change.Item != nil || wire["draft_disposition"] != want[change.ItemID] {
+				t.Errorf("reorder=%t: indistinguishable draft removal: %s", reorder, encoded)
+			}
+			delete(want, change.ItemID)
+		}
+		if len(want) != 0 {
+			t.Errorf("missing removals: %v", want)
+		}
+	}
+}
+
 func TestReadingTailPublishesDraftGrowthThenCanonicalRemoval(t *testing.T) {
 	service, actor, sink, full := nativeUpdatesFixture(t)
 	full.Close()
