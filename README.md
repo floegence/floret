@@ -1937,6 +1937,17 @@ and resources after restart. A replay acknowledges the original execution even
 when another turn is now active. Both use the existing canonical steering owner;
 `ThreadSteeringController` and ordinary `Send` retain their contracts.
 
+The optional `runtime.ThreadPauseController` accepts an exact active
+`ThreadExecutionTarget`. Each successful Pause returns an independent, process-local
+handle. Release each handle once with Resume, or cancel the turn. The actor
+withdraws the current provider fragment and unclaimed dispatches, settles
+claimed effects, and waits outside its lock. A nonzero PauseCount keeps the
+turn active. Pausing indicates that settlement is still pending. Releasing the
+last hold allows the same turn to advance when all other interactions permit.
+A real user question still needs an answer. A hold survives that answer's Run
+change within the turn. Completion, Stop and shutdown retire holds. Hosts must
+bound unattended waits. No input is synthesized and no new turn is created.
+
 Hosts may opt into `runtime.ThreadSteeringController`. `Steer` durably accepts an instruction and interrupts the current provider attempt and withdraws undispatched tools while preserving the same task and execution identity. Already dispatched effects retain turn and host cancellation, settle their confirmed results, then apply pending instructions. Tools observing independently managed work may select on `tools.YieldSignal(ctx)` to return current facts early; the signal never authorizes detaching or replaying work. Explicit Stop still cancels execution. `SteerQueued` atomically consumes an exact queued item. Cancelled steering carries a reason code (`stopped`, `effect_outcome_unknown`, `task_ended`, or `fork`); hosts may offer explicit resubmission after `stopped`, and must not automatically replay uncertain effects. Ordinary `Send` remains queued while a thread is active; steering requests are idempotent by request key and stale queue content returns `ErrRequestConflict`.
 
 

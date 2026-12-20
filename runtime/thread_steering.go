@@ -270,7 +270,6 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 		Begin: func(ctx context.Context, prepare func() error) (context.Context, []session.Message, error) {
 			var fragment context.Context
 			var history []session.Message
-			pending := false
 			valid := func() error {
 				if actor.state.turnID != turnID || actor.state.runID != runID || actor.state.view.Activity != ThreadActivityActive || actor.state.view.Cancellation != nil {
 					return context.Canceled
@@ -283,56 +282,84 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 				}
 				fragment, actor.state.fragmentCancel = context.WithCancelCause(ctx)
 			}
-			err := actor.apply(ctx, func() error {
-				if actor.state.messageEditKey != "" {
-					return ErrThreadBusy
-				}
-				if err := valid(); err != nil {
-					return err
-				}
-				pending = len(actor.state.steering) > 0
-				if !pending {
+			// A quick release still has to retire the previous fragment. Sleep
+			// outside the actor and check all holds again on every wake.
+			prepared := false
+			for {
+				var wake <-chan struct{}
+				needPrepare := false
+				err := actor.apply(ctx, func() error {
+					if actor.state.messageEditKey != "" {
+						return ErrThreadBusy
+					}
+					if err := valid(); err != nil {
+						return err
+					}
+					p := &actor.state.pauses
+					pending := p.refresh || len(actor.state.steering) > 0
+					if pending && !prepared {
+						needPrepare = true
+						return nil
+					}
+					if p.refresh {
+						if err := service.resolveSteeringInteractions(ctx, actor); err != nil {
+							return err
+						}
+						actor.state.view.Pausing = false
+						actor.state.view.ViewVersion++
+						actor.state.fragmentCancel = nil
+						p.refresh = false
+					}
+					if len(p.holders) > 0 {
+						wake = p.wake
+						return nil
+					}
+					if len(actor.state.steering) > 0 {
+						if err := service.applySteering(ctx, actor, runID); err != nil {
+							return err
+						}
+					}
+					if prepared {
+						meta, err := service.host.store.repo.Thread(ctx, actor.threadID)
+						if err != nil {
+							return err
+						}
+						path, err := service.host.store.repo.Path(ctx, actor.threadID, meta.LeafID)
+						if err != nil {
+							return err
+						}
+						history, err = sessiontree.BuildContextChecked(path, sessiontree.ContextOptions{})
+						if err != nil {
+							return err
+						}
+					}
 					install()
-				}
-				return nil
-			})
-			if err != nil || !pending {
-				return fragment, nil, err
-			}
-			// Projection settlement emits observations, so it must run outside the actor lock.
-			if prepare != nil {
-				if err := prepare(); err != nil {
+					return nil
+				})
+				if err != nil {
 					return nil, nil, err
 				}
+				if needPrepare {
+					// Projection settlement emits observations outside the actor lock.
+					if prepare != nil {
+						if err := prepare(); err != nil {
+							return nil, nil, err
+						}
+					}
+					prepared = true
+					continue
+				}
+				if wake == nil {
+					return fragment, history, nil
+				}
+				select {
+				case <-ctx.Done():
+					return nil, nil, ctx.Err()
+				case <-wake:
+				}
 			}
-			err = actor.apply(ctx, func() error {
-				if actor.state.messageEditKey != "" {
-					return ErrThreadBusy
-				}
-				if err := valid(); err != nil {
-					return err
-				}
-				if err := service.applySteering(ctx, actor, runID); err != nil {
-					return err
-				}
-				meta, err := service.host.store.repo.Thread(ctx, actor.threadID)
-				if err != nil {
-					return err
-				}
-				path, err := service.host.store.repo.Path(ctx, actor.threadID, meta.LeafID)
-				if err != nil {
-					return err
-				}
-				history, err = sessiontree.BuildContextChecked(path, sessiontree.ContextOptions{})
-				if err != nil {
-					return err
-				}
-				install()
-				return nil
-			})
-			return fragment, history, err
 		},
-		Finish: func(ctx context.Context) (bool, error) {
+		Finish: func(ctx context.Context, waiting bool) (bool, error) {
 			sealed := false
 			err := actor.apply(ctx, func() error {
 				if actor.state.messageEditKey != "" {
@@ -346,7 +373,7 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 				if actor.state.view.Cancellation != nil {
 					return context.Canceled
 				}
-				if len(actor.state.steering) > 0 {
+				if len(actor.state.steering) > 0 || !waiting && (actor.state.pauses.refresh || len(actor.state.pauses.holders) > 0) {
 					return nil
 				}
 				actor.state.executionSealed = true

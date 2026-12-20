@@ -261,7 +261,7 @@ func TestValidationEpisodeDoesNotResetOnCompactionOrSteering(t *testing.T) {
 						return ctx, append(history, session.Message{Role: session.User, Content: "Steering instruction", EntryID: "steering"}), nil
 					}
 					return ctx, nil, nil
-				}, CanContinue: func(error) bool { return false }, Finish: func(context.Context) (bool, error) { return true, nil }}
+				}, CanContinue: func(error) bool { return false }, Finish: func(context.Context, bool) (bool, error) { return true, nil }}
 			}
 			got := e.Run(t.Context(), "inspect")
 			if got.Status != engine.Failed || got.Err == nil || got.Err.Error() != "tool argument correction exhausted" || len(p.Requests) != 3 {

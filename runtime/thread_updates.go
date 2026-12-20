@@ -78,6 +78,8 @@ type ThreadItemChange struct {
 // ThreadRuntimeFacts contains the small execution facts needed by host cleanup
 // and summary consumers, independently of presentation history.
 type ThreadRuntimeFacts struct {
+	PauseCount   int                 `json:"pause_count,omitempty"`
+	Pausing      bool                `json:"pausing,omitempty"`
 	Activity     ThreadActivity      `json:"activity"`
 	Attention    AttentionSummary    `json:"attention"`
 	TurnKind     TurnKind            `json:"turn_kind,omitempty"`
@@ -621,7 +623,7 @@ func (actor *threadRuntimeState) runtimeFactsUpdate(base uint64) ThreadUpdate {
 	} else if actor.canonical != nil {
 		leaf, depth = actor.canonical.leafID, actor.canonical.depth
 	}
-	return ThreadUpdate{canonicalDepth: depth, canonicalLeaf: leaf, ThreadID: view.ThreadID, TurnID: view.TurnID, RunID: view.RunID, BaseVersion: base, ViewVersion: view.ViewVersion, Facts: ThreadRuntimeFacts{Activity: view.Activity, Attention: view.Attention, TurnKind: view.TurnKind, LastOutcome: view.LastOutcome, Failure: view.Failure, Cancellation: view.Cancellation, RunProgress: view.RunProgress, QueueCount: len(view.Queue)}}
+	return ThreadUpdate{canonicalDepth: depth, canonicalLeaf: leaf, ThreadID: view.ThreadID, TurnID: view.TurnID, RunID: view.RunID, BaseVersion: base, ViewVersion: view.ViewVersion, Facts: ThreadRuntimeFacts{PauseCount: view.PauseCount, Pausing: view.Pausing, Activity: view.Activity, Attention: view.Attention, TurnKind: view.TurnKind, LastOutcome: view.LastOutcome, Failure: view.Failure, Cancellation: view.Cancellation, RunProgress: view.RunProgress, QueueCount: len(view.Queue)}}
 }
 
 const (

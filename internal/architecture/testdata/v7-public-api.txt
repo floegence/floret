@@ -1975,6 +1975,9 @@ field ThreadModelContext.UsedByRunID github.com/floegence/floret/v7/identity.Run
 field ThreadModelContext.UsedAt *time.Time tag="json:\"used_at,omitempty\""
 type ThreadOutputService interface interface{AppendHostWorkOutput(context.Context, github.com/floegence/floret/v7/runtime.AppendHostWorkOutputInput) (github.com/floegence/floret/v7/runtime.ToolOutputRetention, error); ReadHostWorkOutputChunks(context.Context, github.com/floegence/floret/v7/runtime.HostWorkOutputChunksInput) (github.com/floegence/floret/v7/runtime.HostWorkOutputChunkPage, error); ReadToolOutput(context.Context, github.com/floegence/floret/v7/runtime.ToolOutputReadInput) (github.com/floegence/floret/v7/runtime.ToolOutputPage, error); SearchToolOutput(context.Context, github.com/floegence/floret/v7/runtime.ToolOutputSearchInput) (github.com/floegence/floret/v7/runtime.ToolOutputSearchResult, error)}
 type ThreadParentEventService interface interface{ListParentEvents(context.Context, github.com/floegence/floret/v7/runtime.ListParentEventsInput) (github.com/floegence/floret/v7/runtime.ParentEventPage, error); ReadParentEvents(context.Context, github.com/floegence/floret/v7/runtime.ReadParentEventsInput) (github.com/floegence/floret/v7/runtime.ParentEventPage, error); ReportToParent(context.Context, github.com/floegence/floret/v7/runtime.ReportToParentInput) (github.com/floegence/floret/v7/runtime.ParentEventReceipt, error)}
+type ThreadPause struct
+method *ThreadPause.Resume func() bool
+type ThreadPauseController interface interface{Pause(context.Context, github.com/floegence/floret/v7/runtime.ThreadExecutionTarget) (*github.com/floegence/floret/v7/runtime.ThreadPause, error)}
 type ThreadPhase string
 const ThreadPhaseIdle github.com/floegence/floret/v7/runtime.ThreadPhase = "idle"
 const ThreadPhaseTurn github.com/floegence/floret/v7/runtime.ThreadPhase = "turn"
@@ -2122,6 +2125,8 @@ field ThreadReadingObservation.Execution *github.com/floegence/floret/v7/runtime
 type ThreadReadingObserver interface interface{ObserveReading(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingObservation, *github.com/floegence/floret/v7/runtime.ThreadUpdateSubscription, error)}
 type ThreadReadingOpener interface interface{OpenThread(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/identity.ThreadID, int) (github.com/floegence/floret/v7/runtime.ThreadReadingOpening, error)}
 type ThreadReadingOpening struct
+field ThreadReadingOpening.PauseCount int tag="json:\"pause_count,omitempty\""
+field ThreadReadingOpening.Pausing bool tag="json:\"pausing,omitempty\""
 field ThreadReadingOpening.TurnContent *github.com/floegence/floret/v7/runtime.ThreadReadingTurnContent tag="json:\"turn_content,omitempty\""
 field ThreadReadingOpening.Failure *github.com/floegence/floret/v7/runtime.ThreadTurnFailure tag="json:\"failure,omitempty\""
 field ThreadReadingOpening.Cancellation *github.com/floegence/floret/v7/runtime.ThreadCancellation tag="json:\"cancellation,omitempty\""
@@ -2287,6 +2292,8 @@ field ThreadRunProgress.Request *github.com/floegence/floret/v7/runtime.Provider
 field ThreadRunProgress.Retry *github.com/floegence/floret/v7/runtime.ProviderRetryProgress tag="json:\"retry,omitempty\""
 field ThreadRunProgress.Phase github.com/floegence/floret/v7/runtime.ThreadRunPhase tag="json:\"phase\""
 type ThreadRuntimeFacts struct
+field ThreadRuntimeFacts.PauseCount int tag="json:\"pause_count,omitempty\""
+field ThreadRuntimeFacts.Pausing bool tag="json:\"pausing,omitempty\""
 field ThreadRuntimeFacts.Activity github.com/floegence/floret/v7/runtime.ThreadActivity tag="json:\"activity\""
 field ThreadRuntimeFacts.Attention github.com/floegence/floret/v7/runtime.AttentionSummary tag="json:\"attention\""
 field ThreadRuntimeFacts.TurnKind github.com/floegence/floret/v7/runtime.TurnKind tag="json:\"turn_kind,omitempty\""
@@ -2340,6 +2347,8 @@ type ThreadSteeringReader interface interface{LookupSteer(context.Context, githu
 type ThreadSteeringStatus string
 type ThreadSubtreeStopper interface interface{StopSubtree(context.Context, github.com/floegence/floret/v7/runtime.StopSubtreeInput) (github.com/floegence/floret/v7/runtime.StopSubtreeResult, error); SubtreeExecutions(context.Context, github.com/floegence/floret/v7/identity.ThreadID) (github.com/floegence/floret/v7/runtime.StopSubtreeInput, error)}
 type ThreadSummary struct
+field ThreadSummary.PauseCount int tag="json:\"pause_count,omitempty\""
+field ThreadSummary.Pausing bool tag="json:\"pausing,omitempty\""
 field ThreadSummary.TurnKind github.com/floegence/floret/v7/runtime.TurnKind tag="json:\"turn_kind,omitempty\""
 field ThreadSummary.Cancellation *github.com/floegence/floret/v7/runtime.ThreadCancellation tag="json:\"cancellation,omitempty\""
 field ThreadSummary.ID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"id\""
@@ -2493,6 +2502,8 @@ field ThreadUsageSummary.Coverage github.com/floegence/floret/v7/observation.Usa
 field ThreadUsageSummary.Confirmed *github.com/floegence/floret/v7/runtime.ThreadReadingUsage
 field ThreadUsageSummary.Estimate *github.com/floegence/floret/v7/runtime.ThreadReadingUsage
 type ThreadView struct
+field ThreadView.PauseCount int tag="json:\"pause_count,omitempty\""
+field ThreadView.Pausing bool tag="json:\"pausing,omitempty\""
 field ThreadView.Context *github.com/floegence/floret/v7/runtime.ThreadContextSnapshot tag="json:\"context,omitempty\""
 field ThreadView.Goal *github.com/floegence/floret/v7/runtime.ThreadGoal tag="json:\"goal,omitempty\""
 field ThreadView.ParentEvents *github.com/floegence/floret/v7/runtime.ParentEventPage tag="json:\"parent_events,omitempty\""

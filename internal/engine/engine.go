@@ -1019,6 +1019,15 @@ steps:
 		if opts.AdmitGoalContext != nil {
 			message, goalErr := opts.AdmitGoalContext(ctx, activeHistory)
 			if errors.Is(goalErr, ErrGoalContinuationUnneeded) {
+				if opts.Steering != nil {
+					sealed, sealErr := opts.Steering.Finish(rootCtx, false)
+					if sealErr != nil {
+						return e.end(state, opts, step, Failed, output, withFailureOrigin(sealErr, FailureOriginStorage), metrics, started, RunDecision{})
+					}
+					if !sealed {
+						continue steps
+					}
+				}
 				return e.end(state, opts, step, Completed, output, nil, metrics, started, RunDecision{})
 			}
 			if goalErr != nil {
@@ -1252,7 +1261,7 @@ steps:
 				decision.CompletionReason = CompletionReasonNaturalStop
 				e.emitStepEnd(opts, step, providerLatency, 0, usage, 0, decision)
 				if opts.Steering != nil {
-					sealed, sealErr := opts.Steering.Finish(rootCtx)
+					sealed, sealErr := opts.Steering.Finish(rootCtx, false)
 					if sealErr != nil {
 						return e.end(state, opts, step, Failed, output, withFailureOrigin(sealErr, FailureOriginStorage), metrics, started, decision)
 					}
@@ -1504,7 +1513,7 @@ steps:
 				case ControlWaiting:
 					e.emitStepEnd(opts, step, providerLatency, 0, usage, len(controlCalls), decision)
 					if opts.Steering != nil {
-						sealed, sealErr := opts.Steering.Finish(rootCtx)
+						sealed, sealErr := opts.Steering.Finish(rootCtx, true)
 						if sealErr != nil {
 							return e.end(state, opts, step, Failed, output, withFailureOrigin(sealErr, FailureOriginStorage), metrics, started, decision)
 						}
@@ -1712,7 +1721,7 @@ steps:
 			if result.InputRequired != nil {
 				e.emitStepEnd(opts, step, providerLatency, toolLatency, usage, len(calls), decision)
 				if opts.Steering != nil {
-					sealed, sealErr := opts.Steering.Finish(rootCtx)
+					sealed, sealErr := opts.Steering.Finish(rootCtx, true)
 					if sealErr != nil {
 						return e.end(state, opts, step, Failed, output, withFailureOrigin(sealErr, FailureOriginStorage), metrics, started, decision)
 					}

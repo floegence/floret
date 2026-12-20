@@ -617,3 +617,156 @@ func TestSteerWithdrawsApprovalWithoutDispatch(t *testing.T) {
 		t.Fatalf("requests=%d", len(gateway.Requests()))
 	}
 }
+
+func TestPauseTurn(t *testing.T) {
+	for _, mode := range []string{"resume", "immediate", "stop", "steer"} {
+		t.Run(mode, func(t *testing.T) {
+			gateway := &steeringGateway{started: make(chan struct{}), interrupted: make(chan struct{})}
+			_, service := testThreadService(t, gateway)
+			created, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, err := service.Send(t.Context(), SendInput{ThreadID: created.ThreadID, RequestKey: "work", Input: UserInput{Text: "work"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			waitClosed(t, gateway.started, "not started")
+			target := ThreadExecutionTarget{created.ThreadID, v.TurnID, v.RunID}
+			controller := service.(ThreadPauseController)
+			first, err := controller.Pause(t.Context(), target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode != "immediate" {
+				waitClosed(t, gateway.interrupted, "provider still active")
+				second, err := controller.Pause(t.Context(), target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool { return v.PauseCount == 2 && !v.Pausing && v.RunProgress == nil })
+				if !second.Resume() || second.Resume() {
+					t.Fatal("duplicate release")
+				}
+				if mode == "steer" {
+					if _, err := service.(ThreadSteeringController).Steer(t.Context(), SteerInput{ThreadID: created.ThreadID, Input: UserInput{Text: "extra"}, RequestKey: "extra"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				summary, err := service.(ThreadSummaryReader).Summary(t.Context(), created.ThreadID)
+				if err != nil || summary.PauseCount != 1 || summary.Activity != ThreadActivityActive {
+					t.Fatalf("summary=%#v err=%v", summary, err)
+				}
+				gateway.mu.Lock()
+				n := len(gateway.requests)
+				gateway.mu.Unlock()
+				if n != 1 {
+					t.Fatal(n)
+				}
+			}
+			if mode == "stop" {
+				if _, err := service.Cancel(t.Context(), CancelInput{ThreadID: created.ThreadID, RequestKey: "stop", Mode: CancelModeGraceful}); err != nil {
+					t.Fatal(err)
+				}
+			} else if !first.Resume() {
+				t.Fatal("could not resume")
+			}
+			final := waitThreadView(t, service, created.ThreadID, func(x ThreadView) bool { return x.Activity == ThreadActivityIdle })
+			want := TurnOutcomeCompleted
+			count := 2
+			if mode == "stop" {
+				want = TurnOutcomeCancelled
+				count = 1
+			}
+			if final.PauseCount != 0 || final.TurnID != v.TurnID || final.RunID != v.RunID || final.LastOutcome == nil || *final.LastOutcome != want || first.Resume() {
+				t.Fatalf("final=%#v", final)
+			}
+			gateway.mu.Lock()
+			defer gateway.mu.Unlock()
+			if len(gateway.requests) != count {
+				t.Fatal(len(gateway.requests))
+			}
+		})
+	}
+}
+
+func TestPauseWithdrawsApprovalWithoutDispatch(t *testing.T) {
+	work := tools.Define[map[string]any](tools.Definition{Name: "write", Effects: []tools.Effect{tools.EffectWrite}, InputSchema: tools.StrictObject(nil, nil), Permission: tools.PermissionSpec{Mode: tools.PermissionAsk}}, nil, nil, func(context.Context, tools.Invocation[map[string]any]) (tools.Result, error) {
+		t.Error("withdrawn approval dispatched a tool")
+		return tools.Result{}, nil
+	})
+	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "steering", StateCompatibilityKey: "test:steering"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported},
+		florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "write", Name: "write", Args: `{}`}}}, {Type: provider.EventDone, Reason: "tool_calls"}}},
+		florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "done"}, {Type: provider.EventDone, Reason: "stop"}}})
+	agent, err := testAgent(gateway, WithAgentTools(work))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, service := testThreadServiceWithAgent(t, agent)
+	created, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := service.Send(t.Context(), SendInput{ThreadID: created.ThreadID, Input: UserInput{Text: "work"}, RequestKey: "start"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool { return v.Attention.ApprovalCount == 1 })
+	h, err := service.(ThreadPauseController).Pause(t.Context(), ThreadExecutionTarget{created.ThreadID, first.TurnID, first.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitThreadView(t, service, created.ThreadID, func(x ThreadView) bool { return x.PauseCount == 1 && !x.Pausing && x.Attention.ApprovalCount == 0 })
+	if len(gateway.Requests()) != 1 || !h.Resume() {
+		t.Fatal("unexpected continuation")
+	}
+	final := waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle })
+	if final.Failure != nil || final.TurnID != first.TurnID || final.RunID != first.RunID || final.Attention.ApprovalCount != 0 {
+		t.Fatalf("approval steering=%#v", final)
+	}
+	approved := true
+	if _, err := service.Respond(t.Context(), RespondInput{ThreadID: created.ThreadID, InteractionID: waiting.Interactions[0].ID, RequestKey: "late", Answers: []InteractionAnswer{{Approved: &approved}}}); !errors.Is(err, ErrRequestConflict) {
+		t.Fatalf("late approval=%v", err)
+	}
+	if len(gateway.Requests()) != 2 {
+		t.Fatalf("requests=%d", len(gateway.Requests()))
+	}
+}
+
+func TestPauseAcrossWaitingInput(t *testing.T) {
+	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "steering", StateCompatibilityKey: "test:steering"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported},
+		florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "ask", Name: "ask_user", Args: `{"reason_code":"missing_external_input","required_from_user":["q"],"evidence_refs":[],"questions":[{"id":"q","header":"Question","question":"Continue?","response_mode":"write","is_secret":false}]}`}}}, {Type: provider.EventDone, Reason: "tool_calls"}}},
+		florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "guided"}, {Type: provider.EventDone, Reason: "stop"}}})
+	_, service := testThreadService(t, gateway)
+	child, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := service.Send(t.Context(), SendInput{ThreadID: child.ThreadID, Input: UserInput{Text: "work"}, RequestKey: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := waitThreadView(t, service, child.ThreadID, func(v ThreadView) bool { return len(v.Interactions) > 0 })
+	// Wait for the waiting Engine to release its Run ownership.
+	actor := service.(*threadRuntimeService).runtime(child.ThreadID)
+	var done <-chan struct{}
+	_ = actor.apply(t.Context(), func() error { done = actor.state.executionDone; return nil })
+	waitClosed(t, done, "waiting execution did not stop")
+	hold, err := service.(ThreadPauseController).Pause(t.Context(), ThreadExecutionTarget{child.ThreadID, first.TurnID, first.RunID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = service.Respond(t.Context(), RespondInput{ThreadID: child.ThreadID, RequestKey: "answer", Answers: []InteractionAnswer{{InteractionID: waiting.Interactions[0].ID, Input: map[string]string{"q": "yes"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	waitThreadView(t, service, child.ThreadID, func(v ThreadView) bool {
+		return v.RunID != first.RunID && v.PauseCount == 1 && v.Attention.InputCount == 0
+	})
+	if len(gateway.Requests()) != 1 || !hold.Resume() {
+		t.Fatal("prematurely resumed")
+	}
+	final := waitThreadView(t, service, child.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle })
+	if final.TurnID != first.TurnID || len(gateway.Requests()) != 2 || final.Failure != nil {
+		t.Fatal(final)
+	}
+}

@@ -843,6 +843,19 @@ See [budget guards](../../internal/engine/context_budget.go) and
 
 Conditional queue removal uses `DeleteQueuedInput.ExpectedInputSHA256` to compare the complete pending input inside the runtime owner. Missing, started or changed input returns `ErrRequestConflict`; exact committed retries succeed after restart. This additive public API supports host take-back-to-draft flows without introducing another durable owner or changing schema 15.
 
+### Turn pauses
+
+The optional `runtime.ThreadPauseController` accepts an exact active
+`ThreadExecutionTarget`. Each successful Pause returns an independent, process-local
+handle. Release each handle once with Resume, or cancel the turn. The actor
+withdraws the current provider fragment and unclaimed dispatches, settles
+claimed effects, and waits outside its lock. A nonzero PauseCount keeps the
+turn active. Pausing indicates that settlement is still pending. Releasing the
+last hold allows the same turn to advance when all other interactions permit.
+A real user question still needs an answer. A hold survives that answer's Run
+change within the turn. Completion, Stop and shutdown retire holds. Hosts must
+bound unattended waits. No input is synthesized and no new turn is created.
+
 ### Immediate steering
 
 Reading pages expose `ThreadReadingMessage.Steering` inline. Settlement updates the revision of the original message row. A retry can accept steering before its first provider request. Only an applied instruction from that retry may extend its checkpoint as a new user input.

@@ -11,5 +11,5 @@ import (
 type SteeringControl struct {
 	CanContinue func(error) bool
 	Begin       func(context.Context, func() error) (context.Context, []session.Message, error)
-	Finish      func(context.Context) (bool, error)
+	Finish      func(ctx context.Context, waitingForInput bool) (bool, error)
 }

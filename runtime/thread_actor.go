@@ -65,6 +65,7 @@ type threadRuntimeData struct {
 	messageEditActive   bool
 	contextErr          error
 	steering            []string
+	pauses              turnPauses
 	fragmentCancel      context.CancelCauseFunc
 	executionSealed     bool
 	turnID              identity.TurnID
@@ -140,6 +141,9 @@ func (runtime *threadRuntimeState) beginRun(input beginThreadRunInput) (<-chan s
 	runtime.finishLiveTextSegment()
 	previousExecution := runtime.state.executionDone
 	runtime.state.autoPromotion = nil
+	if runtime.state.turnID != input.turnID {
+		runtime.clearPauses()
+	}
 	runtime.state.turnID = input.turnID
 	runtime.state.runID = input.runID
 	runtime.state.logicalRequestID = input.logicalRequestID
@@ -223,6 +227,11 @@ func (runtime *threadRuntimeState) applyLocked(ctx context.Context, mutate func(
 	runtime.updateReadingDrafts()
 	runtime.refreshSummaryPositions()
 	runtime.refreshAttention()
+	if runtime.state.view.Activity == ThreadActivityIdle || runtime.state.view.Cancellation != nil {
+		runtime.clearPauses()
+	} else if len(runtime.state.pauses.holders) > 0 {
+		runtime.state.view.RunProgress = nil
+	}
 	if runtime.service != nil {
 		if waitBefore != waitCondition(&runtime.state.view) {
 			runtime.service.notifyWaiters(identity.ThreadID(runtime.threadID), true, false)
@@ -356,6 +365,9 @@ func (runtime *threadRuntimeState) claimEffectDispatch() error {
 		return ErrThreadDeleted
 	}
 	if runtime.state.view.Cancellation != nil && runtime.state.view.Cancellation.TurnID == runtime.state.turnID {
+		return context.Canceled
+	}
+	if len(runtime.state.pauses.holders) > 0 || runtime.state.pauses.refresh {
 		return context.Canceled
 	}
 	if runtime.state.activeEffects == 0 {

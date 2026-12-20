@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.172.0
+
+- Add optional turn pause handles and expose live pause progress on thread reads
+  and updates. Keep approval withdrawal, input continuation, and cancellation
+  under the thread actor without creating messages or granting new execution.
+
 ## v7.171.0
 
 - Distinguish published and withdrawn drafts on reading-tail removals. Advance

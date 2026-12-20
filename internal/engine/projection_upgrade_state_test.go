@@ -39,7 +39,7 @@ func TestSteeringRetainsCommittedCanonicalStateOnlyForAnExtension(t *testing.T) 
 						history[0].Content = "changed"
 					}
 					return ctx, append(history, session.Message{Role: session.User, Content: "follow-up"}), err
-				}, Finish: func(context.Context) (bool, error) { return true, nil },
+				}, Finish: func(context.Context, bool) (bool, error) { return true, nil },
 			}
 			result := runner.Run(t.Context(), "original")
 			if result.Err != nil || len(model.Requests) != 1 {

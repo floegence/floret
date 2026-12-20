@@ -243,6 +243,8 @@ type HistoryPage struct {
 }
 
 type ThreadSummary struct {
+	PauseCount      int                 `json:"pause_count,omitempty"`
+	Pausing         bool                `json:"pausing,omitempty"`
 	TurnKind        TurnKind            `json:"turn_kind,omitempty"`
 	Cancellation    *ThreadCancellation `json:"cancellation,omitempty"`
 	ID              identity.ThreadID   `json:"id"`
@@ -497,6 +499,8 @@ type InteractionAnswer struct {
 // ThreadView is the complete, replaceable presentation for one thread. Its
 // version is process-local notification ordering, not a durable journal cursor.
 type ThreadView struct {
+	PauseCount int  `json:"pause_count,omitempty"`
+	Pausing    bool `json:"pausing,omitempty"`
 	// Context is the complete canonical context at this view version, including an empty snapshot.
 	Context *ThreadContextSnapshot `json:"context,omitempty"`
 	Goal    *ThreadGoal            `json:"goal,omitempty"`
@@ -1278,7 +1282,7 @@ func threadSummaryFromView(meta sessiontree.ThreadMeta, view ThreadView) ThreadS
 		TaskName: meta.TaskName, TaskDescription: meta.TaskDescription, HostProfileRef: meta.HostProfileRef, ForkMode: meta.ForkMode,
 		Title: meta.Title, TitleStatus: ThreadTitleStatus(meta.TitleStatus), TitleGeneration: meta.TitleGeneration, CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt,
 		Activity: view.Activity, Attention: view.Attention, LastOutcome: view.LastOutcome, TurnID: view.TurnID,
-		RunID: view.RunID, RunProgress: cloneThreadRunProgress(view.RunProgress),
+		RunID: view.RunID, PauseCount: view.PauseCount, Pausing: view.Pausing, RunProgress: cloneThreadRunProgress(view.RunProgress),
 		QueueCount: len(view.Queue), Failure: failure,
 	}
 	for index := len(view.Interactions) - 1; index >= 0; index-- {
@@ -3039,6 +3043,9 @@ func (service *threadRuntimeService) finishSend(actor *threadRuntimeState, turnI
 			actor.markComponents(threadPreviewsChanged)
 			outcome := TurnOutcomeCompleted
 			if completed.Status == TurnStatusWaiting {
+				actor.state.pauses.refresh = false
+				actor.state.view.Pausing = false
+				actor.state.fragmentCancel = nil
 				actor.state.executionSealed = false
 				actor.state.view.Activity = ThreadActivityActive
 				actor.state.view.LastOutcome = nil

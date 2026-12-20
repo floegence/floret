@@ -15,6 +15,8 @@ type ThreadReadingOpener interface {
 }
 
 type ThreadReadingOpening struct {
+	PauseCount          int                                                  `json:"pause_count,omitempty"`
+	Pausing             bool                                                 `json:"pausing,omitempty"`
 	TurnContent         *ThreadReadingTurnContent                            `json:"turn_content,omitempty"`
 	Failure             *ThreadTurnFailure                                   `json:"failure,omitempty"`
 	Cancellation        *ThreadCancellation                                  `json:"cancellation,omitempty"`
@@ -120,7 +122,7 @@ func (service *threadRuntimeService) openReading(ctx context.Context, scope thre
 		Title: meta.Title, TitleStatus: ThreadTitleStatus(meta.TitleStatus), TitleGeneration: meta.TitleGeneration,
 		CreatedAt: meta.CreatedAt, UpdatedAt: meta.UpdatedAt, Preview: current.Summary,
 		Activity: summary.Activity, LastOutcome: summary.LastOutcome, Cancelling: summary.Cancellation != nil, FailureCode: ThreadTurnFailureCode(header.Lifecycle.FailureCode),
-		Cancellation: summary.Cancellation, Failure: summary.Failure, RunProgress: summary.RunProgress,
+		PauseCount: summary.PauseCount, Pausing: summary.Pausing, Cancellation: summary.Cancellation, Failure: summary.Failure, RunProgress: summary.RunProgress,
 		Queued: current.QueuedCount, Restored: current.RestoredCount, Pending: current.PendingCount,
 		Attention:           AttentionSummary{ApprovalCount: current.Approvals, InputCount: current.PendingCount - current.Approvals},
 		Goal:                (*ThreadReadingGoal)(header.Goal),
