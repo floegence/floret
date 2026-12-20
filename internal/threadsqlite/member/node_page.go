@@ -155,12 +155,12 @@ func (journal *Journal) PageSources(nodes []ReadingNode) (map[int64]EntryEvent, 
 	return entries, nil
 }
 
-func (journal *Journal) LastVisibleSibling(parent NodeKey, receipts bool) (key NodeKey, err error) {
+func (journal *Journal) LastToolPreviewBoundary(parent NodeKey, receipts bool) (key NodeKey, err error) {
 	parentID, err := parent.parentKey()
 	if err != nil {
 		return key, err
 	}
-	where := ` WHERE ` + journal.nodeScope() + ` AND page_parent=? AND fold_flags=0`
+	where := ` WHERE ` + journal.nodeScope() + ` AND page_parent=? AND fold_flags=0 AND (node_kind!='compaction' OR status IS NOT 'noop')`
 	index := "read_visible_siblings"
 	if !receipts {
 		where += ` AND node_kind!='receipt'`

@@ -245,6 +245,64 @@ func TestPublishedSequenceUsesCommittedCallStatus(t *testing.T) {
 	check("tool:turn:first/success")
 }
 
+func TestReadingSequencePreviewSurvivesNoopCompaction(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	appendEntry := func(entry Entry) {
+		t.Helper()
+		entry.ThreadID, entry.TurnID, entry.RunID = "thread", "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendEntry(Entry{Type: EntryTurnMarker, TurnStatus: TurnStarted})
+	for _, id := range []string{"first", "second"} {
+		appendEntry(Entry{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: id, ToolName: "terminal_read"}})
+		appendEntry(Entry{Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolCallID: id, ToolName: "terminal_read", ToolResult: &session.ToolResultView{Status: "success"}}})
+	}
+	read := func(limit int, wantPreview bool) []ReadingPageNode {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: member.NodeKey{Kind: "process", ID: "turn"}, Limit: limit}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) == 0 || page.Nodes[0].Kind != "sequence" || page.Nodes[0].ToolCount != 2 {
+			t.Fatalf("sequence: %+v (%v)", page.Nodes, err)
+		}
+		previews := page.Nodes[0].SequencePreviews
+		if wantPreview {
+			if len(previews) != 1 || previews[0].Member.ID != "tool:turn:second" || previews[0].Member.Status != "success" {
+				t.Fatalf("expected latest completed tool, got %+v", previews)
+			}
+		} else if len(previews) != 0 {
+			t.Fatalf("stale preview: %+v", previews)
+		}
+		return page.Nodes
+	}
+	compact := func(operation, phase, status string) {
+		t.Helper()
+		entry, err := NewThreadContextCompactionEntry(ThreadContextCompaction{ThreadID: "thread", TurnID: "turn", RunID: "run", Phase: phase, Status: status, RequestID: operation, OperationID: operation, Trigger: "pre_request"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		appendEntry(entry)
+	}
+	read(1, true)
+	compact("auto", "noop", "noop")
+	compact("next", "noop", "noop")
+	nodes := read(10, true)
+	if len(nodes) != 3 || nodes[1].Compaction == nil || nodes[1].Compaction.Status != "noop" || nodes[2].ID != "next" {
+		t.Fatalf("missing compaction facts: %+v", nodes)
+	}
+	read(1, true)
+	compact("active", "start", "running")
+	read(1, false)
+	compact("active", "noop", "noop")
+	read(1, true)
+	appendEntry(Entry{Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "Progress", ContentSourceID: "progress"}})
+	read(1, false)
+}
+
 func TestReadingGoalResolvesItsInvocationOutsideThePage(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()

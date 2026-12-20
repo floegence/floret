@@ -9,7 +9,7 @@ timestamp: 2026-08-18T00:00:00Z
 
 # Storage
 
-On process pages, the authorized read transaction determines `ThreadReadingNode.SequencePreviews` membership, order and status. Resident timing can refine timestamps for the same occurrence but cannot remove a settled heading. The trailing active sequence can show its latest completion between calls. `SequencePreview` exposes the newest heading. Edit headings include the first display name, recorded totals and first available hunk line. Historical folded sequences read their stored counts. Tool details remain demand-driven.
+On process pages, the authorized read transaction determines `ThreadReadingNode.SequencePreviews` membership, order and status. Resident timing can refine timestamps for the same occurrence but cannot remove a settled heading. The trailing active sequence can show its latest completion between calls. No-op compactions remain on the page but do not displace this preview. A running compaction or subsequent prose still supersedes it. `SequencePreview` exposes the newest heading. Edit headings include the first display name, recorded totals and first available hunk line. Historical folded sequences read their stored counts. Tool details remain demand-driven.
 
 `storage.Source` is an opaque runtime storage configuration.
 Ordinary hosts cannot transact through it or use it as a lifecycle query path.

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.172.1
+
+- Keep the latest completed tool heading available across no-op compactions
+  in an active reading sequence without hiding the compaction records.
+
 ## v7.172.0
 
 - Add optional turn pause handles and expose live pause progress on thread reads

@@ -49,7 +49,7 @@ func attachReadingToolPreviews(ctx context.Context, tx spi.ReadTx, meta ThreadMe
 			continue
 		}
 		if !running {
-			last, err := journal.LastVisibleSibling(input.Parent, receipts)
+			last, err := journal.LastToolPreviewBoundary(input.Parent, receipts)
 			if err != nil {
 				return err
 			}
