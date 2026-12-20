@@ -109,7 +109,7 @@ func (path *ExecutionPath) readCompleteMemberHistory(journal *member.Journal, mo
 		if err != nil {
 			return err
 		}
-		entries = append(entries, entry)
+		entries = append(entries, contextSource(entry))
 	}
 	path.Sources = len(entries)
 	projection, err := BuildProviderContext(entries)

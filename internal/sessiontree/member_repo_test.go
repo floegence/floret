@@ -121,6 +121,50 @@ func TestMemberExecutionInventoryFollowsPublishedOwnership(t *testing.T) {
 	page("", 1, []identity.ThreadID{"bravo"}, false)
 }
 
+func TestMemberCompactionKeepsToolExchangeWithoutRetainingPresentation(t *testing.T) {
+	repo, _ := newTestMemberRepo(t)
+	ctx := t.Context()
+	const thread = "compaction-path"
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: thread}); err != nil {
+		t.Fatal(err)
+	}
+	output := strings.Repeat("retained result ", 512)
+	for _, entry := range []Entry{
+		{Type: EntryUserMessage, Message: session.Message{Role: session.User, Content: "inspect"}},
+		{Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolName: "inspect", ToolCallID: "lookup", ToolArgs: "{}"}},
+		{Type: EntryToolResult, Message: session.Message{Role: session.Tool, ToolName: "inspect", ToolCallID: "lookup", Content: output,
+			Activity: &tools.ActivityPresentation{Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{
+				Rows: []tools.StructuredActivityRow{{Content: strings.Repeat("render only", 2000), Format: tools.StructuredActivityRowFormatCode}},
+			}},
+		}},
+	} {
+		entry.ThreadID, entry.TurnID, entry.RunID = thread, "turn", "run"
+		if _, err := repo.Append(ctx, entry, AppendOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path, err := CompactionPath(ctx, repo, thread, "")
+	if err != nil || len(path) != 3 || path[2].Raw != "" || path[2].Message.Activity != nil {
+		t.Fatalf("compaction retained presentation or failed: %v", err)
+	}
+	complete, err := repo.Path(ctx, thread, path[2].ID)
+	if err != nil || len(complete) != 3 || complete[2].Message.Activity == nil || ValidateEntryIntegrity(complete[2]) != nil {
+		t.Fatalf("journal lost the original presentation: %v", err)
+	}
+	want, err := BuildContextChecked(complete, ContextOptions{})
+	if err != nil || len(want) != 3 || want[2].Content != output {
+		t.Fatalf("invalid complete context: %v", err)
+	}
+	got, err := BuildContextChecked(path, ContextOptions{})
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("compaction changed tool history: %v", err)
+	}
+	execution, err := repo.ReadExecutionPath(ctx, thread)
+	if err != nil || !reflect.DeepEqual(execution.Messages, want) {
+		t.Fatalf("execution changed tool history: %v", err)
+	}
+}
+
 func TestMemberExecutionPathMatchesCanonicalHistory(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()

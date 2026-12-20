@@ -64,19 +64,20 @@ func modelContextSourceRefs(path []Entry) ([]contextSourceRef, error) {
 	if err != nil {
 		return nil, err
 	}
-	byID := make(map[string]Entry, len(path))
-	for _, entry := range path {
-		byID[entry.ID] = entry
+	byID := make(map[string]int, len(path))
+	for index := range path {
+		byID[path[index].ID] = index
 	}
 	var refs []contextSourceRef
 	for _, message := range history {
 		if message.ModelContextSnapshot == nil {
 			continue
 		}
-		entry, found := byID[message.EntryID]
+		index, found := byID[message.EntryID]
 		if !found {
 			return nil, ErrAuthorityCorrupt
 		}
+		entry := &path[index]
 		refs = append(refs, contextSourceRef{ID: entry.ID, Hash: entry.RawHash, Depth: entry.PathDepth})
 		if len(refs) > 2 {
 			refs = refs[len(refs)-2:]

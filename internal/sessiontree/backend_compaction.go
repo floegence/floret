@@ -5,6 +5,15 @@ import (
 	"errors"
 )
 
+// CompactionPath is validated in full but only usable as input to
+// BuildProviderContext. Journal-only tool presentation is not retained.
+func CompactionPath(ctx context.Context, repo JournalRepo, thread, leaf string) ([]Entry, error) {
+	if backend, ok := repo.(*BackendRepo); ok {
+		return backend.readPath(ctx, thread, leaf, true)
+	}
+	return repo.Path(ctx, thread, leaf)
+}
+
 func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req ContextCompactionCommit) (ContextCompactionCommitResult, error) {
 	if err := validateContextCompactionCommit(req); err != nil {
 		return ContextCompactionCommitResult{}, err
@@ -25,7 +34,7 @@ func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req Contex
 		}
 		// Compaction explicitly consumes the complete eligible canonical history.
 		// Ordinary turn writes do not use this full-context operation.
-		path, err := canonicalCompletePath(ctx, mutation.tx, threadID, mutation.meta.LeafID)
+		path, err := readCanonicalPath(ctx, mutation.tx, threadID, mutation.meta.LeafID, true)
 		if err != nil {
 			return err
 		}
@@ -52,9 +61,28 @@ func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req Contex
 			}
 			result.Facts = append(result.Facts, finished.Terminal)
 		}
-		path, err = canonicalCompletePath(ctx, mutation.tx, threadID, mutation.meta.LeafID)
+		// Appends cannot change the validated prefix in this transaction.
+		// Read back every appended fact and verify the link across the cut.
+		if len(path) == 0 {
+			return ErrAuthorityCorrupt
+		}
+		err = visitCanonicalPathMetadataAfter(ctx, mutation.tx, threadID, mutation.meta.LeafID, path[len(path)-1].PathDepth, func(entry Entry) error {
+			last := path[len(path)-1]
+			if entry.ParentID != last.ID || entry.PathDepth != last.PathDepth+1 {
+				return ErrAuthorityCorrupt
+			}
+			complete, err := completeLocatedEntry(ctx, mutation.tx, entry)
+			if err != nil {
+				return err
+			}
+			path = append(path, complete)
+			return nil
+		})
 		if err != nil {
 			return err
+		}
+		if path[len(path)-1].ID != mutation.meta.LeafID {
+			return ErrAuthorityCorrupt
 		}
 		result.Messages, err = BuildContextChecked(path, ContextOptions{})
 		return err

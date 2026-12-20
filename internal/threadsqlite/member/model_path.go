@@ -55,7 +55,7 @@ func (journal *Journal) VisitModelPath(leaf string, visit func(EntryEvent) error
 	if err != nil {
 		return err
 	}
-	return journal.visitModelNumbers(numbers, visit)
+	return journal.visitEntryNumbers(numbers, visit)
 }
 
 // VisitModelPathFromLatestCompaction starts at the latest compaction on the
@@ -69,7 +69,7 @@ func (journal *Journal) VisitModelPathFromLatestCompaction(leaf string, visit fu
 	if err != nil {
 		return false, err
 	}
-	return checkpoint, journal.visitModelNumbers(numbers, visit)
+	return checkpoint, journal.visitEntryNumbers(numbers, visit)
 }
 
 // VisitModelPathRange visits model inputs and retained save-point anchors from
@@ -131,7 +131,7 @@ func (journal *Journal) VisitModelPathRange(leaf, first string, visit func(Entry
 		return ErrContentIntegrity
 	}
 	slices.Reverse(numbers)
-	return journal.visitModelNumbers(numbers, visit)
+	return journal.visitEntryNumbers(numbers, visit)
 }
 
 func (journal *Journal) LatestPathEntryOfKind(leaf, kind string) (EntryEvent, bool, error) {
@@ -240,7 +240,7 @@ func (journal *Journal) modelPathNumbers(leaf, stopKind string) ([]int64, bool, 
 	return numbers, checkpoint, nil
 }
 
-func (journal *Journal) visitModelNumbers(numbers []int64, visit func(EntryEvent) error) error {
+func (journal *Journal) visitEntryNumbers(numbers []int64, visit func(EntryEvent) error) error {
 	if len(numbers) == 0 {
 		return nil
 	}
@@ -297,25 +297,34 @@ func (journal *Journal) VisitPathAfter(leaf string, after int64, visit func(Entr
 	defer rows.Close()
 	var lastID string
 	depth := after
-	for rows.Next() {
-		var number int64
-		if err := rows.Scan(&number); err != nil {
-			return err
-		}
-		entry, err := journal.EntryNumber(number)
-		if err != nil {
-			return err
-		}
+	// Read payloads in bounded pages, checking every parent and depth as
+	// before. A separate SQL statement per entry dominates long paths.
+	accept := func(entry EntryEvent) error {
 		depth++
-		if entry.Depth != depth || (lastID != "" && entry.ParentID != lastID) || (depth == 1 && entry.ParentID != "") {
+		if entry.Depth != depth || lastID != "" && entry.ParentID != lastID || depth == 1 && entry.ParentID != "" {
 			return ErrContentIntegrity
 		}
-		if err := visit(entry); err != nil {
+		lastID = entry.ID
+		return visit(entry)
+	}
+	var batch [128]int64
+	n := 0
+	for rows.Next() {
+		if err := rows.Scan(&batch[n]); err != nil {
 			return err
 		}
-		lastID = entry.ID
+		n++
+		if n == len(batch) {
+			if err := journal.visitEntryNumbers(batch[:], accept); err != nil {
+				return err
+			}
+			n = 0
+		}
 	}
 	if err := rows.Err(); err != nil {
+		return err
+	}
+	if err := journal.visitEntryNumbers(batch[:n], accept); err != nil {
 		return err
 	}
 	if depth != count || lastID != leaf {

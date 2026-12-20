@@ -502,8 +502,20 @@ func completeLocatedEntry(ctx context.Context, tx spi.ReadTx, entry Entry) (Entr
 }
 
 func (repo *BackendRepo) Path(ctx context.Context, threadID, leafID string) ([]Entry, error) {
+	return repo.readPath(ctx, threadID, leafID, false)
+}
+
+func (repo *BackendRepo) readPath(ctx context.Context, threadID, leafID string, forContext bool) ([]Entry, error) {
 	var result []Entry
 	err := repo.canonicalThreadView(ctx, threadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if member.From(tx) != nil {
+			if leafID == "" {
+				leafID = meta.LeafID
+			}
+			var err error
+			result, err = readCanonicalPath(ctx, tx, threadID, leafID, forContext)
+			return err
+		}
 		_, err := visitCanonicalPage(ctx, tx, meta, leafID, "", int(^uint(0)>>1), func(entry Entry) error {
 			complete, err := completeLocatedEntry(ctx, tx, entry)
 			if err == nil {

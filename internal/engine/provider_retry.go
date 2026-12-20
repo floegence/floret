@@ -25,12 +25,13 @@ type providerAttemptResult struct {
 	overflow bool
 }
 
-func (e *Engine) assignProviderAttempt(request *provider.Request) error {
+// Preparation can be discarded by pre-request compaction. Only a physical
+// send consumes the epoch advertised to the provider and live observers.
+func (e *Engine) prepareProviderAttempt(request *provider.Request) error {
 	if e.attemptEpoch == math.MaxInt {
 		return withFailureOrigin(errors.New("provider attempt epoch exhausted"), FailureOriginContract)
 	}
-	e.attemptEpoch++
-	request.AttemptEpoch = e.attemptEpoch
+	request.AttemptEpoch = e.attemptEpoch + 1
 	request.AttemptID = fmt.Sprintf("%s:attempt:%d", request.LogicalRequestID, request.AttemptEpoch)
 	return nil
 }
@@ -67,7 +68,7 @@ func (e *Engine) sendProviderRequestWithRetry(ctx context.Context, opts Options,
 			// Source intervals are transient canonical projection metadata and
 			// intentionally absent from the serialized request envelope.
 			next.Messages = session.CloneMessages(frozenMessages)
-			if err := e.assignProviderAttempt(&next); err != nil {
+			if err := e.prepareProviderAttempt(&next); err != nil {
 				return providerAttemptResult{request: current}, err
 			}
 			next.Attempt = initial.Attempt + n

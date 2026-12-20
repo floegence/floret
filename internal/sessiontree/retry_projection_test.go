@@ -20,6 +20,22 @@ func resumeRetryPath() []Entry {
 	}
 }
 
+func TestRetryProjectionBorrowsOnlyAnUnchangedPath(t *testing.T) {
+	path := resumeRetryPath()
+	prefix, err := retryProjectedContextPath(path[:5])
+	if err != nil || len(prefix) != 5 || &prefix[0] != &path[0] {
+		t.Fatalf("forward projection length=%d, err=%v", len(prefix), err)
+	}
+	projected, err := retryProjectedContextPath(path)
+	if err != nil || len(projected) == 0 || &projected[0] == &path[0] || !reflect.DeepEqual(path, resumeRetryPath()) {
+		t.Fatalf("retry must isolate selection from input, err=%v", err)
+	}
+	path[1].ID = path[0].ID
+	if _, err := retryProjectedContextPath(path[:5]); !errors.Is(err, ErrAuthorityCorrupt) {
+		t.Fatalf("duplicate id escaped validation: %v", err)
+	}
+}
+
 func TestResumeRetryKeepsOnlyExplicitInstructions(t *testing.T) {
 	for _, source := range []string{"resume", "save"} {
 		path := resumeRetryPath()

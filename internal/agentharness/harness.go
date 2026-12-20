@@ -1878,7 +1878,7 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	if err != nil {
 		return compaction.Result{}, nil, engine.WithFailureOrigin(err, engine.FailureOriginStorage)
 	}
-	path, err := m.thread.harness.options.Repo.Path(ctx, m.thread.id, meta.LeafID)
+	path, err := sessiontree.CompactionPath(ctx, m.thread.harness.options.Repo, m.thread.id, meta.LeafID)
 	if err != nil {
 		return compaction.Result{}, nil, engine.WithFailureOrigin(err, engine.FailureOriginStorage)
 	}

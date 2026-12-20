@@ -17,6 +17,8 @@ import (
 	"github.com/floegence/floret/v7/internal/sessiontree"
 	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage"
+	"github.com/floegence/floret/v7/threadquery"
+	"github.com/floegence/floret/v7/tools"
 )
 
 func TestIndependentThreadCompactionEmptyHistoryNeverCallsProvider(t *testing.T) {
@@ -509,5 +511,174 @@ func TestIndependentThreadCompactionSmallHistoryPreservesUsageAndContinuation(t 
 	}
 	if !reflect.DeepEqual(beforeState.State, afterState.State) || !reflect.DeepEqual(beforeContext.ContextUsage, afterContext.ContextUsage) {
 		t.Fatal("noop changed continuation or measured usage")
+	}
+}
+
+type editedCompactionGateway struct {
+	*florettest.ScriptedGateway
+	finish    <-chan struct{}
+	toolFirst bool
+}
+
+func (g editedCompactionGateway) Prepare(ctx context.Context, req provider.Request) (provider.PreparedRequest, error) {
+	var history, edited, result bool
+	for _, m := range req.Messages {
+		history = history || strings.Contains(m.Text, "Earlier work. Earlier work.")
+		edited = edited || strings.Contains(m.Text, "Inspect after edit.")
+		result = result || m.ToolResult != nil && m.ToolResult.ToolName == "inspect"
+	}
+	tokens := int64(1000)
+	if history && edited && len(req.Tools) > 0 {
+		tokens = 300000
+	}
+	prepared, err := (&outputBudgetGateway{ScriptedGateway: g.ScriptedGateway, tokens: tokens}).Prepare(ctx, req)
+	if err == nil && edited && (!g.toolFirst || result) && len(req.Tools) > 0 {
+		return heldCompletion{prepared, g.finish}, nil
+	}
+	return prepared, err
+}
+
+type heldCompletion struct {
+	provider.PreparedRequest
+	finish <-chan struct{}
+}
+
+func (p heldCompletion) Stream(ctx context.Context) (<-chan provider.Event, error) {
+	stream, err := p.PreparedRequest.Stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(chan provider.Event)
+	go func() {
+		defer close(out)
+		for ev := range stream {
+			if ev.Type == provider.EventDone {
+				select {
+				case <-ctx.Done():
+					return
+				case <-p.finish:
+				}
+			}
+			select {
+			case out <- ev:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return out, nil
+}
+
+func TestEditedThreadStreamsAfterAutomaticCompaction(t *testing.T) {
+	t.Run("tool-first", func(t *testing.T) { checkEditedCompaction(t, true) })
+	t.Run("text-first", func(t *testing.T) { checkEditedCompaction(t, false) })
+}
+
+func checkEditedCompaction(t *testing.T, toolFirst bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	require := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	finish := make(chan struct{})
+	const reply = "Live after compaction."
+	steps := []florettest.Step{
+		compactionTestStep("History acknowledged."), compactionTestStep("Original answer."),
+		compactionTestStep("Earlier work is complete."),
+	}
+	if toolFirst {
+		steps = append(steps, florettest.Step{Events: []provider.Event{
+			{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "first-tool", Name: "inspect", Args: "{}"}}},
+			{Type: provider.EventDone, Reason: "tool_calls"},
+		}})
+	}
+	steps = append(steps, compactionTestStep(reply))
+	g := editedCompactionGateway{
+		ScriptedGateway: florettest.NewScriptedGateway(
+			provider.Identity{Provider: "test", Model: "compact", StateCompatibilityKey: "test:compact"},
+			provider.Capabilities{Reasoning: provider.ReasoningUnsupported}, steps...),
+		finish: finish, toolFirst: toolFirst,
+	}
+	inspect := tools.Define[map[string]any](tools.Definition{
+		Name: "inspect", InputSchema: tools.StrictObject(map[string]any{}, []string{}), ReadOnly: true,
+		Permission: tools.PermissionSpec{Mode: tools.PermissionAllow},
+	}, nil, nil, func(context.Context, tools.Invocation[map[string]any]) (tools.Result, error) {
+		return tools.Result{Text: "ok"}, nil
+	})
+	agent := compactionTestAgent(t, g, WithAgentTools(inspect), WithAgentEffectAuthorization(EffectAuthorizationGateFunc(func(ctx context.Context, req EffectAuthorizationRequest, effect AuthorizedEffect) (EffectDispatchResult, error) {
+		return effect(ctx, EffectAuthorizationProof{
+			EffectAttemptID: req.EffectAttemptID, RequestFingerprint: req.RequestFingerprint,
+			ThreadID: req.ThreadID, TurnID: req.TurnID, RunID: req.RunID, ToolCallID: req.ToolCallID,
+			PolicyRevision: "test", AuditReference: "test", AuditHash: "test", AuthorizedAt: time.Now().UTC(),
+		})
+	})))
+	host, err := Open(ctx, Options{Storage: storage.ThreadSQLite(filepath.Join(t.TempDir(), "threads.sqlite"))})
+	require(err)
+	defer host.Shutdown(context.Background())
+	public, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+	require(err)
+	service := public.(*threadRuntimeService)
+	defer func() {
+		if finish != nil {
+			close(finish)
+		}
+	}()
+	created, err := service.Create(ctx, CreateThreadInput{RequestKey: "create"})
+	require(err)
+	id := created.ThreadID
+	for i, text := range []string{strings.Repeat("Earlier work. ", 2800), "Original question."} {
+		turn, err := service.Send(ctx, SendInput{ThreadID: id, Input: UserInput{Text: text}, RequestKey: RequestKey(fmt.Sprintf("seed-%d", i))})
+		require(err)
+		waitThreadView(t, service, id, func(v ThreadView) bool {
+			return v.TurnID == turn.TurnID && v.Activity == ThreadActivityIdle && v.LastOutcome != nil
+		})
+	}
+	target, err := service.LatestEditableMessage(ctx, id)
+	require(err)
+	_, err = service.EditLastUserMessage(ctx, EditLastUserMessageInput{ThreadID: id, ItemID: target.ItemID, ExpectedInput: target.Input, Input: UserInput{Text: "Inspect after edit."}, RequestKey: "edit"})
+	require(err)
+	require(g.WaitForRequests(ctx, len(steps)))
+
+	requests := g.Requests()
+	if len(requests[2].Tools) != 0 || requests[3].AttemptEpoch != 1 || toolFirst && requests[4].AttemptEpoch != 2 {
+		t.Fatalf("summary tools=%d, first and last physical attempt epochs=%d,%d", len(requests[2].Tools), requests[3].AttemptEpoch, requests[len(requests)-1].AttemptEpoch)
+	}
+	scope := threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{id}}
+	opening, stream, err := service.ObserveReading(ctx, scope, id, 12)
+	require(err)
+	defer stream.Close()
+	var draft string
+	for _, item := range opening.Drafts {
+		if item.Text == reply {
+			draft = item.ID
+		}
+	}
+	for draft == "" {
+		update, err := stream.Next(ctx)
+		require(err)
+		for _, change := range update.Items {
+			if item := change.Item; item != nil && item.Text == reply {
+				draft = item.ID
+			}
+		}
+	}
+	// Promoting a sparse observation to a full view must not reset live progress.
+	active, err := service.View(ctx, id)
+	require(err)
+	last := active.Items[len(active.Items)-1]
+	if !last.Live || last.ID != draft || last.Text != reply || active.RunProgress == nil || active.RunProgress.Phase != ThreadRunPhaseStreaming {
+		t.Fatalf("draft lost at promotion: last=%s live=%t progress=%+v", last.Kind, last.Live, active.RunProgress)
+	}
+	close(finish)
+	finish = nil
+	settled := waitThreadView(t, service, id, func(v ThreadView) bool {
+		return v.Activity == ThreadActivityIdle && v.LastOutcome != nil && *v.LastOutcome == TurnOutcomeCompleted
+	})
+	answer := settled.Items[len(settled.Items)-1]
+	if answer.Live || answer.Text != reply || answer.ID != draft {
+		t.Fatalf("unexpected settled answer id=%s live=%t text=%q draft=%s", answer.ID, answer.Live, answer.Text, draft)
 	}
 }

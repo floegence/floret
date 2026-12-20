@@ -2123,6 +2123,20 @@ func (service *threadRuntimeService) hydrateThreadView(ctx context.Context, thre
 		if canonical.Activity == ThreadActivityActive && !threadRuntimeViewNeedsAttention(canonical.ThreadView) {
 			canonical.RunProgress = &ThreadRunProgress{Phase: ThreadRunPhasePreparing}
 		}
+		// A full read can promote an active window after an edit or tool commit.
+		// The journal does not contain the current attempt's live suffix yet.
+		current := actor.state.view
+		if actor.sourceWindow != nil && canonical.Activity == ThreadActivityActive && current.Activity == ThreadActivityActive &&
+			canonical.TurnID == current.TurnID && canonical.RunID == current.RunID {
+			items, ok := reconcileCanonicalThreadItems(current.Items, canonical.Items, false, actor.state.attemptDraftIDs, true)
+			if !ok {
+				return fmt.Errorf("%w: active window conflicts with canonical view", errCanonicalRefreshDiscarded)
+			}
+			canonical.Items = items
+			if current.RunProgress != nil && !threadRuntimeViewNeedsAttention(canonical.ThreadView) {
+				canonical.RunProgress = current.RunProgress
+			}
+		}
 		actor.state.view = canonical.ThreadView
 		actor.interactionIndex = nil
 		actor.interactionTurnFirst = nil
@@ -3575,7 +3589,8 @@ func reconcileCanonicalThreadItems(current, canonical []ThreadItem, terminal boo
 		return cloneThreadItems(canonical), true
 	}
 	byID := make(map[string]int, len(canonical))
-	result := cloneThreadItems(canonical)
+	// Reconcile value fields in a shallow slice, then isolate nested data once.
+	result := slices.Clone(canonical)
 	for index, item := range canonical {
 		if item.ID == "" || item.Ordinal != uint64(index+1) {
 			return nil, false

@@ -2277,7 +2277,10 @@ func retryProjectedContextPath(path []Entry) ([]Entry, error) {
 	if len(path) == 0 {
 		return nil, nil
 	}
-	projected := make([]Entry, 0, len(path))
+	// Forward-only paths need validation but no second array of entries.
+	// Isolate the prefix before the first destructive retry selection.
+	projected := path[:0]
+	copied := false
 	type contextPosition struct {
 		pathIndex       int
 		projectedLength int
@@ -2303,6 +2306,12 @@ func retryProjectedContextPath(path []Entry) ([]Entry, error) {
 				if source.projectedLength <= 0 || source.projectedLength > len(projected) || projected[source.projectedLength-1].ID != retrySource.EntryID {
 					return nil, ErrAuthorityCorrupt
 				}
+				if !copied {
+					isolated := make([]Entry, len(projected), len(path))
+					copy(isolated, projected)
+					projected = isolated
+					copied = true
+				}
 				projected, err = selectRetryHistory(projected, source.projectedLength, retrySource.TurnID)
 				if err != nil {
 					return nil, err
@@ -2314,7 +2323,11 @@ func retryProjectedContextPath(path []Entry) ([]Entry, error) {
 				}
 			}
 		}
-		projected = append(projected, entry)
+		if copied {
+			projected = append(projected, entry)
+		} else {
+			projected = path[:index+1]
+		}
 		positions[entry.ID] = contextPosition{pathIndex: index, projectedLength: len(projected)}
 	}
 	return projected, nil
@@ -2620,17 +2633,21 @@ func appendProviderVisible(messages []session.Message, entry Entry) ([]session.M
 		}
 	case EntryUserMessage, EntryAssistantMessage, EntryToolCall, EntryToolResult, EntryModelContext, EntryParentEventsAdmitted, EntryHostWorkAdmitted, EntryGoalContext:
 		if entry.Message.Role != "" {
-			msg := session.CloneMessage(entry.Message)
+			// Drop presentation before cloning, especially for dense tool histories.
+			msg := entry.Message
+			msg.Activity = nil
 			if entry.Type == EntryUserMessage {
 				var err error
 				msg, err = providerVisibleUserMessage(entry)
 				if err != nil {
 					return nil, err
 				}
+				msg.Activity = nil
+			} else {
+				msg = session.CloneMessage(msg)
 			}
 			msg.EntryID = entry.ID
 			msg.ParentEntryID = entry.ParentID
-			msg.Activity = nil
 			messages = append(messages, msg)
 			if entry.Type == EntryToolCall {
 				result, ok, err := controlstate.ResultMessage(msg)

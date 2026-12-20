@@ -64,10 +64,15 @@ func refreshMemberModelSources(journal *member.Journal, leaf string, entry *Entr
 	}
 	var path []Entry
 	if leaf != "" {
-		err := journal.VisitModelPath(leaf, func(event member.EntryEvent) error {
+		last, err := journal.Entry(leaf)
+		if err != nil {
+			return err
+		}
+		path = make([]Entry, 0, min(max(last.Depth, 0), 256<<10))
+		err = journal.VisitModelPath(leaf, func(event member.EntryEvent) error {
 			value, err := materializeMemberEntry(journal, event)
 			if err == nil {
-				path = append(path, value)
+				path = append(path, contextSource(value))
 			}
 			return err
 		})

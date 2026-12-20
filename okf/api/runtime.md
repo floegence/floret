@@ -625,7 +625,10 @@ thread lists.
 Every new Run enters the actor through one atomic transition. It closes the
 old live segment, installs the new Turn, Run, and logical-request identities,
 resets the attempt epoch, and publishes `preparing` before provider work. The
-first attempt is epoch 1. Redispatch of an interrupted, already admitted Run
+first physical attempt is epoch 1. A prepared request discarded for automatic
+compaction consumes no epoch. Expanding an active reading window to a full
+view preserves the same Run's observed drafts and streaming progress until
+canonical settlement. Redispatch of an interrupted, already admitted Run
 continues above its highest recorded physical attempt, even if an older writer
 later reused a lower epoch. This also fences stale live events on recovery.
 Later events must match the active Run and logical

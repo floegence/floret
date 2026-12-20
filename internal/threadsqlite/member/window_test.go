@@ -182,6 +182,31 @@ func TestModelPathStartsAtLatestActiveCheckpointAndRangesRetainedTail(t *testing
 			}
 		}
 		var got []string
+		collect := func(event EntryEvent) error {
+			got = append(got, event.ID)
+			return nil
+		}
+		if err := journal.VisitPathAfter(parent, 4, collect); err != nil || len(got) != 262 || got[0] != "tail-000" || got[261] != parent ||
+			!slices.Equal(got[132:136], []string{"tail-132", "observation-anchor", "savepoint-anchor", "tail-133"}) {
+			t.Fatalf("complete suffix length=%d, err=%v", len(got), err)
+		}
+		stop := errors.New("stop in second page")
+		visited := 0
+		err := journal.VisitPathAfter(parent, 4, func(event EntryEvent) error {
+			visited++
+			if event.ID == "observation-anchor" {
+				return stop
+			}
+			return nil
+		})
+		if !errors.Is(err, stop) || visited != 134 {
+			t.Fatalf("stopped after %d events, err=%v", visited, err)
+		}
+		got = nil
+		if err := journal.VisitPathAfter("leaf-right", 0, collect); err != nil || !slices.Equal(got, []string{"root", "right", "leaf-right"}) {
+			t.Fatalf("sibling path=%v, err=%v", got, err)
+		}
+		got = nil
 		found, err := journal.VisitModelPathFromLatestCompaction(parent, func(event EntryEvent) error {
 			got = append(got, event.ID)
 			return nil

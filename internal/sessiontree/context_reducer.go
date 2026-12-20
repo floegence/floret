@@ -9,6 +9,7 @@ import (
 // ProviderContext is the selected journal and its model messages at one leaf.
 // Execution preparation and compaction must use the same selection, including
 // when Retry discards a checkpoint or retains a correction beyond its anchor.
+// Entries may borrow the input path. Both are immutable for this projection.
 type ProviderContext struct {
 	Entries []Entry
 	ContextReducer
@@ -20,10 +21,24 @@ func BuildProviderContext(path []Entry) (ProviderContext, error) {
 		return ProviderContext{}, err
 	}
 	projection := ProviderContext{Entries: selected}
+	if len(selected) >= 1024 {
+		projection.messages = make([]session.Message, 0, min(len(selected), 256<<10))
+	}
 	if err := projection.Append(selected); err != nil {
 		return ProviderContext{}, err
 	}
 	return projection, nil
+}
+
+// Context-only readers have already authenticated the entire event. A tool's
+// rendered activity and duplicate serialized bytes are never provider input.
+// Keep the full tool exchange, control signals, sources and retry boundaries.
+func contextSource(entry Entry) Entry {
+	if entry.Type == EntryToolCall || entry.Type == EntryToolResult {
+		entry.Raw = ""
+		entry.Message.Activity = nil
+	}
+	return entry
 }
 
 func (projection ProviderContext) PreviousCompaction() Entry {

@@ -82,7 +82,45 @@ func canonicalAdmissionBase(ctx context.Context, tx spi.ReadTx, started Entry) (
 }
 
 func canonicalCompletePath(ctx context.Context, tx spi.ReadTx, threadID, leafID string) ([]Entry, error) {
+	return readCanonicalPath(ctx, tx, threadID, leafID, false)
+}
+
+func readCanonicalPath(ctx context.Context, tx spi.ReadTx, threadID, leafID string, forContext bool) ([]Entry, error) {
 	var path []Entry
+	if journal := member.From(tx); journal != nil && leafID != "" {
+		leaf, err := readEntryLocator(tx, threadID, leafID)
+		if err != nil {
+			return nil, err
+		}
+		if leaf.Depth <= 0 {
+			return nil, ErrAuthorityCorrupt
+		}
+		// Reserve only a bounded initial capacity. Decode each event once from
+		// the pinned transaction, validating its locators and complete payload.
+		path = make([]Entry, 0, min(leaf.Depth, 256<<10)+4)
+		err = journal.VisitPathAfter(leafID, 0, func(event member.EntryEvent) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			data, err := readMemberEntryData(journal, event)
+			if err != nil {
+				return err
+			}
+			if _, err := memberPathEntryData(journal, event, data); err != nil {
+				return err
+			}
+			complete, err := restoreMemberEntry(journal, event, data)
+			if err != nil {
+				return err
+			}
+			if forContext {
+				complete = contextSource(complete)
+			}
+			path = append(path, complete)
+			return nil
+		})
+		return path, err
+	}
 	err := visitCanonicalPathMetadata(ctx, tx, threadID, leafID, func(entry Entry) error {
 		complete, err := completeLocatedEntry(ctx, tx, entry)
 		if err != nil {

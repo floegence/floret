@@ -3151,7 +3151,7 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 	if req.LogicalRequestID == "" {
 		req.LogicalRequestID = fmt.Sprintf("%s:logical", opts.RunID)
 	}
-	if err := e.assignProviderAttempt(&req); err != nil {
+	if err := e.prepareProviderAttempt(&req); err != nil {
 		return provider.Request{}, err
 	}
 	req, err = e.prepareProviderRequest(ctx, req)
@@ -3245,6 +3245,9 @@ func (e *Engine) sendPhysicalProviderAttempt(ctx context.Context, opts Options, 
 			}
 		}()
 	}
+	if req.AttemptEpoch <= 0 || req.AttemptEpoch-1 != e.attemptEpoch {
+		return StepOutput{}, 0, false, withFailureOrigin(errors.New("unexpected provider attempt epoch"), FailureOriginContract)
+	}
 	var releaseProviderStart func()
 	if opts.ProviderRequestGate != nil {
 		var err error
@@ -3267,6 +3270,7 @@ func (e *Engine) sendPhysicalProviderAttempt(ctx context.Context, opts Options, 
 		releaseProviderGate()
 		return StepOutput{}, 0, false, withFailureOrigin(err, FailureOriginStorage)
 	}
+	e.attemptEpoch = req.AttemptEpoch
 	if metrics != nil {
 		metrics.LLMRequests++
 	}
