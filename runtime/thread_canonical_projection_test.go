@@ -67,6 +67,29 @@ func TestCanonicalActorChangesMatchEveryCompletePrefix(t *testing.T) {
 	}
 }
 
+func TestAppliedSteeringRefreshesModelAcrossSeparateReads(t *testing.T) {
+	projection := newThreadCanonicalProjection()
+	entries := []sessiontree.Entry{
+		{ID: "start", Type: sessiontree.EntryTurnMarker, TurnStatus: sessiontree.TurnStarted},
+		{ID: "guide", ParentID: "start", Type: sessiontree.EntrySteeringRequested, RequestKey: "guide", RequestFingerprint: "fingerprint", Message: session.Message{Role: session.User, Content: "guide", ModelContextSnapshot: &session.ModelContextSnapshot{Sections: []session.ModelContextSection{{Key: "workspace", Title: "Workspace", Text: "new"}}}}},
+		{ID: "apply", ParentID: "guide", Type: sessiontree.EntrySteeringApplied, Payload: []byte(`{"steering_id":"guide"}`)},
+	}
+	for i := range entries {
+		entries[i].ThreadID, entries[i].TurnID, entries[i].RunID = "thread", "turn", "run"
+		entries[i].PathDepth = int64(i + 1)
+		projection.resetChanges()
+		if err := projection.append(entries[i : i+1]); err != nil {
+			t.Fatal(err)
+		}
+		if entries[i].Type == sessiontree.EntrySteeringRequested && projection.modelChanged {
+			t.Fatal("pending instruction changed model context")
+		}
+	}
+	if !projection.modelChanged {
+		t.Fatal("applying a previously read instruction did not refresh model context")
+	}
+}
+
 func TestCanonicalProjectionRejectsChangedParent(t *testing.T) {
 	projection := newThreadCanonicalProjection()
 	if err := projection.append([]sessiontree.Entry{{ID: "root", ThreadID: "thread", Type: sessiontree.EntryCustom}}); err != nil {

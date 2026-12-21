@@ -160,21 +160,21 @@ func (service *threadRuntimeService) advanceCommittedTail(ctx context.Context, a
 	if actor.sourceWindow == nil && !actor.state.messageEditActive {
 		return service.advanceCanonical(ctx, actor)
 	}
-	ids, calls := committedToolItems(entries)
+	ids, sourceIDs := committedToolItems(entries)
 	var read terminalCanonicalRead
-	if err := service.readSourceTail(ctx, actor.threadID, ids, &read); err != nil {
+	if err := service.readSourceTail(ctx, actor.threadID, ids, sourceIDs, &read); err != nil {
 		return err
 	}
 	canonical := *read.full
 	if len(ids) > 0 {
 		// The companion windows allow missing alternatives. Every committed
 		// call must nevertheless have exactly one member for this execution.
-		for id, item := range read.observations {
-			if item.RunID != actor.state.runID {
-				delete(read.observations, id)
+		for _, item := range read.observations {
+			if item.TurnID != actor.state.turnID || item.RunID != actor.state.runID {
+				return ErrAuthorityCorrupt
 			}
 		}
-		if len(read.observations) != calls {
+		if len(read.observations) != len(sourceIDs) {
 			return ErrAuthorityCorrupt
 		}
 		// The tail can also be one of the selected calls. Keep the mounted
@@ -199,18 +199,23 @@ func (service *threadRuntimeService) advanceCommittedTail(ctx context.Context, a
 
 // The journal assigns a subsequent use of a call ID its own occurrence.
 // Resolve both forms at the same leaf. A single call is already the tail.
-func committedToolItems(entries []sessiontree.Entry) (ids []string, calls int) {
+func committedToolItems(entries []sessiontree.Entry) (ids []string, sourceIDs map[string]bool) {
 	for _, entry := range entries {
 		if entry.Type != sessiontree.EntryToolCall || entry.Message.Kind != session.MessageKindNormal {
 			continue
 		}
-		calls++
-		ids = append(ids, threadToolSegmentID(identity.TurnID(entry.TurnID), entry.Message.ToolCallID), sessiontree.ToolOccurrenceID(entry.ID))
+		if sourceIDs == nil {
+			sourceIDs = make(map[string]bool)
+		}
+		first := threadToolSegmentID(identity.TurnID(entry.TurnID), entry.Message.ToolCallID)
+		occurrence := sessiontree.ToolOccurrenceID(entry.ID)
+		ids = append(ids, first, occurrence)
+		sourceIDs[entry.ID] = true
 	}
-	if calls < 2 {
-		return nil, 0
+	if len(sourceIDs) < 2 {
+		return nil, nil
 	}
-	return ids, calls
+	return ids, sourceIDs
 }
 
 // installSourceTail preserves mounted history while advancing current facts.

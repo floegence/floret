@@ -905,6 +905,10 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 	stopHookContinuations := 0
 	compactionFailures := 0
 	var repeats toolRepeatGuard
+	// The effect identity is scoped to the run, including across compaction.
+	// Committing a second invocation first would leave an unpaired tool call
+	// when the effect store rejects its conflicting fingerprint.
+	effectCalls := make(map[string]bool)
 	started := time.Now()
 	metrics := RunMetrics{}
 	state.activeMessages = append([]session.Message(nil), activeHistory...)
@@ -1425,6 +1429,13 @@ steps:
 				kind = session.MessageKindToolValidationError
 			} else if opts.ControlSpec.isControlTool(call.Name) && repeatRejections[call.ID] == nil {
 				kind = session.MessageKindControlSignal
+			}
+			if opts.EffectDispatcher != nil && kind == session.MessageKindNormal && repeatRejections[call.ID] == nil {
+				id := strings.TrimSpace(call.ID)
+				if effectCalls[id] {
+					return e.end(state, opts, step, Failed, output, ErrDuplicateToolCallID, metrics, started, decision)
+				}
+				effectCalls[id] = true
 			}
 			msg := stableMessageAt(opts.RunID, len(activeHistory), session.Message{Role: session.Assistant, Kind: kind, Content: "tool_call", Reasoning: call.Reasoning, ReasoningSourceID: callReasoningSource(opts.RunID, req.AttemptID, call), ToolCallID: call.ID, ToolName: call.Name, ToolArgs: call.Args, Activity: sessionActivityPresentation(callActivities[call.ID])})
 			if projectedSignal != nil && repeatRejections[call.ID] == nil && strings.TrimSpace(projectedSignal.CallID) == strings.TrimSpace(call.ID) {

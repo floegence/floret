@@ -4,6 +4,10 @@
 
 - Preserve canonical order when a windowed thread commits multiple tool calls
   in one response. Subsequent sends and resumes retain the complete batch.
+- Reject a repeated local effect call ID in the same run before saving a
+  conflicting batch. Retry can continue from a complete tool exchange.
+- Refresh model context when steering takes effect, even if the request and
+  application arrive in separate updates before a retry or restart.
 - Return the original execution identity on repeated Resume acknowledgments.
   The optional scoped `ThreadTurnRequestReader` lets hosts verify an admitted
   command after a restart without executing it again.

@@ -50,7 +50,7 @@ func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, 
 		return read, err
 	}
 	if read.source != nil || read.messageEditActive {
-		err := service.readSourceTail(ctx, actor.threadID, observed, &read)
+		err := service.readSourceTail(ctx, actor.threadID, observed, nil, &read)
 		return read, err
 	}
 	_, bodyReader := service.host.store.repo.(sessiontree.CanonicalBodyReader)
@@ -91,7 +91,7 @@ func (service *threadRuntimeService) readTerminalCanonical(ctx context.Context, 
 // A single append can publish several outputs and tools. The last item alone
 // cannot settle the other observations. Read their exact membership at the
 // same leaf as the tail, without loading the rest of the conversation.
-func (service *threadRuntimeService) readSourceTail(ctx context.Context, id string, observed []string, read *terminalCanonicalRead) error {
+func (service *threadRuntimeService) readSourceTail(ctx context.Context, id string, observed []string, sourceIDs map[string]bool, read *terminalCanonicalRead) error {
 	input := ThreadWindowInput{ThreadID: identity.ThreadID(id), Limit: 1, ActivityFields: true}
 	options := sessiontree.ItemMembershipWindowOptions{ThreadID: id, Limit: 1, Summary: true, ActivityFields: true}
 	for ids := range slices.Chunk(observed, threadDisplayPageItems) {
@@ -118,7 +118,12 @@ func (service *threadRuntimeService) readSourceTail(ctx context.Context, id stri
 		if err != nil {
 			return err
 		}
-		for _, item := range view.Items {
+		for i, item := range view.Items {
+			// A provider can reuse a call ID in a later batch of this run.
+			// Its first occurrence belongs to a different journal entry.
+			if sourceIDs != nil && !sourceIDs[companion.Membership.Members[i].SourceID] {
+				continue
+			}
 			read.observations[item.ID] = item
 		}
 	}
@@ -247,5 +252,13 @@ func (actor *threadRuntimeState) settleSourceObservations(committed map[string]T
 }
 
 func canonicalEntryChangesModel(entry sessiontree.Entry) bool {
-	return entry.Message.ModelContextSnapshot != nil || entry.Type == sessiontree.EntryCompaction || entry.Type == sessiontree.EntryTurnMarker && entry.TurnStatus == sessiontree.TurnStarted && entry.Metadata[sessiontree.RetrySourceEntryIDMetadataKey] != ""
+	// Steering stores its snapshot on the request but makes it effective
+	// only at the application marker. They may arrive in separate reads.
+	switch entry.Type {
+	case sessiontree.EntrySteeringRequested:
+		return false
+	case sessiontree.EntrySteeringApplied, sessiontree.EntryCompaction:
+		return true
+	}
+	return entry.Message.ModelContextSnapshot != nil || entry.Type == sessiontree.EntryTurnMarker && entry.TurnStatus == sessiontree.TurnStarted && entry.Metadata[sessiontree.RetrySourceEntryIDMetadataKey] != ""
 }
