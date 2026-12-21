@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## v7.173.1
+
+- Replace private provider checkpoints in place to avoid scanning unrelated
+  history when completing a reply in a large conversation.
 - Report a retired text locator as an unavailable record when publication
   moves an answer between page lookup and the bounded body read.
 - Reduce peak memory while editing long conversations. Validate SQLite history
