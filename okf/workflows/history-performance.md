@@ -11,6 +11,21 @@ reviewed_at: 2026-12-09
 
 # Fixed-history SQLite mutation
 
+## Dense histories before the first checkpoint
+
+[Execution](../../internal/sessiontree/execution_path.go) reduces validated model
+entries as they are read. [Compaction](../../internal/sessiontree/backend_compaction.go)
+checks the complete branch, including non-model facts, and rechecks it inside
+the install transaction. Retry retains source selection before projection.
+A turn's original transcript shares only its immutable prefix with execution.
+
+The [gateway plan](../../internal/provider/cache/promptcache.go) measures all
+messages and binds their order, provenance and payload. Large previews defer
+cache records until the frozen input fits. Reprojection must match before
+publication. Custom renderers retain their single rendering pass. Check the
+ledger, tool pairs, retry, managed snapshots and restart as well as process
+peak RSS. Cumulative allocations and sampled heap size measure different costs.
+
 ## Checkpoint-bounded provider continuation
 
 An ordinary continuation with a checkpoint reads the newest compaction on the

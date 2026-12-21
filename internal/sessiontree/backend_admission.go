@@ -85,6 +85,21 @@ func canonicalCompletePath(ctx context.Context, tx spi.ReadTx, threadID, leafID 
 	return readCanonicalPath(ctx, tx, threadID, leafID, false)
 }
 
+func completeMemberPathEntry(journal *member.Journal, event member.EntryEvent) (Entry, error) {
+	data, err := readMemberEntryData(journal, event)
+	if err != nil {
+		return Entry{}, err
+	}
+	// Inline fields were decoded above. Only external locators can conflict
+	// with inline values or require independent range and digest validation.
+	if len(data.Bodies) > 0 {
+		if _, err := memberPathEntryData(journal, event, data); err != nil {
+			return Entry{}, err
+		}
+	}
+	return restoreMemberEntry(journal, event, data)
+}
+
 func readCanonicalPath(ctx context.Context, tx spi.ReadTx, threadID, leafID string, forContext bool) ([]Entry, error) {
 	var path []Entry
 	if journal := member.From(tx); journal != nil && leafID != "" {
@@ -102,14 +117,7 @@ func readCanonicalPath(ctx context.Context, tx spi.ReadTx, threadID, leafID stri
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			data, err := readMemberEntryData(journal, event)
-			if err != nil {
-				return err
-			}
-			if _, err := memberPathEntryData(journal, event, data); err != nil {
-				return err
-			}
-			complete, err := restoreMemberEntry(journal, event, data)
+			complete, err := completeMemberPathEntry(journal, event)
 			if err != nil {
 				return err
 			}

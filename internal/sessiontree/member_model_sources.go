@@ -9,6 +9,30 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+// verifiedCheckpoint is computed from the full canonical path inside the
+// current write transaction. Its first message receives the actual journal ID
+// on append. Reuse it only for that append, never for a caller-supplied tail.
+type verifiedCheckpoint []session.Message
+
+func (messages verifiedCheckpoint) publishModelSources(journal *member.Journal, saved Entry) error {
+	if saved.Type != EntryCompaction || len(messages) == 0 || messages[0].Kind != session.MessageKindCompactionSummary || messages[0].CompactionID != saved.CompactionID {
+		return ErrAuthorityCorrupt
+	}
+	var ids [2]string
+	start := len(ids)
+	for i := len(messages) - 1; i >= 0 && start > 0; i-- {
+		if messages[i].ModelContextSnapshot == nil {
+			continue
+		}
+		start--
+		ids[start] = messages[i].EntryID
+		if i == 0 {
+			ids[start] = saved.ID
+		}
+	}
+	return journal.SetModelSources(ids[start:])
+}
+
 func refreshMemberModelSources(journal *member.Journal, leaf string, entry *Entry) error {
 	if entry != nil && entry.Type == EntryMessageRevision {
 		ids, err := journal.ModelSources()

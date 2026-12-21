@@ -1,6 +1,7 @@
 package sessiontree
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,12 @@ func TestMemberExecutionInventoryFollowsPublishedOwnership(t *testing.T) {
 	page("", 1, []identity.ThreadID{"bravo"}, false)
 }
 
+type embeddedCompactionRepo struct{ *BackendRepo }
+
+func (embeddedCompactionRepo) Path(context.Context, string, string) ([]Entry, error) {
+	return nil, errors.New("unexpected full path read through storage wrapper")
+}
+
 func TestMemberCompactionKeepsToolExchangeWithoutRetainingPresentation(t *testing.T) {
 	repo, _ := newTestMemberRepo(t)
 	ctx := t.Context()
@@ -143,11 +150,11 @@ func TestMemberCompactionKeepsToolExchangeWithoutRetainingPresentation(t *testin
 			t.Fatal(err)
 		}
 	}
-	path, err := CompactionPath(ctx, repo, thread, "")
-	if err != nil || len(path) != 3 || path[2].Raw != "" || path[2].Message.Activity != nil {
+	got, previous, err := CompactionContext(ctx, embeddedCompactionRepo{repo}, thread, "")
+	if err != nil || previous.ID != "" || len(got) != 3 || got[2].Activity != nil {
 		t.Fatalf("compaction retained presentation or failed: %v", err)
 	}
-	complete, err := repo.Path(ctx, thread, path[2].ID)
+	complete, err := repo.Path(ctx, thread, got[2].EntryID)
 	if err != nil || len(complete) != 3 || complete[2].Message.Activity == nil || ValidateEntryIntegrity(complete[2]) != nil {
 		t.Fatalf("journal lost the original presentation: %v", err)
 	}
@@ -155,8 +162,7 @@ func TestMemberCompactionKeepsToolExchangeWithoutRetainingPresentation(t *testin
 	if err != nil || len(want) != 3 || want[2].Content != output {
 		t.Fatalf("invalid complete context: %v", err)
 	}
-	got, err := BuildContextChecked(path, ContextOptions{})
-	if err != nil || !reflect.DeepEqual(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("compaction changed tool history: %v", err)
 	}
 	execution, err := repo.ReadExecutionPath(ctx, thread)

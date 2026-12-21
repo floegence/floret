@@ -2,6 +2,8 @@
 
 - 2026-12-21: Document [turn request lookup](workflows/recover-interrupted-turn.md) after an interrupted host binding.
 
+- 2026-12-20: Describe [dense history preparation and verification](workflows/history-performance.md#dense-histories-before-the-first-checkpoint).
+
 - 2026-12-20: Document [live drafts and request attempts](api/runtime.md) across automatic compaction and thread view expansion.
 
 - 2026-12-20: Clarify [tool preview boundaries](api/storage.md) for no-op compactions.

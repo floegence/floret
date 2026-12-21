@@ -175,13 +175,17 @@ func (journal *Journal) entry(filter string, arg any) (EntryEvent, error) {
 	return journal.scanEntry(journal.tx.QueryRowContext(journal.ctx, journal.entrySelect()+filter, arg))
 }
 func (journal *Journal) scanEntry(row interface{ Scan(...any) error }) (EntryEvent, error) {
+	return journal.decodeEntry(row, true)
+}
+
+func (journal *Journal) decodeEntry(row interface{ Scan(...any) error }, cache bool) (EntryEvent, error) {
 	var item EntryEvent
 	var version int
 	err := row.Scan(&item.ID, &item.ParentID, &item.Kind, &item.Turn, &item.Run, &item.Number, &item.Depth, &item.At, &item.ModelInput, &item.RequestScope, &item.RequestKey, &item.Attempt, &item.State, &item.SubjectID, &item.Payload, &version, &item.Marker, &item.ContentSource, &item.ReasoningSource, &item.RecoveryGroup, &item.CallSource, &item.ViewFlags)
 	if err == nil && version != 1 {
 		return EntryEvent{}, ErrContentIntegrity
 	}
-	if err == nil && journal.readOnly {
+	if err == nil && cache && journal.readOnly {
 		journal.entries.Lock()
 		defer journal.entries.Unlock()
 		if journal.entries.closed {

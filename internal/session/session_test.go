@@ -2,6 +2,27 @@ package session
 
 import "testing"
 
+func TestTurnTranscriptKeepsOriginalHistoryAfterCompaction(t *testing.T) {
+	original := []Message{{Role: User, Content: "question", Attachments: []MessageAttachment{{Name: "file"}}}}
+	store, active := NewTurnTranscript("run", original)
+	original[0].Attachments[0].Name = "changed"
+	active = append(active, Message{Role: Assistant, Content: "temporary"})
+	active = []Message{{Role: User, Content: "checkpoint"}}
+	if err := store.AppendTranscript("run", Message{Role: Assistant, Content: "answer"}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		all, err := store.Transcript("run")
+		if err != nil || len(all) != 2 || all[0].Content != "question" || all[0].Attachments[0].Name != "file" || all[1].Content != "answer" {
+			t.Fatal("lost immutable stop-hook history", err)
+		}
+		all[0].Attachments[0].Name = "mutated"
+	}
+	if active[0].Content != "checkpoint" {
+		t.Fatal("working history overwritten")
+	}
+}
+
 func TestMemoryStoreAppendMessagesAndIsolation(t *testing.T) {
 	store := NewMemoryStore()
 	if err := store.AppendTranscript("a", Message{Role: User, Content: "one"}); err != nil {

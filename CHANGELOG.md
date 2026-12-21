@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Reduce peak memory while editing long conversations. Validate SQLite history
+  in ordered pages, measure complete gateway requests before staging cache
+  records and preserve the original transcript through compaction and retry.
+
 ## v7.173.0
 
 - Preserve canonical order when a windowed thread commits multiple tool calls

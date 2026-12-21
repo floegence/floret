@@ -177,7 +177,7 @@ func appendCanonicalParentEvent(ctx context.Context, tx spi.WriteTx, event Paren
 		if err := persistThreadMetadata(ctx, tx, meta); err != nil {
 			return false, err
 		}
-		if _, err := appendCanonicalQuery(ctx, tx, before, meta, entry, nil); err != nil {
+		if _, err := appendCanonicalQuery(ctx, tx, before, meta, entry, nil, nil); err != nil {
 			return false, err
 		}
 		return true, advanceParentRecoverySource(tx, meta.ID, count, count+1)

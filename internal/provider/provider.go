@@ -59,21 +59,23 @@ type Request struct {
 	Provider         string
 	Model            string
 	Messages         []session.Message
-	EphemeralUser    *EphemeralUserMessage
-	Tools            []tools.ToolDefinition
-	HostedTools      []HostedToolDefinition
-	RawPlan          cache.RawPlan
-	Cache            cache.CachePolicy
-	ContextPolicy    contextpolicy.Policy
-	RequestEstimate  contextpolicy.RequestEstimate
-	ContextPressure  contextpolicy.ContextPressure
-	MaxOutputTokens  int64
-	Reasoning        ReasoningSelection
-	TurnSurface      cache.TurnSurfaceSnapshot
-	PreviousState    *State
-	Labels           RequestLabels
-	Prepared         PreparedRequest `json:"-"`
-	PromptStore      cache.Store     `json:"-"`
+	// A pending gateway preview retains only the system prefix and exact usage.
+	PreviewUsage    *contextpolicy.Usage `json:"-"`
+	EphemeralUser   *EphemeralUserMessage
+	Tools           []tools.ToolDefinition
+	HostedTools     []HostedToolDefinition
+	RawPlan         cache.RawPlan
+	Cache           cache.CachePolicy
+	ContextPolicy   contextpolicy.Policy
+	RequestEstimate contextpolicy.RequestEstimate
+	ContextPressure contextpolicy.ContextPressure
+	MaxOutputTokens int64
+	Reasoning       ReasoningSelection
+	TurnSurface     cache.TurnSurfaceSnapshot
+	PreviousState   *State
+	Labels          RequestLabels
+	Prepared        PreparedRequest `json:"-"`
+	PromptStore     cache.Store     `json:"-"`
 }
 
 // EphemeralUserMessage is inserted into one provider request in memory. Its

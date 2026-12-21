@@ -66,53 +66,60 @@ func isPreparationEntry(entry Entry) bool {
 }
 
 func (path *ExecutionPath) readMemberHistory(journal *member.Journal, leaf string) error {
-	var modelPath []member.EntryEvent
-	hasCheckpoint, err := journal.VisitModelPathFromLatestCompaction(leaf, func(event member.EntryEvent) error {
-		modelPath = append(modelPath, event)
+	// Only a checkpoint window needs random access to retained sources. On a
+	// first turn after a long uncompressed history, release each event as soon
+	// as its verified provider message has been reduced.
+	var window []member.EntryEvent
+	var projection forwardContext
+	var deferred executionSources
+	checkpoint, err := journal.VisitModelPathFromLatestCompaction(leaf, func(event member.EntryEvent) error {
+		if len(window) != 0 || event.Kind == string(EntryCompaction) {
+			window = append(window, event)
+			return nil
+		}
+		if projection.count == 0 {
+			last, err := journal.Entry(leaf)
+			if err != nil {
+				return err
+			}
+			projection.reserve(last.Depth)
+		}
+		entry, err := deferred.read(journal, event)
+		if err != nil {
+			return err
+		}
+		if err := projection.add(entry); err != nil {
+			return err
+		}
+		path.observePreparation(entry)
 		return nil
 	})
+	if errors.Is(err, errSelectRetryPath) {
+		projection = forwardContext{}
+		return path.readCompleteMemberPath(journal, leaf)
+	}
 	if err != nil {
 		return err
 	}
-	if hasCheckpoint {
-		return path.readCheckpointMemberHistory(journal, leaf, modelPath)
+	if checkpoint {
+		return path.readCheckpointMemberHistory(journal, leaf, window)
 	}
-	return path.readCompleteMemberHistory(journal, modelPath)
+	path.Messages, path.Sources = projection.Messages(), projection.count
+	return deferred.restore(journal, path.Messages)
 }
 
 func (path *ExecutionPath) readCompleteMemberHistory(journal *member.Journal, modelPath []member.EntryEvent) error {
-	type deferredSource struct {
-		event member.EntryEvent
-		data  *memberEntryData
-	}
-	deferred := map[string]deferredSource{}
-	controlCalls := map[controlCallIdentity]bool{}
-	entries := make([]Entry, 0, len(modelPath))
+	var deferred executionSources
+	elements := make([]Entry, 0, len(modelPath))
 	for _, event := range modelPath {
-		data, err := readMemberEntryData(journal, event)
+		entry, err := deferred.read(journal, event)
 		if err != nil {
 			return err
 		}
-		message := data.Facts.Message
-		key := controlCallIdentity{journal.Thread(), event.Turn, event.Run, message.ToolCallID}
-		if event.Kind == string(EntryToolCall) && message.ControlSignal != nil {
-			controlCalls[key] = true
-		}
-		var entry Entry
-		content := data.Bodies["content"]
-		if event.Kind == string(EntryToolResult) && content.Object != 0 && message.Role == session.Tool && message.Kind == "" && message.ControlSignal == nil && !controlCalls[key] && !session.IsGoalTool(message) {
-			entry, err = memberPathEntryData(journal, event, data)
-			deferred[event.ID] = deferredSource{event, data}
-		} else {
-			entry, err = restoreMemberEntry(journal, event, data)
-		}
-		if err != nil {
-			return err
-		}
-		entries = append(entries, contextSource(entry))
+		elements = append(elements, contextSource(entry))
 	}
-	path.Sources = len(entries)
-	projection, err := BuildProviderContext(entries)
+	path.Sources = len(elements)
+	projection, err := BuildProviderContext(elements)
 	if err != nil {
 		return err
 	}
@@ -120,8 +127,55 @@ func (path *ExecutionPath) readCompleteMemberHistory(journal *member.Journal, mo
 		path.observePreparation(entry)
 	}
 	path.Messages = projection.Messages()
-	for index, message := range path.Messages {
-		source, ok := deferred[message.EntryID]
+	return deferred.restore(journal, path.Messages)
+}
+
+// Do not fetch an external result before selection. A later retry may drop
+// it, and unavailable output outside the selected context is irrelevant.
+type deferredSource struct {
+	event member.EntryEvent
+	data  *memberEntryData
+}
+type executionSources struct {
+	sources      map[string]deferredSource
+	controlCalls map[controlCallIdentity]bool
+}
+
+func (d *executionSources) read(journal *member.Journal, event member.EntryEvent) (Entry, error) {
+	data, err := readMemberEntryData(journal, event)
+	if err != nil {
+		return Entry{}, err
+	}
+	message := data.Facts.Message
+	key := controlCallIdentity{journal.Thread(), event.Turn, event.Run, message.ToolCallID}
+	if event.Kind == string(EntryToolCall) && message.ControlSignal != nil {
+		if d.controlCalls == nil {
+			d.controlCalls = map[controlCallIdentity]bool{}
+		}
+		d.controlCalls[key] = true
+	}
+	var entry Entry
+	content := data.Bodies["content"]
+	if event.Kind == string(EntryToolResult) && content.Object != 0 && message.Role == session.Tool && message.Kind == "" && message.ControlSignal == nil && !d.controlCalls[key] && !session.IsGoalTool(message) {
+		entry, err = memberPathEntryData(journal, event, data)
+		if d.sources == nil {
+			d.sources = map[string]deferredSource{}
+		}
+		d.sources[event.ID] = deferredSource{event, data}
+	} else {
+		entry, err = restoreMemberEntry(journal, event, data)
+	}
+	if err != nil {
+		return Entry{}, err
+	}
+	return entry, nil
+}
+func (d *executionSources) restore(journal *member.Journal, messages []session.Message) error {
+	if len(d.sources) == 0 {
+		return nil
+	}
+	for index, message := range messages {
+		source, ok := d.sources[message.EntryID]
 		if !ok {
 			continue
 		}
@@ -136,7 +190,7 @@ func (path *ExecutionPath) readCompleteMemberHistory(journal *member.Journal, mo
 		if len(complete) != 1 || complete[0].EntryID != message.EntryID || complete[0].Role != session.Tool {
 			return ErrAuthorityCorrupt
 		}
-		path.Messages[index] = complete[0]
+		messages[index] = complete[0]
 	}
 	return nil
 }

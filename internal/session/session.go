@@ -154,6 +154,34 @@ type MemoryStore struct {
 	runs map[string][]Message
 }
 
+// A turn owns a single detached immutable prefix. The engine only appends
+// to its working slice or replaces it after compaction. The store records
+// new entries separately, so a stop hook still sees the original transcript.
+type turnTranscript struct {
+	*MemoryStore
+	runID  string
+	prefix []Message
+}
+
+func NewTurnTranscript(runID string, history []Message) (TranscriptStore, []Message) {
+	active := cloneMessages(history, 8)
+	return &turnTranscript{NewMemoryStore(), runID, active[:len(active):len(active)]}, active
+}
+
+func (s *turnTranscript) Transcript(runID string) ([]Message, error) {
+	if runID != s.runID || len(s.prefix) == 0 {
+		return s.MemoryStore.Transcript(runID)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tail := s.runs[runID]
+	out := cloneMessages(s.prefix, len(tail))
+	for _, message := range tail {
+		out = append(out, CloneMessage(message))
+	}
+	return out, nil
+}
+
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{runs: map[string][]Message{}}
 }
@@ -161,8 +189,15 @@ func NewMemoryStore() *MemoryStore {
 func (s *MemoryStore) AppendTranscript(runID string, messages ...Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	history := s.runs[runID]
+	if len(history) == 0 && len(messages) > 0 {
+		history = make([]Message, 0, len(messages)+8)
+	}
 	for _, msg := range messages {
-		s.runs[runID] = append(s.runs[runID], CloneMessage(msg))
+		history = append(history, CloneMessage(msg))
+	}
+	if len(messages) > 0 {
+		s.runs[runID] = history
 	}
 	return nil
 }
@@ -170,14 +205,20 @@ func (s *MemoryStore) AppendTranscript(runID string, messages ...Message) error 
 func (s *MemoryStore) Transcript(runID string) ([]Message, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return CloneMessages(s.runs[runID]), nil
+	return cloneMessages(s.runs[runID], 8), nil
 }
 
 func CloneMessages(messages []Message) []Message {
+	return cloneMessages(messages, 0)
+}
+
+// Leave room for a turn boundary without growing a long transcript when the
+// first admitted context or tool message is appended to a fresh snapshot.
+func cloneMessages(messages []Message, extra int) []Message {
 	if messages == nil {
 		return nil
 	}
-	out := make([]Message, len(messages))
+	out := make([]Message, len(messages), len(messages)+extra)
 	for i, msg := range messages {
 		out[i] = CloneMessage(msg)
 	}

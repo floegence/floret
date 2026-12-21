@@ -1878,18 +1878,14 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 	if err != nil {
 		return compaction.Result{}, nil, engine.WithFailureOrigin(err, engine.FailureOriginStorage)
 	}
-	path, err := sessiontree.CompactionPath(ctx, m.thread.harness.options.Repo, m.thread.id, meta.LeafID)
+	canonical, previous, err := sessiontree.CompactionContext(ctx, m.thread.harness.options.Repo, m.thread.id, meta.LeafID)
 	if err != nil {
 		return compaction.Result{}, nil, engine.WithFailureOrigin(err, engine.FailureOriginStorage)
 	}
-	canonical, err := sessiontree.BuildProviderContext(path)
-	if err != nil {
-		return compaction.Result{}, nil, err
-	}
-	if !reflect.DeepEqual(canonical.Messages(), req.History) {
+	if !reflect.DeepEqual(canonical, req.History) {
 		return compaction.Result{}, nil, errors.New("active context differs from canonical provider projection")
 	}
-	previous := canonical.PreviousCompaction()
+
 	if strings.TrimSpace(previous.CompactionID) != strings.TrimSpace(req.PreviousCompactionID) ||
 		previous.CompactionGeneration != req.PreviousGeneration ||
 		strings.TrimSpace(previous.CompactionWindowID) != strings.TrimSpace(req.PreviousWindowID) ||

@@ -158,6 +158,10 @@ func (mutation *canonicalJournalMutation) append(entry Entry, options AppendOpti
 }
 
 func (mutation *canonicalJournalMutation) appendFact(entry Entry, options AppendOptions, settlement bool) (Entry, error) {
+	return mutation.appendProjectedFact(entry, options, settlement, nil)
+}
+
+func (mutation *canonicalJournalMutation) appendProjectedFact(entry Entry, options AppendOptions, settlement bool, checkpoint verifiedCheckpoint) (Entry, error) {
 	previous := mutation.meta
 	if options.Now.IsZero() && entry.CreatedAt.IsZero() {
 		options.Now = mutation.repo.now()
@@ -166,7 +170,7 @@ func (mutation *canonicalJournalMutation) appendFact(entry Entry, options Append
 	if err != nil {
 		return Entry{}, fmt.Errorf("append %s: %w", entry.Type, err)
 	}
-	projected, err := appendCanonicalQuery(mutation.ctx, mutation.tx, previous, meta, saved, mutation.query)
+	projected, err := appendCanonicalQuery(mutation.ctx, mutation.tx, previous, meta, saved, mutation.query, checkpoint)
 	if err != nil {
 		return Entry{}, fmt.Errorf("index %s: %w", entry.Type, err)
 	}

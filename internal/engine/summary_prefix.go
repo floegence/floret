@@ -31,7 +31,7 @@ func (e *Engine) summaryBase(ctx context.Context, opts Options, step int, histor
 func summarySurface(req provider.Request) provider.Request {
 	base := provider.Request{Provider: req.Provider, Model: req.Model, Reasoning: req.Reasoning, Tools: req.Tools, HostedTools: req.HostedTools, Cache: req.Cache, PreviousState: req.PreviousState, PromptScopeID: req.PromptScopeID}
 	if len(req.Messages) > 0 && req.Messages[0].Role == session.System {
-		base.Messages = req.Messages[:1:1]
+		base.Messages = []session.Message{req.Messages[0]}
 	}
 	if req.EphemeralUser != nil || req.RawPlan.CanonicalLineageReset {
 		base.PreviousState = nil

@@ -482,10 +482,7 @@ func EstimateMessageContext(systemPrompt string, history []session.Message, poli
 	if systemPrompt != "" {
 		estimate.PrefixTokens += EstimateTextTokens(systemPrompt)
 	}
-	projected, _, _ := session.ProjectProviderHistory(history, "")
-	for _, msg := range projected {
-		estimate.MessageTokens += EstimateMessageTokens(msg)
-	}
+	session.VisitProviderHistory(history, func(msg session.Message) { estimate.MessageTokens += EstimateMessageTokens(msg) })
 	estimate.InputTokens = estimate.PrefixTokens + estimate.MessageTokens
 	return UsageFromMessageContextEstimate(estimate, policy)
 }

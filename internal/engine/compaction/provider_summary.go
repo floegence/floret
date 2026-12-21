@@ -58,6 +58,10 @@ type summaryBatch struct {
 	bytes    int
 }
 
+// SummaryPrefixOnly identifies the built-in writer, which consumes the
+// projected prefix through the cut and never inspects a second head or tail.
+func (ProviderSummaryGenerator) SummaryPrefixOnly() {}
+
 func (g ProviderSummaryGenerator) GenerateSummary(ctx context.Context, prep sessioncompaction.Preparation) (string, error) {
 	summary, _, err := g.GenerateSummaryWithDetails(ctx, prep)
 	return summary, err
@@ -103,6 +107,13 @@ func (g ProviderSummaryGenerator) GenerateSummaryWithDetails(ctx context.Context
 	ends := exchangeEnds(history)
 	group, start := 0, 0
 	maxGroups := len(ends)
+	// A checkpoint has already been requested. Size the first speculative
+	// batch by whole exchanges instead of constructing another full transport
+	// for a context far larger than the writer window. Admission still measures
+	// each exact rendered request. No exchange is removed from the input.
+	if limit := contextpolicy.SummaryInputLimit(policy, reserve, g.InputLimit); len(ends) > 1 && limit > 0 && prep.Result.TokensBefore/2 > limit {
+		maxGroups = max(1, splitExchanges(history, 0, ends, prep.Result.TokensBefore, limit))
+	}
 	var fragments []sessioncompaction.SummaryTranscriptMessage
 	var cursor transcriptCursor
 	var capacityErr error

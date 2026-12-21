@@ -101,3 +101,20 @@ func TestWebFetchActivityValidatesBoundedMetadata(t *testing.T) {
 		}
 	}
 }
+
+func TestActivityRejectsDuplicateAndUnknownNestedFields(t *testing.T) {
+	const good = `{"label":"Fetch","renderer":"web_fetch","payload":{"url":"https://example.com","status":"running"}}`
+	var dst ActivityPresentation
+	if err := json.Unmarshal([]byte(good), &dst); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{
+		strings.Replace(good, "{", `{"label":"other",`, 1),
+		strings.Replace(good, `"url":`, `"url":"different","url":`, 1),
+		strings.Replace(good, `"url":`, `"invalid":123,"url":`, 1), good + "{}",
+	} {
+		if err := dst.UnmarshalJSON([]byte(data)); err == nil {
+			t.Errorf("accepted invalid activity %s", data)
+		}
+	}
+}

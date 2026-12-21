@@ -205,9 +205,9 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	if start == len(history) {
 		return prepareEntireHistory(ctx, req, history, previousBaseline, usageBefore, generator)
 	}
-	head := append([]session.Message(nil), history[:start]...)
+	head := history[:start:start]
 	tail := append([]session.Message(nil), history[start:]...)
-	projectedHead, _, _ := session.ProjectProviderHistory(head, "")
+
 	firstKept := firstEntryID(tail)
 	compactedThrough := lastEntryID(head)
 	details := map[string]string{
@@ -253,8 +253,8 @@ func Prepare(ctx context.Context, req Request, generator SummaryGenerator) (Prep
 	if err := normalizeResultWindow(&result, req); err != nil {
 		return Preparation{}, err
 	}
-	prep := Preparation{Request: req, CompactedHead: projectedHead, RetainedTail: tail, Result: result}
-	summary, generationDetails, err := generateSummary(ctx, generator, providerSummaryPreparation(prep))
+	prep := Preparation{Request: req, RetainedTail: tail, Result: result}
+	summary, generationDetails, err := generateSummary(ctx, generator, &prep, head)
 	if err != nil {
 		return Preparation{}, err
 	}
@@ -287,7 +287,35 @@ func BuildActiveMessagesWithKeptUsers(result Result, keptUsers, tail []session.M
 	return buildActiveMessages(result, keptUsers, tail)
 }
 
-func generateSummary(ctx context.Context, generator SummaryGenerator, prep Preparation) (string, SummaryGenerationDetails, error) {
+func generateSummary(ctx context.Context, generator SummaryGenerator, prep *Preparation, head []session.Message) (string, SummaryGenerationDetails, error) {
+	_, prefixOnly := generator.(interface{ SummaryPrefixOnly() })
+	// The built-in writer only needs the exact prefix. Project the returned
+	// head after the writer releases its input, keeping custom writers unchanged.
+	input := *prep
+	if prefixOnly {
+		for index, m := range prep.Request.History {
+			if m.EntryID != "" && m.EntryID == prep.Result.CompactedThroughEntryID {
+				input.Request.History = providerSummaryMessages(prep.Request.History[:index+1])
+				input.PrefixMessageCount = len(input.Request.History)
+				break
+			}
+		}
+	}
+	if input.PrefixMessageCount == 0 {
+		prep.CompactedHead, _, _ = session.ProjectProviderHistory(head, "")
+		input = providerSummaryPreparation(*prep)
+	} else {
+		input.RetainedTail = nil
+		input = scrubSummaryInput(input)
+	}
+	summary, details, err := writeSummary(ctx, generator, input)
+	if err == nil && prep.CompactedHead == nil {
+		prep.CompactedHead, _, _ = session.ProjectProviderHistory(head, "")
+	}
+	return summary, details, err
+}
+
+func writeSummary(ctx context.Context, generator SummaryGenerator, prep Preparation) (string, SummaryGenerationDetails, error) {
 	if generatorWithDetails, ok := generator.(summaryGeneratorWithDetails); ok {
 		return generatorWithDetails.GenerateSummaryWithDetails(ctx, prep)
 	}
@@ -523,16 +551,17 @@ func providerSummaryPreparation(prep Preparation) Preparation {
 	out := prep
 	for index, message := range prep.Request.History {
 		if message.EntryID != "" && message.EntryID == prep.Result.CompactedThroughEntryID {
-			prefix, _, _ := session.ProjectProviderHistory(prep.Request.History[:index+1], "")
-			out.PrefixMessageCount = len(prefix)
+			session.VisitProviderHistory(prep.Request.History[:index+1], func(session.Message) { out.PrefixMessageCount++ })
 			break
 		}
 	}
-	out.Request = prep.Request
-	out.Request.SupplementalAnchorEntryID = ""
 	out.Request.History = providerSummaryMessages(prep.Request.History)
 	out.CompactedHead = providerSummaryMessages(prep.CompactedHead)
 	out.RetainedTail = providerSummaryMessages(prep.RetainedTail)
+	return scrubSummaryInput(out)
+}
+func scrubSummaryInput(out Preparation) Preparation {
+	out.Request.SupplementalAnchorEntryID = ""
 	out.ActiveMessages = nil
 	out.Result.FirstKeptEntryID = ""
 	out.Result.KeptUserEntryIDs = nil
@@ -550,8 +579,16 @@ func providerSummaryMessages(messages []session.Message) []session.Message {
 }
 
 func stripEmptyMessages(messages []session.Message) []session.Message {
-	out := make([]session.Message, 0, len(messages))
-	for _, msg := range messages {
+	firstEmpty := 0
+	for firstEmpty < len(messages) && messages[firstEmpty].Role != "" {
+		firstEmpty++
+	}
+	if firstEmpty == len(messages) {
+		return messages
+	}
+	out := make([]session.Message, firstEmpty, len(messages))
+	copy(out, messages[:firstEmpty])
+	for _, msg := range messages[firstEmpty:] {
 		if msg.Role == "" {
 			continue
 		}
@@ -1148,9 +1185,9 @@ func prepareEntireHistory(ctx context.Context, req Request, history []session.Me
 	if err := normalizeResultWindow(&result, req); err != nil {
 		return Preparation{}, err
 	}
-	projectedHead, _, _ := session.ProjectProviderHistory(history, "")
-	prep := Preparation{Request: req, CompactedHead: projectedHead, Result: result}
-	summary, generationDetails, err := generateSummary(ctx, generator, providerSummaryPreparation(prep))
+
+	prep := Preparation{Request: req, Result: result}
+	summary, generationDetails, err := generateSummary(ctx, generator, &prep, history)
 	if err != nil {
 		return Preparation{}, err
 	}

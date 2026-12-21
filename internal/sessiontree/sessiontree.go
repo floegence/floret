@@ -3079,6 +3079,18 @@ func validateEntryMessageAttachmentPlacement(entry Entry) error {
 }
 
 func ValidateEntryIntegrity(entry Entry) error {
+	if err := validateEntryFactsAndDigest(entry, stableHash(entry.Raw)); err != nil {
+		return err
+	}
+	if rawForEntry(entry) != entry.Raw {
+		return ErrAuthorityCorrupt
+	}
+	return nil
+}
+
+// SQLite constructs Raw directly from the restored facts. Other callers must
+// additionally verify that the supplied Raw matches those facts.
+func validateEntryFactsAndDigest(entry Entry, digest string) error {
 	if entry.Type == EntryReferenceHistory {
 		if _, err := decodeReferenceHistory(entry); err != nil {
 			return err
@@ -3109,10 +3121,7 @@ func ValidateEntryIntegrity(entry Entry) error {
 	if err := ValidateEntryMessageReferences(entry); err != nil {
 		return ErrAuthorityCorrupt
 	}
-	if strings.TrimSpace(entry.Raw) == "" || strings.TrimSpace(entry.RawHash) == "" || stableHash(entry.Raw) != entry.RawHash {
-		return ErrAuthorityCorrupt
-	}
-	if rawForEntry(entry) != entry.Raw {
+	if strings.TrimSpace(entry.Raw) == "" || strings.TrimSpace(entry.RawHash) == "" || digest != entry.RawHash {
 		return ErrAuthorityCorrupt
 	}
 	return nil
@@ -3188,7 +3197,11 @@ func canonicalRawValue(entry Entry) canonicalEntryRaw {
 }
 
 func stableHash(value string) string {
-	sum := sha256.Sum256([]byte(value))
+	return stableHashBytes([]byte(value))
+}
+
+func stableHashBytes(data []byte) string {
+	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }
 

@@ -26,12 +26,37 @@ type compactionFixtureRepo interface {
 
 func compactionCommitFixture(t *testing.T, repo compactionFixtureRepo) ContextCompactionCommit {
 	t.Helper()
+	return compactionCommitWithSnapshot(t, repo, nil)
+}
+
+func TestMemberCompactionCommitsManagedSourceIdentity(t *testing.T) {
+	repo, path := newTestMemberRepo(t)
+	install := compactionCommitWithSnapshot(t, repo, modelSourceSnapshot("durable fact"))
+	if _, err := repo.CommitContextCompaction(t.Context(), install); err != nil {
+		t.Fatal(err)
+	}
+	before := assertModelContextSources(t, repo, "thread")
+	if len(before.Messages) != 1 || before.Messages[0].EntryID == "" {
+		t.Fatal("missing managed baseline")
+	}
+	if err := repo.backend.Close(); err != nil {
+		t.Fatal(err)
+	}
+	repo, _ = openDiskMemberRepo(t, path, false)
+	after := assertModelContextSources(t, repo, "thread")
+	if !reflect.DeepEqual(before.Messages, after.Messages) {
+		t.Fatal("restarted projection changed")
+	}
+}
+
+func compactionCommitWithSnapshot(t *testing.T, repo compactionFixtureRepo, snapshot *session.ModelContextSnapshot) ContextCompactionCommit {
+	t.Helper()
 	ctx := t.Context()
 	now := time.Now()
 	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "seed", RunID: "seed-run", LogicalRequestID: "seed", RequestFingerprint: "seed", InputRequestFingerprint: "seed", Input: session.Message{Role: session.User, Content: strings.Repeat("durable fact ", 500)}}); err != nil {
+	if _, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: "thread", TurnID: "seed", RunID: "seed-run", LogicalRequestID: "seed", RequestFingerprint: "seed", InputRequestFingerprint: "seed", Input: session.Message{Role: session.User, Content: strings.Repeat("durable fact ", 500), ModelContextSnapshot: snapshot}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := repo.Append(ctx, Entry{ThreadID: "thread", TurnID: "seed", RunID: "seed-run", Type: EntryAssistantMessage, Message: session.Message{Role: session.Assistant, Content: "Acknowledged."}}, AppendOptions{}); err != nil {

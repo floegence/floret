@@ -3,15 +3,122 @@ package sessiontree
 import (
 	"context"
 	"errors"
+	"strings"
+
+	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
 )
 
-// CompactionPath is validated in full but only usable as input to
-// BuildProviderContext. Journal-only tool presentation is not retained.
-func CompactionPath(ctx context.Context, repo JournalRepo, thread, leaf string) ([]Entry, error) {
-	if backend, ok := repo.(*BackendRepo); ok {
-		return backend.readPath(ctx, thread, leaf, true)
+// A normal SQLite path is already ordered and unique. Reduce each verified
+// entry before reading the next page. A Retry can discard a suffix, so only
+// that case needs selection over the original entries in the same transaction.
+type forwardContext struct {
+	ContextReducer
+	previous Entry
+	count    int
+}
+
+var errSelectRetryPath = errors.New("retry requires context selection")
+
+func (p *forwardContext) reserve(depth int64) {
+	if depth >= 1024 {
+		p.messages = make([]session.Message, 0, min(depth, 256<<10))
 	}
-	return repo.Path(ctx, thread, leaf)
+}
+
+func (p *forwardContext) add(entry Entry) error {
+	if strings.TrimSpace(entry.ID) == "" {
+		return ErrAuthorityCorrupt
+	}
+	if hasRetrySource(entry) {
+		return errSelectRetryPath
+	}
+	if entry.Type == EntryCompaction {
+		p.previous = entry
+	}
+	p.count++
+	return p.Append([]Entry{contextSource(entry)})
+}
+
+func selectedContext(path []Entry) (forwardContext, error) {
+	p, err := BuildProviderContext(path)
+	if err != nil {
+		return forwardContext{}, err
+	}
+	return forwardContext{ContextReducer: p.ContextReducer, previous: p.PreviousCompaction(), count: len(path)}, nil
+}
+
+func readCompactionContext(ctx context.Context, tx spi.ReadTx, thread, leaf string) (forwardContext, error) {
+	var p forwardContext
+	if journal := member.From(tx); journal != nil && leaf != "" {
+		node, err := readEntryLocator(tx, thread, leaf)
+		if err != nil {
+			return p, err
+		}
+		if node.Depth <= 0 {
+			return p, ErrAuthorityCorrupt
+		}
+		p.reserve(node.Depth)
+		err = journal.VisitPathAfter(leaf, 0, func(event member.EntryEvent) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			entry, err := completeMemberPathEntry(journal, event)
+			if err != nil {
+				return err
+			}
+			return p.add(entry)
+		})
+		if !errors.Is(err, errSelectRetryPath) {
+			return p, err
+		}
+		p = forwardContext{}
+	}
+	path, err := readCanonicalPath(ctx, tx, thread, leaf, true)
+	if err != nil {
+		return forwardContext{}, err
+	}
+	return selectedContext(path)
+}
+
+// CompactionContext authenticates the complete path, including non-model
+// records, without retaining a second transcript of raw events and activities.
+func CompactionContext(ctx context.Context, repo JournalRepo, thread, leaf string) ([]session.Message, Entry, error) {
+	// The storage kernel embeds BackendRepo. Dispatch on the capability so
+	// wrapped backends keep the same transaction and bounded read path.
+	if reader, ok := repo.(interface {
+		readCompactionProjection(context.Context, string, string) ([]session.Message, Entry, error)
+	}); ok {
+		return reader.readCompactionProjection(ctx, thread, leaf)
+	}
+	entries, err := repo.Path(ctx, thread, leaf)
+	if err != nil {
+		return nil, Entry{}, err
+	}
+	projection, err := selectedContext(entries)
+	if err != nil {
+		return nil, Entry{}, err
+	}
+	return projection.Messages(), projection.previous, nil
+}
+
+func (repo *BackendRepo) readCompactionProjection(ctx context.Context, thread, leaf string) (messages []session.Message, previous Entry, err error) {
+	err = repo.canonicalThreadView(ctx, thread, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if leaf == "" {
+			leaf = meta.LeafID
+		}
+		projection, readErr := readCompactionContext(ctx, tx, thread, leaf)
+		if readErr == nil {
+			messages, previous = projection.Messages(), projection.previous
+		}
+		return readErr
+	}, func(memory *MemoryRepo) error {
+		var readErr error
+		messages, previous, readErr = CompactionContext(ctx, memory, thread, leaf)
+		return readErr
+	})
+	return
 }
 
 func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req ContextCompactionCommit) (ContextCompactionCommitResult, error) {
@@ -34,15 +141,21 @@ func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req Contex
 		}
 		// Compaction explicitly consumes the complete eligible canonical history.
 		// Ordinary turn writes do not use this full-context operation.
-		path, err := readCanonicalPath(ctx, mutation.tx, threadID, mutation.meta.LeafID, true)
+		leaf := mutation.meta.LeafID
+		active, err := readCompactionContext(ctx, mutation.tx, threadID, leaf)
 		if err != nil {
 			return err
 		}
-		if _, err := projectContextCompactionCommit(path, req); err != nil {
+		projected, err := validateCompactionProjection(active, req)
+		if err != nil {
 			return err
 		}
 		for index, pending := range []Entry{req.Summary, req.Lifecycle, req.Estimate} {
-			entry, err := mutation.append(pending, AppendOptions{})
+			var checkpoint verifiedCheckpoint
+			if index == 0 {
+				checkpoint = projected
+			}
+			entry, err := mutation.appendProjectedFact(pending, AppendOptions{}, false, checkpoint)
 			if err != nil {
 				return err
 			}
@@ -63,28 +176,28 @@ func (repo *BackendRepo) CommitContextCompaction(ctx context.Context, req Contex
 		}
 		// Appends cannot change the validated prefix in this transaction.
 		// Read back every appended fact and verify the link across the cut.
-		if len(path) == 0 {
+		if active.count == 0 {
 			return ErrAuthorityCorrupt
 		}
-		err = visitCanonicalPathMetadataAfter(ctx, mutation.tx, threadID, mutation.meta.LeafID, path[len(path)-1].PathDepth, func(entry Entry) error {
-			last := path[len(path)-1]
-			if entry.ParentID != last.ID || entry.PathDepth != last.PathDepth+1 {
+		depth := int64(active.count)
+		err = visitCanonicalPathMetadataAfter(ctx, mutation.tx, threadID, mutation.meta.LeafID, depth, func(entry Entry) error {
+			if entry.ParentID != leaf || entry.PathDepth != depth+1 {
 				return ErrAuthorityCorrupt
 			}
 			complete, err := completeLocatedEntry(ctx, mutation.tx, entry)
 			if err != nil {
 				return err
 			}
-			path = append(path, complete)
-			return nil
+			leaf, depth = entry.ID, entry.PathDepth
+			return active.Append([]Entry{complete})
 		})
 		if err != nil {
 			return err
 		}
-		if path[len(path)-1].ID != mutation.meta.LeafID {
+		if leaf != mutation.meta.LeafID {
 			return ErrAuthorityCorrupt
 		}
-		result.Messages, err = BuildContextChecked(path, ContextOptions{})
+		result.Messages = active.Messages()
 		return err
 	}, func(memory *MemoryRepo) error {
 		var err error

@@ -25,10 +25,26 @@ func ProjectPreRangeHistory(history []Message) []Message {
 }
 
 func projectProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange bool) ([]Message, int, error) {
+	// Reserve room for the system prefix when a private projection is reused.
+	out := make([]Message, 0, len(history)+1)
+	index, err := visitProviderHistory(history, supplementalAnchorEntryID, includeReadRange, func(m Message) { out = append(out, m) })
+	if err != nil {
+		return nil, -1, err
+	}
+	return out, index, nil
+}
+
+// VisitProviderHistory emits exactly the same projection as ProjectProviderHistory
+// without retaining an extra transcript for counts and estimates.
+func VisitProviderHistory(history []Message, visit func(Message)) {
+	_, _ = visitProviderHistory(history, "", true, visit)
+}
+
+func visitProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange bool, visit func(Message)) (int, error) {
 	anchor := strings.TrimSpace(supplementalAnchorEntryID)
 	insertAt := -1
 	anchorMatches := 0
-	out := make([]Message, 0, len(history))
+	count := 0
 	var current *ModelContextSnapshot
 	for _, original := range history {
 		isAnchor := anchor != "" && original.EntryID == anchor
@@ -62,19 +78,22 @@ func projectProviderHistory(history []Message, supplementalAnchorEntryID string,
 		message.ModelContextSnapshot = nil
 		message.Activity = nil
 		message.ControlSignal = nil
-		out = append(out, message)
+		visit(message)
+		count++
 		if message.GoalContextBaseline != "" {
-			out = append(out, Message{Role: User, Kind: MessageKindGoalContext, Content: message.GoalContextBaseline})
+			visit(Message{Role: User, Kind: MessageKindGoalContext, Content: message.GoalContextBaseline})
+			count++
 		}
 		if isAnchor {
-			insertAt = len(out)
+			insertAt = count
 		}
 		if update != "" && message.Kind != MessageKindModelContext {
-			out = append(out, Message{Role: User, Kind: MessageKindModelContext, Content: update, ModelContextParts: parts})
+			visit(Message{Role: User, Kind: MessageKindModelContext, Content: update, ModelContextParts: parts})
+			count++
 		}
 	}
 	if anchor != "" && anchorMatches != 1 {
-		return nil, -1, errors.New("supplemental context anchor must match exactly one canonical message")
+		return -1, errors.New("supplemental context anchor must match exactly one canonical message")
 	}
-	return out, insertAt, nil
+	return insertAt, nil
 }

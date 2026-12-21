@@ -363,6 +363,7 @@ type ProviderRequestCheckpointer interface {
 // observes the exact candidate without publishing partial cache state.
 type PreparedStore struct {
 	base     Store
+	pending  *pendingPlan
 	segments []Segment
 	toolsets []ToolsetSnapshot
 }
@@ -403,6 +404,9 @@ func (s *PreparedStore) ActiveToolset(ctx context.Context, promptScopeID, provid
 }
 
 func (s *PreparedStore) AppendProviderRequest(ctx context.Context, request ProviderRequestRecord) error {
+	if s.pending != nil {
+		return errors.New("unmaterialized provider request")
+	}
 	segments := append([]Segment(nil), s.segments...)
 	toolsets := make([]ToolsetSnapshot, len(s.toolsets))
 	for index := range s.toolsets {
@@ -851,7 +855,71 @@ type Renderer interface {
 	ToolRaw(ToolDefinition) (string, string, error)
 }
 
+// A gateway consumes only the detached message projection. Bind the entire
+// ordered prefix before measuring it, but stage the large cache records only
+// for sendable requests. Reproject the canonical source with the same clock
+// and store snapshot and verify it against the measured plan. Renderers with
+// adapter-specific state stay single pass.
+type pendingPlan struct {
+	input    BuildInput
+	existing []Segment
+	sources  [sha256.Size]byte
+}
+
+// Provenance is not present in rendered bytes. Bind it independently so a
+// different branch cannot inherit a measured plan with identical content.
+func gatewaySources(messages []session.Message) [sha256.Size]byte {
+	h := sha256.New()
+	encoder := json.NewEncoder(h)
+	for _, m := range messages {
+		_ = encoder.Encode([4]string{m.EntryID, m.ParentEntryID, m.CompactionID, m.CompactionWindowID})
+		_ = encoder.Encode(m.CompactionGeneration)
+	}
+	var digest [sha256.Size]byte
+	h.Sum(digest[:0])
+	return digest
+}
+
+// PreviewGatewayPlan omits the large message slice when staging. After
+// validating lineage, the owner can recycle that projection for TakeGatewayMessages.
+func (s *PreparedStore) PreviewGatewayPlan(ctx context.Context, input BuildInput) (RawPlan, []session.Message, error) {
+	if input.Renderer != nil || len(input.History) < 4096 {
+		return BuildPlan(ctx, s, input)
+	}
+	if s.pending != nil {
+		return RawPlan{}, nil, errors.New("provider request already staged")
+	}
+	return buildPlan(ctx, s, input, s)
+}
+
+func (s *PreparedStore) Materialize(ctx context.Context, plan *RawPlan, history []session.Message) ([]session.Message, error) {
+	p := s.pending
+	if p == nil {
+		return nil, nil
+	}
+	input := p.input
+	input.History, _, _ = session.ProjectProviderHistory(history, "")
+	if gatewaySources(input.History) != p.sources {
+		return nil, errors.New("gateway sources changed after measurement")
+	}
+	full, _, err := renderPlan(ctx, s, input, p.existing, false, false)
+	if err != nil {
+		return nil, err
+	}
+	if full.PrefixHash != plan.PrefixHash || !slices.Equal(full.SegmentIDs, plan.SegmentIDs) || !slices.Equal(full.SegmentStates, plan.SegmentStates) {
+		return nil, errors.New("gateway plan changed after measurement")
+	}
+	plan.Segments = full.Segments
+	messages := s.TakeGatewayMessages(input.History)
+	s.pending = nil
+	return messages, nil
+}
+
 func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []session.Message, error) {
+	return buildPlan(ctx, store, input, nil)
+}
+
+func buildPlan(ctx context.Context, store Store, input BuildInput, preview *PreparedStore) (RawPlan, []session.Message, error) {
 	if store == nil {
 		store = NewMemoryStore()
 	}
@@ -873,6 +941,14 @@ func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []s
 	if err != nil {
 		return RawPlan{}, nil, err
 	}
+	if preview != nil {
+		preview.pending = &pendingPlan{input: input, existing: existing, sources: gatewaySources(input.History)}
+		preview.pending.input.History = nil
+	}
+	return renderPlan(ctx, store, input, existing, preview != nil, preview == nil)
+}
+
+func renderPlan(ctx context.Context, store Store, input BuildInput, existing []Segment, preview, project bool) (RawPlan, []session.Message, error) {
 	byFingerprint := map[string]Segment{}
 	for _, seg := range existing {
 		if _, ok := byFingerprint[seg.Fingerprint]; !ok {
@@ -889,13 +965,37 @@ func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []s
 	plan.RenderLineageKey = renderLineageKey(input.Provider, input.Model, input.AdapterVersion, input.CacheNamespace)
 	plan.CompactionGeneration, plan.CompactionWindowID, plan.CompactionEntryID = activeCompactionWindow(input.History)
 	var requestMessages []session.Message
+	// Each message contributes one segment. Reserve their storage together so
+	// growing slices do not retain successive copies during a single build.
+	if n := len(input.History); n >= 1024 {
+		total := n + len(input.Toolset.Tools) + 2
+		if project {
+			requestMessages = make([]session.Message, 0, n+1)
+		}
+		if !preview {
+			plan.Segments = make([]Segment, 0, total)
+		}
+		plan.SegmentIDs = make([]string, 0, total)
+		plan.SegmentStates = make([]string, 0, total)
+		if prepared, ok := store.(*PreparedStore); ok && !preview && len(existing) < total {
+			prepared.segments = slices.Grow(prepared.segments, total)
+		}
+	}
 	sequence := nextSequence(existing)
+	prefix := sha256.New()
 	add := func(seg Segment, created bool) error {
 		plan.SegmentIDs = append(plan.SegmentIDs, seg.ID)
-		plan.Segments = append(plan.Segments, seg)
+		prefix.Write([]byte(seg.Raw))
+		prefix.Write([]byte{0})
+		if !preview {
+			plan.Segments = append(plan.Segments, seg)
+		}
 		if created {
 			plan.NewSegments++
 			plan.SegmentStates = append(plan.SegmentStates, "new")
+			if preview {
+				return nil
+			}
 			return store.AppendSegment(ctx, seg)
 		}
 		plan.ReusedSegments++
@@ -941,13 +1041,17 @@ func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []s
 			if err := add(existing, false); err != nil {
 				return RawPlan{}, nil, err
 			}
-			requestMessages = append(requestMessages, existing.Message.toSession())
+			if project {
+				requestMessages = append(requestMessages, existing.Message.toSession())
+			}
 		} else {
 			sequence++
 			if err := add(seg, true); err != nil {
 				return RawPlan{}, nil, err
 			}
-			requestMessages = append(requestMessages, seg.Message.toSession())
+			if project {
+				requestMessages = append(requestMessages, seg.Message.toSession())
+			}
 		}
 	}
 	for _, msg := range input.History {
@@ -957,9 +1061,9 @@ func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []s
 		}
 		// Canonical projection owns transient provenance. Cached wire snapshots
 		// deliberately omit it and must not reconstruct the active model input.
-		projected := seg.Message.toSession()
-		projected.ModelContextParts = append([]session.ModelContextPart(nil), msg.ModelContextParts...)
-		requestMessages = append(requestMessages, projected)
+		if project {
+			requestMessages = append(requestMessages, projectMessage(seg.Message, msg))
+		}
 		if existing, ok := byFingerprint[seg.Fingerprint]; ok {
 			existing = segmentForCurrentRef(existing, seg)
 			if err := add(existing, false); err != nil {
@@ -972,7 +1076,7 @@ func BuildPlan(ctx context.Context, store Store, input BuildInput) (RawPlan, []s
 			return RawPlan{}, nil, err
 		}
 	}
-	plan.PrefixHash = HashStrings(segmentRaws(plan.Segments)...)
+	plan.PrefixHash = hex.EncodeToString(prefix.Sum(nil))
 	plan.PayloadHash = HashStrings(plan.PrefixHash, plan.HostedToolsetHash)
 	return plan, requestMessages, nil
 }
@@ -1287,21 +1391,37 @@ func retryContextExtension(message session.Message, runID string) bool {
 	}
 }
 
+// Keep the published lexicographic map order in both canonical encodings.
+// A typed layout avoids building and sorting a map per historical item.
 func canonicalMessageHash(message session.Message) string {
-	return StableHash(mustCanonical(map[string]any{
-		"role":                  message.Role,
-		"content":               message.Content,
-		"attachments":           message.Attachments,
-		"references":            message.References,
-		"reasoning":             message.Reasoning,
-		"tool_call_id":          message.ToolCallID,
-		"tool_name":             message.ToolName,
-		"tool_args":             message.ToolArgs,
-		"tool_result":           message.ToolResult,
-		"kind":                  message.Kind,
-		"compaction_id":         message.CompactionID,
-		"compaction_generation": message.CompactionGeneration,
-		"compaction_window_id":  message.CompactionWindowID,
+	return StableHash(mustCanonical(struct {
+		Attachments          []session.MessageAttachment `json:"attachments"`
+		CompactionGeneration int                         `json:"compaction_generation"`
+		CompactionID         string                      `json:"compaction_id"`
+		CompactionWindowID   string                      `json:"compaction_window_id"`
+		Content              string                      `json:"content"`
+		Kind                 session.MessageKind         `json:"kind"`
+		Reasoning            string                      `json:"reasoning"`
+		References           []session.MessageReference  `json:"references"`
+		Role                 session.Role                `json:"role"`
+		ToolArgs             string                      `json:"tool_args"`
+		ToolCallID           string                      `json:"tool_call_id"`
+		ToolName             string                      `json:"tool_name"`
+		ToolResult           *session.ToolResultView     `json:"tool_result"`
+	}{
+		Attachments:          message.Attachments,
+		CompactionGeneration: message.CompactionGeneration,
+		CompactionID:         message.CompactionID,
+		CompactionWindowID:   message.CompactionWindowID,
+		Content:              message.Content,
+		Kind:                 message.Kind,
+		Reasoning:            message.Reasoning,
+		References:           message.References,
+		Role:                 message.Role,
+		ToolArgs:             message.ToolArgs,
+		ToolCallID:           message.ToolCallID,
+		ToolName:             message.ToolName,
+		ToolResult:           message.ToolResult,
 	}))
 }
 
@@ -1776,7 +1896,7 @@ func Messages(plan RawPlan) []session.Message {
 	return out
 }
 
-func newMessageSegment(input BuildInput, kind SegmentKind, msg session.Message, sequence int64) (Segment, error) {
+func snapshotMessage(msg session.Message) MessageSnapshot {
 	snap := MessageSnapshot{
 		Role:        string(msg.Role),
 		Content:     msg.Content,
@@ -1790,6 +1910,38 @@ func newMessageSegment(input BuildInput, kind SegmentKind, msg session.Message, 
 	if msg.Role == session.Tool && msg.ToolResult != nil {
 		snap.Attachments = session.CloneMessageAttachments(msg.ToolResult.Attachments)
 	}
+	return snap
+}
+
+// TakeGatewayMessages consumes the private lineage projection in place. Move
+// backwards to make room for the system prefix without aliasing later items.
+func (s *PreparedStore) TakeGatewayMessages(projected []session.Message) []session.Message {
+	prompt := s.pending.input.SystemPrompt
+	n := len(projected)
+	if prompt != "" {
+		projected = append(projected, session.Message{})
+	}
+	offset := len(projected) - n
+	for i := n - 1; i >= 0; i-- {
+		m := projected[i]
+		projected[i+offset] = projectMessage(snapshotMessage(m), m)
+	}
+	if prompt != "" {
+		projected[0] = session.Message{Role: session.System, Content: prompt}
+	}
+	return projected
+}
+
+func (s *PreparedStore) PendingGatewayPlan() bool { return s.pending != nil }
+
+func projectMessage(snap MessageSnapshot, message session.Message) session.Message {
+	projected := snap.toSession()
+	projected.ModelContextParts = append([]session.ModelContextPart(nil), message.ModelContextParts...)
+	return projected
+}
+
+func newMessageSegment(input BuildInput, kind SegmentKind, msg session.Message, sequence int64) (Segment, error) {
+	snap := snapshotMessage(msg)
 	entryID := msg.EntryID
 	parentEntryID := msg.ParentEntryID
 	generation := msg.CompactionGeneration
@@ -1806,16 +1958,26 @@ func newMessageSegment(input BuildInput, kind SegmentKind, msg session.Message, 
 		}
 	}
 	if raw == "" {
-		raw = mustCanonical(map[string]any{
-			"kind":         kind,
-			"role":         snap.Role,
-			"content":      snap.Content,
-			"attachments":  snap.Attachments,
-			"reasoning":    snap.Reasoning,
-			"tool_call_id": snap.ToolCallID,
-			"tool_name":    snap.ToolName,
-			"tool_args":    snap.ToolArgs,
-			"message_kind": snap.Kind,
+		raw = mustCanonical(struct {
+			Attachments []session.MessageAttachment `json:"attachments"`
+			Content     string                      `json:"content"`
+			Kind        SegmentKind                 `json:"kind"`
+			MessageKind string                      `json:"message_kind"`
+			Reasoning   string                      `json:"reasoning"`
+			Role        string                      `json:"role"`
+			ToolArgs    string                      `json:"tool_args"`
+			ToolCallID  string                      `json:"tool_call_id"`
+			ToolName    string                      `json:"tool_name"`
+		}{
+			Attachments: snap.Attachments,
+			Content:     snap.Content,
+			Kind:        kind,
+			MessageKind: snap.Kind,
+			Reasoning:   snap.Reasoning,
+			Role:        snap.Role,
+			ToolArgs:    snap.ToolArgs,
+			ToolCallID:  snap.ToolCallID,
+			ToolName:    snap.ToolName,
 		})
 	}
 	fingerprint := StableHash(raw)

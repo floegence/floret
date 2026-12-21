@@ -243,8 +243,12 @@ func restoreMemberEntry(journal *member.Journal, event member.EntryEvent, data *
 			return Entry{}, err
 		}
 	}
-	entry.Raw = rawForEntry(entry)
-	if err := ValidateEntryIntegrity(entry); err != nil {
+	raw, err := json.Marshal(canonicalRawValue(entry))
+	if err != nil {
+		return Entry{}, errors.Join(ErrAuthorityCorrupt, err)
+	}
+	entry.Raw = string(raw)
+	if err := validateEntryFactsAndDigest(entry, stableHashBytes(raw)); err != nil {
 		return Entry{}, err
 	}
 	want, err := entryMemberEvent(entry, event.Number)

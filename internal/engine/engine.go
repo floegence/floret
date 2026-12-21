@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -220,6 +221,7 @@ type Options struct {
 	CommitMessages           func(context.Context, []session.Message) ([]session.Message, error)
 	CommitProviderContext    func(context.Context, *provider.State, ResponseOutput, []session.Message, bool) (ProviderContextCommitResult, error)
 	providerState            *runProviderState
+	measuredSummarySurface   *provider.Request
 	MaxLengthContinuations   int
 	MaxStopHookContinuations int
 	ManualCompactions        ManualCompactionSource
@@ -532,7 +534,7 @@ type Engine struct {
 }
 
 type turnState struct {
-	activeMessages       []session.Message
+	activeMessages       []session.Message // Borrowed within run. Only end publishes a separate result slice.
 	validationCorrection validationCorrectionEpisode
 }
 
@@ -662,11 +664,10 @@ func (e *Engine) Run(ctx context.Context, userText string) Result {
 	if err != nil {
 		return Result{Status: Failed, FailureOrigin: FailureOriginContract, Err: err}
 	}
-	return runner.run(ctx, userText)
+	return runner.run(ctx, userText, nil)
 }
 
 func (e *Engine) RunTurn(ctx context.Context, input RunInput) Result {
-	store := session.NewMemoryStore()
 	opts := optionsForRunInput(e.options, input)
 	if input.RunID != "" {
 		opts.RunID = input.RunID
@@ -695,21 +696,13 @@ func (e *Engine) RunTurn(ctx context.Context, input RunInput) Result {
 	}
 	opts.SupplementalContext = normalizedSupplemental
 	opts = normalizeOptions(opts)
-	if len(input.History) > 0 {
-		history := make([]session.Message, len(input.History))
-		for i, msg := range input.History {
-			history[i] = stableMessageAt(opts.RunID, i, msg)
-		}
-		if err := store.AppendTranscript(opts.RunID, history...); err != nil {
-			return Result{Status: Failed, FailureOrigin: FailureOriginStorage, Err: err}
-		}
-	}
+	store, active := session.NewTurnTranscript(opts.RunID, stableHistory(opts.RunID, input.History))
 	runner, err := e.runner(store, opts)
 	if err != nil {
 		return Result{Status: Failed, FailureOrigin: FailureOriginContract, Err: err}
 	}
 	runner.attemptEpoch = input.PreviousAttemptEpoch
-	return runner.run(ctx, "")
+	return runner.run(ctx, "", active)
 }
 
 func (e *Engine) CompactContext(ctx context.Context, input RunInput, manual ManualCompactionRequest) (result ContextCompactionResult) {
@@ -749,10 +742,7 @@ func (e *Engine) CompactContext(ctx context.Context, input RunInput, manual Manu
 		opts.TurnID = ""
 	}
 	if len(input.History) > 0 {
-		history := make([]session.Message, len(input.History))
-		for i, msg := range input.History {
-			history[i] = stableMessageAt(opts.RunID, i, msg)
-		}
+		history := stableHistory(opts.RunID, input.History)
 		if err := store.AppendTranscript(opts.RunID, history...); err != nil {
 			return ContextCompactionResult{Status: Failed, Err: err}
 		}
@@ -824,7 +814,7 @@ func (e *Engine) runner(store session.TranscriptStore, opts Options) (*Engine, e
 	}, nil
 }
 
-func (e *Engine) run(ctx context.Context, userText string) (result Result) {
+func (e *Engine) run(ctx context.Context, userText string, activeHistory []session.Message) (result Result) {
 	state := &turnState{}
 	opts := normalizeOptions(e.options)
 	owner := &runProviderState{state: provider.CloneState(opts.PreviousProviderState), commit: opts.CommitProviderContext}
@@ -881,7 +871,9 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 		return Result{Status: Failed, FailureOrigin: FailureOriginContract, Err: err}
 	}
 	supplementalTurn := len(opts.SupplementalContext) > 0
-	activeHistory, err := e.store.Transcript(opts.RunID)
+	if activeHistory == nil {
+		activeHistory, err = e.store.Transcript(opts.RunID)
+	}
 	if err != nil {
 		return Result{Status: Failed, FailureOrigin: FailureOriginStorage, Err: err}
 	}
@@ -911,7 +903,7 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 	effectCalls := make(map[string]bool)
 	started := time.Now()
 	metrics := RunMetrics{}
-	state.activeMessages = append([]session.Message(nil), activeHistory...)
+	state.activeMessages = activeHistory
 	applyMessages := func(messages []session.Message) error {
 		for _, message := range messages {
 			message = stableMessageAt(opts.RunID, len(activeHistory), message)
@@ -919,7 +911,7 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 				return err
 			}
 			activeHistory = append(activeHistory, message)
-			state.activeMessages = append([]session.Message(nil), activeHistory...)
+			state.activeMessages = activeHistory
 			if opts.CommitProviderContext == nil {
 				result, ok, err := controlstate.ResultMessage(message)
 				if err != nil {
@@ -930,7 +922,7 @@ func (e *Engine) run(ctx context.Context, userText string) (result Result) {
 						return err
 					}
 					activeHistory = append(activeHistory, result)
-					state.activeMessages = append([]session.Message(nil), activeHistory...)
+					state.activeMessages = activeHistory
 				}
 			}
 		}
@@ -993,7 +985,7 @@ steps:
 					}
 				}
 				activeHistory = history
-				state.activeMessages = session.CloneMessages(history)
+				state.activeMessages = history
 				noProgress, emptyRetries = 0, 0
 				repeats = toolRepeatGuard{}
 			}
@@ -1080,7 +1072,7 @@ steps:
 			return e.end(state, opts, step, Failed, output, err, metrics, started, RunDecision{})
 		}
 		activeHistory = preparedHistory
-		state.activeMessages = append([]session.Message(nil), activeHistory...)
+		state.activeMessages = activeHistory
 		if compacted {
 			noProgress = 0
 			repeats = toolRepeatGuard{}
@@ -1093,7 +1085,7 @@ steps:
 		var overflowCompacted bool
 		req, activeHistory, stepOutput, providerLatency, overflowCompacted, err = e.sendOrdinaryProviderRequest(ctx, opts, step, req, activeHistory, pressureTracker, &metrics, &compactionFailures)
 		pendingOutput = stepOutput.Output
-		state.activeMessages = append([]session.Message(nil), activeHistory...)
+		state.activeMessages = activeHistory
 		if overflowCompacted {
 			noProgress = 0
 			repeats = toolRepeatGuard{}
@@ -1207,7 +1199,7 @@ steps:
 			if lengthContinuations > opts.MaxLengthContinuations {
 				return e.end(state, opts, step, Failed, output, ErrProviderTruncated, metrics, started, decision)
 			}
-			state.activeMessages = append([]session.Message(nil), activeHistory...)
+			state.activeMessages = activeHistory
 			decision.ContinuationReason = ContinueProviderTruncated
 			e.emitStepEnd(opts, step, providerLatency, 0, usage, len(calls), decision)
 			continue
@@ -1723,7 +1715,7 @@ steps:
 			}
 		}
 		toolLatency := time.Since(toolStarted).Milliseconds()
-		state.activeMessages = append([]session.Message(nil), activeHistory...)
+		state.activeMessages = activeHistory
 		if err := state.validationCorrection.settleBatch(validationErrors, calls[0], false); err != nil {
 			e.emitStepEnd(opts, step, providerLatency, toolLatency, usage, len(calls), decision)
 			return e.end(state, opts, step, Failed, output, err, metrics, started, decision)
@@ -2395,6 +2387,22 @@ func (e *Engine) stableMessage(runID string, msg session.Message) session.Messag
 	return stableMessageAt(runID, index, msg)
 }
 
+// The turn store takes its own copy. Avoid copying a fully identified
+// canonical transcript just to pass it through unchanged.
+func stableHistory(runID string, history []session.Message) []session.Message {
+	for i, m := range history {
+		if strings.TrimSpace(m.EntryID) != "" {
+			continue
+		}
+		out := slices.Clone(history)
+		for j := i; j < len(out); j++ {
+			out[j] = stableMessageAt(runID, j, out[j])
+		}
+		return out
+	}
+	return history
+}
+
 func stableMessageAt(runID string, index int, msg session.Message) session.Message {
 	if strings.TrimSpace(msg.EntryID) != "" {
 		return msg
@@ -2641,11 +2649,11 @@ func (e *Engine) providerRequest(ctx context.Context, promptStore cache.Store, o
 	if err != nil {
 		return provider.Request{}, err
 	}
-	canonicalHistory := assembleMessages(systemPrompt, requestHistory)[systemOffsetForPrompt(systemPrompt):]
+	canonicalHistory := requestHistory
 	if err := session.ValidateToolHistory(canonicalHistory); err != nil {
 		return provider.Request{}, withFailureOrigin(err, FailureOriginContract)
 	}
-	plan, messages, err := cache.BuildPlan(ctx, promptStore, cache.BuildInput{
+	input := cache.BuildInput{
 		PromptScopeID:  opts.PromptScopeID,
 		RunID:          opts.RunID,
 		ThreadID:       opts.ThreadID,
@@ -2660,7 +2668,15 @@ func (e *Engine) providerRequest(ctx context.Context, promptStore cache.Store, o
 		HostedTools:    convertHostedToolDefinitions(opts.HostedToolDefinitions),
 		Renderer:       rendererForProvider(e.provider),
 		Now:            time.Now(),
-	})
+	}
+	var plan cache.RawPlan
+	var messages []session.Message
+	staged, stageOK := promptStore.(*cache.PreparedStore)
+	if _, ok := e.provider.(projectedGateway); ok && stageOK {
+		plan, messages, err = staged.PreviewGatewayPlan(ctx, input)
+	} else {
+		plan, messages, err = cache.BuildPlan(ctx, promptStore, input)
+	}
 	if err != nil {
 		return provider.Request{}, withFailureOrigin(err, FailureOriginStorage)
 	}
@@ -2679,6 +2695,11 @@ func (e *Engine) providerRequest(ctx context.Context, promptStore cache.Store, o
 			return provider.Request{}, err
 		}
 		return provider.Request{}, withFailureOrigin(err, FailureOriginContract)
+	}
+	if stageOK && staged.PendingGatewayPlan() {
+		// Lineage has consumed this detached projection. Reuse its backing array
+		// instead of retaining both canonical and request-sized message slices.
+		messages = staged.TakeGatewayMessages(canonicalHistory)
 	}
 	if plan.CanonicalLineageReset {
 		plan.PreviousResponseID = ""
@@ -2788,13 +2809,6 @@ func systemPromptForOptions(e *Engine, opts Options) string {
 	return e.memory.SystemPrompt
 }
 
-func systemOffsetForPrompt(systemPrompt string) int {
-	if strings.TrimSpace(systemPrompt) == "" {
-		return 0
-	}
-	return 1
-}
-
 func (e *Engine) estimateRequestTokens(ctx context.Context, req provider.Request) (contextpolicy.RequestEstimate, error) {
 	if estimator, ok := e.provider.(provider.TokenEstimator); ok {
 		estimate, err := estimator.EstimateTokens(ctx, req)
@@ -2816,10 +2830,24 @@ func (e *Engine) estimateRequestTokens(ctx context.Context, req provider.Request
 	return providerEstimateToContextEstimate(estimate, req.ContextPolicy), nil
 }
 
-func (e *Engine) prepareProviderRequest(ctx context.Context, req provider.Request) (provider.Request, error) {
+// Only the built-in, projection-only gateway can release its transient input
+// before wire preparation. Other preparers can require the complete raw plan.
+type projectedGateway interface {
+	PrepareGatewayRequest(context.Context, *provider.Request) (provider.PreparedRequest, error)
+}
+
+func (e *Engine) prepareProviderRequest(ctx context.Context, req provider.Request, store *cache.PreparedStore) (provider.Request, error) {
 	if preparer, ok := e.provider.(provider.RequestPreparer); ok {
 		preparationCtx, cancel := context.WithCancel(ctx)
-		prepared, err := preparer.PrepareRequest(preparationCtx, req)
+		var prepared provider.PreparedRequest
+		var err error
+		if gateway, ok := preparer.(projectedGateway); ok && store.PendingGatewayPlan() {
+			usage := contextpolicy.EstimateMessageContext("", providerRequestHistoryMessages(req.Messages), req.ContextPolicy)
+			prepared, err = gateway.PrepareGatewayRequest(preparationCtx, &req)
+			req.PreviewUsage = &usage
+		} else {
+			prepared, err = preparer.PrepareRequest(preparationCtx, req)
+		}
 		if err != nil {
 			cancel()
 			return provider.Request{}, withFailureOrigin(err, FailureOriginProvider)
@@ -3127,7 +3155,17 @@ func (e *Engine) prepareOrdinaryRequest(ctx context.Context, opts Options, step 
 		return provider.Request{}, history, compacted, err
 	}
 
-	next, req, err := e.compactForPressure(ctx, opts, step, history, tracker, 1, false, compaction.TriggerPreRequest, compaction.ReasonThreshold, req.ContextPressure, compactionRequestSnapshot(req, tracker), metrics, failures)
+	// This hard-limit candidate can never be sent. Keep only decision evidence
+	// while the complete history is being verified and summarized.
+	before, snapshot := req.ContextPressure, compactionRequestSnapshot(req, tracker)
+	// Bind this compression to the just-measured business surface. The options
+	// are local to this decision and are never reused for the next step.
+	if store, ok := req.PromptStore.(*cache.PreparedStore); ok && store.PendingGatewayPlan() {
+		surface := summarySurface(req)
+		opts.measuredSummarySurface = &surface
+	}
+	req = provider.Request{}
+	next, req, err := e.compactForPressure(ctx, opts, step, history, tracker, 1, false, compaction.TriggerPreRequest, compaction.ReasonThreshold, before, snapshot, metrics, failures)
 	if err != nil {
 		return provider.Request{}, history, compacted, err
 	}
@@ -3165,7 +3203,7 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 	if err := e.prepareProviderAttempt(&req); err != nil {
 		return provider.Request{}, err
 	}
-	req, err = e.prepareProviderRequest(ctx, req)
+	req, err = e.prepareProviderRequest(ctx, req, promptStore)
 	if err != nil {
 		return provider.Request{}, err
 	}
@@ -3180,7 +3218,10 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 		err := fmt.Errorf("%w: estimated_input_tokens=%d limit=%d", ErrInputTokenBudgetExceeded, req.RequestEstimate.EstimatedInputTokens, opts.MaxInputTokens)
 		return provider.Request{}, errors.Join(withFailureOrigin(err, FailureOriginContract), closePreparedRequest(req))
 	}
-	providerHistory, _, _ := session.ProjectProviderHistory(history, "")
+	var providerHistory []session.Message
+	if tracker != nil && tracker.anchor.InputMeasurementQualified {
+		providerHistory, _, _ = session.ProjectProviderHistory(history, "")
+	}
 	req.ContextPressure = tracker.Project(req, providerHistory)
 	req.PressureAnchorReason = tracker.anchorReason
 	if verifyThreshold {
@@ -3193,7 +3234,7 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 		return provider.Request{}, errors.Join(err, closePreparedRequest(req))
 	}
 	if req.EphemeralUser == nil {
-		if p, ok := req.Prepared.(requestmeasure.Prepared); ok {
+		if p, ok := req.Prepared.(requestmeasure.Prepared); ok && !req.ContextPressure.HardLimitExceeded {
 			req.RawPlan.MeasurementPrefix = p.InputMeasurementPrefix()
 		}
 		req.RawPlan.ProjectedPressure = req.ContextPressure
@@ -3201,6 +3242,13 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 	} else {
 		req.RawPlan.ProjectedPressure = contextpolicy.ContextPressure{}
 		req.RawPlan.RequestShape = cache.RequestShapeHashes{}
+	}
+	if !req.ContextPressure.HardLimitExceeded {
+		if messages, err := promptStore.Materialize(ctx, &req.RawPlan, history); err != nil {
+			return provider.Request{}, errors.Join(withFailureOrigin(err, FailureOriginStorage), closePreparedRequest(req))
+		} else if messages != nil {
+			req.Messages, req.PreviewUsage = messages, nil
+		}
 	}
 	return req, nil
 }
@@ -3530,6 +3578,9 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			SummaryCandidate:    e.candidateForHistory(history, trigger, reason, compactAttempt),
 			SummaryWindow:       opts.ContextPolicy.ContextWindowTokens,
 			SummaryBase: func() (provider.Request, error) {
+				if opts.measuredSummarySurface != nil {
+					return *opts.measuredSummarySurface, nil
+				}
 				return e.summaryBase(ctx, opts, step, history, reason)
 			},
 			SummaryProgress: func(phase string, batch, attempt int, progress map[string]any) {
@@ -3638,6 +3689,10 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			}, compactionErrorNextAction(ctx, trigger, reason, nextAction, err)), err, rebuildStarted)
 			break
 		}
+		messageCount := len(req.Messages)
+		if req.PreviewUsage != nil {
+			messageCount = len(req.RawPlan.SegmentIDs)
+		}
 		e.emitCompactionDebug(opts, step, operationID, ContextCompactDebugStageRequestRebuildComplete, ContextCompactDebugStatusOK, trigger, reason, beforePressure, usage, lifecycle, map[string]any{
 			"compaction_convergence_attempt": compactAttempt,
 			"active_message_count":           len(active),
@@ -3646,7 +3701,7 @@ func (e *Engine) runCompaction(ctx context.Context, opts Options, step int, hist
 			"compaction_window_id":           result.CompactionWindowID,
 			"request_estimate":               req.RequestEstimate.Normalized(req.ContextPolicy),
 			"validated_context_pressure":     req.ContextPressure,
-			"message_count":                  len(req.Messages),
+			"message_count":                  messageCount,
 			"raw_segment_count":              len(req.RawPlan.Segments),
 		}, nil, rebuildStarted)
 		if trigger == compaction.TriggerOverflow && candidate != nil && candidate.PayloadFingerprint == req.RawPlan.PayloadHash {
@@ -4083,7 +4138,12 @@ func manualCompactionResultHasInsufficientSavings(result compaction.Result, trig
 
 func compactedRequestValidationForRequest(req provider.Request) compactedRequestValidation {
 	estimate := req.RequestEstimate.Normalized(req.ContextPolicy)
-	messageUsage := contextpolicy.EstimateMessageContext("", providerRequestHistoryMessages(req.Messages), req.ContextPolicy)
+	var messageUsage contextpolicy.Usage
+	if req.PreviewUsage != nil {
+		messageUsage = *req.PreviewUsage
+	} else {
+		messageUsage = contextpolicy.EstimateMessageContext("", providerRequestHistoryMessages(req.Messages), req.ContextPolicy)
+	}
 	fixed := fixedInputTokens(estimate)
 	if estimate.Breakdown.AttributionCoverage != "partial" && estimate.MessageTokens <= 0 && estimate.EstimatedInputTokens > 0 && messageUsage.InputTokens > 0 {
 		renderedFixed := estimate.EstimatedInputTokens - messageUsage.InputTokens
@@ -4118,6 +4178,12 @@ func compactedRequestValidationForRequest(req provider.Request) compactedRequest
 func providerRequestHistoryMessages(messages []session.Message) []session.Message {
 	if len(messages) == 0 {
 		return nil
+	}
+	for len(messages) > 0 && messages[0].Role == session.System {
+		messages = messages[1:]
+	}
+	if !slices.ContainsFunc(messages, func(msg session.Message) bool { return msg.Role == session.System }) {
+		return messages
 	}
 	out := make([]session.Message, 0, len(messages))
 	for _, msg := range messages {

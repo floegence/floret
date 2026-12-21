@@ -52,7 +52,7 @@ func canonicalQueryProjectionEntry(ctx context.Context, tx spi.ReadTx, entry Ent
 	return entry, nil
 }
 
-func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after ThreadMeta, entry Entry, previous *queryThread) (*queryThread, error) {
+func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after ThreadMeta, entry Entry, previous *queryThread, checkpoint verifiedCheckpoint) (*queryThread, error) {
 	if journal := member.From(tx); journal != nil {
 		ready, err := journal.QueryReady(before.LeafID)
 		if err != nil {
@@ -104,7 +104,7 @@ func appendCanonicalQuery(ctx context.Context, tx spi.WriteTx, before, after Thr
 		return rebuildCanonicalQuery(ctx, tx, after)
 	}
 	if member.From(tx) != nil {
-		if err := appendMemberWindow(ctx, tx, after, entry); err != nil {
+		if err := appendMemberWindow(ctx, tx, after, entry, checkpoint); err != nil {
 			return nil, fmt.Errorf("project window member: %w", err)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -13,6 +14,59 @@ import (
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/session/contextpolicy"
 )
+
+func TestLargeGatewayPlanPreservesFullLedgerAndRejectsDrift(t *testing.T) {
+	ctx := t.Context()
+	history := make([]session.Message, 4097)
+	for i := range history {
+		history[i] = session.Message{Role: session.User, Content: "long <utterance>"}
+	}
+	history[111].Attachments = []session.MessageAttachment{{ResourceRef: "image", Name: "image"}}
+	history[4000].Content = "must remain"
+	projected, _, err := session.ProjectProviderHistory(history, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := BuildInput{RunID: "run", ThreadID: "t", PromptScopeID: "t", TurnID: "turn", Provider: "gateway", Model: "m", Now: time.Now(), History: projected, SystemPrompt: "system"}
+	normal := NewPreparedStore(nil)
+	want, expected, err := BuildPlan(ctx, normal, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.PrefixHash != HashStrings(segmentRaws(want.Segments)...) {
+		t.Fatal("prefix hash changed")
+	}
+	for _, change := range []string{"", "source", "content"} {
+		staged := NewPreparedStore(nil)
+		plan, messages, err := staged.PreviewGatewayPlan(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(plan.Segments) != 0 || len(staged.segments) != 0 || staged.pending == nil || staged.pending.input.History != nil || messages != nil || !reflect.DeepEqual(staged.TakeGatewayMessages(slices.Clone(projected)), expected) {
+			t.Fatal("preview retained duplicate history or changed input")
+		}
+		if err := staged.AppendProviderRequest(ctx, ProviderRequestRecord{}); err == nil {
+			t.Fatal("preview published before admission")
+		}
+		if change == "source" {
+			history[4000].ParentEntryID = "other"
+		}
+		if change == "content" {
+			history[4000].Content = "drift"
+		}
+		messages, err = staged.Materialize(ctx, &plan, history)
+		history[4000].ParentEntryID = ""
+		if change != "" {
+			if err == nil {
+				t.Fatal("accepted changed history")
+			}
+			continue
+		}
+		if err != nil || !reflect.DeepEqual(messages, expected) || !reflect.DeepEqual(want, plan) || !reflect.DeepEqual(normal.segments, staged.segments) {
+			t.Fatalf("gateway ledger differs from direct rendering: %v", err)
+		}
+	}
+}
 
 func TestToolImageSurvivesRequestSnapshotAndReplay(t *testing.T) {
 	ref := "host-frame://session/frame"
@@ -1409,5 +1463,47 @@ func TestSampleSurfaceRequiresExactDispatch(t *testing.T) {
 				t.Fatalf("matched=%v err=%v", ok, err)
 			}
 		})
+	}
+}
+
+func TestCanonicalLayoutMatchesPublishedMaps(t *testing.T) {
+	message := session.Message{Role: session.Assistant, Content: "<test> & 山", ToolCallID: "call", ToolName: "file", ToolArgs: `{"p":1}`, Reasoning: "r", Attachments: []session.MessageAttachment{{ResourceRef: "ref"}}, CompactionID: "a", CompactionWindowID: "b", CompactionGeneration: 7}
+	want := StableHash(mustCanonical(map[string]any{
+		"role":                  message.Role,
+		"content":               message.Content,
+		"attachments":           message.Attachments,
+		"references":            message.References,
+		"reasoning":             message.Reasoning,
+		"tool_call_id":          message.ToolCallID,
+		"tool_name":             message.ToolName,
+		"tool_args":             message.ToolArgs,
+		"tool_result":           message.ToolResult,
+		"kind":                  message.Kind,
+		"compaction_id":         message.CompactionID,
+		"compaction_generation": message.CompactionGeneration,
+		"compaction_window_id":  message.CompactionWindowID,
+	}))
+	if canonicalMessageHash(message) != want {
+		t.Fatal("changed canonical lineage")
+	}
+	kind := kindForMessage(message)
+	seg, err := newMessageSegment(BuildInput{}, kind, message, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := seg.Message
+	raw := mustCanonical(map[string]any{
+		"kind":         kind,
+		"role":         snap.Role,
+		"content":      snap.Content,
+		"attachments":  snap.Attachments,
+		"reasoning":    snap.Reasoning,
+		"tool_call_id": snap.ToolCallID,
+		"tool_name":    snap.ToolName,
+		"tool_args":    snap.ToolArgs,
+		"message_kind": snap.Kind,
+	})
+	if seg.Raw != raw || seg.Fingerprint != StableHash(raw) {
+		t.Fatal("changed segment encoding")
 	}
 }

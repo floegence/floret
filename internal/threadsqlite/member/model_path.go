@@ -245,18 +245,28 @@ func (journal *Journal) visitEntryNumbers(numbers []int64, visit func(EntryEvent
 		return nil
 	}
 	for batch := range slices.Chunk(numbers, 128) {
-		args := make([]any, len(batch))
-		for index, number := range batch {
-			args[index] = number
+		// A dense page is a single ordered index scan. Keep sparse reads
+		// scoped to the selected branch and still check each ordinal below.
+		var args []any
+		var predicate string
+		if batch[len(batch)-1]-batch[0] == int64(len(batch)-1) {
+			args = []any{batch[0], batch[len(batch)-1]}
+			predicate = "item.entry_no BETWEEN ? AND ?"
+		} else {
+			args = make([]any, len(batch))
+			for index, number := range batch {
+				args[index] = number
+			}
+			predicate = "item.entry_no IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")"
 		}
-		query := journal.entrySelect() + "item.entry_no IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ") ORDER BY item.entry_no"
+		query := journal.entrySelect() + predicate + " ORDER BY item.entry_no"
 		rows, err := journal.tx.QueryContext(journal.ctx, query, args...)
 		if err != nil {
 			return err
 		}
 		count := 0
 		for rows.Next() {
-			event, err := journal.scanEntry(rows)
+			event, err := journal.decodeEntry(rows, false)
 			if err != nil {
 				return errors.Join(err, rows.Close())
 			}
@@ -283,18 +293,40 @@ func (journal *Journal) VisitPathAfter(leaf string, after int64, visit func(Entr
 		return spi.ErrInvalidArgument
 	}
 	events := journal.database + "history_events"
-	var count int64
-	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT path_depth FROM `+events+` WHERE event_id=? AND entry_no IS NOT NULL`, leaf).Scan(&count); err != nil {
+	var count, end int64
+	if err := journal.tx.QueryRowContext(journal.ctx, `SELECT path_depth,entry_no FROM `+events+` WHERE event_id=? AND entry_no IS NOT NULL`, leaf).Scan(&count, &end); err != nil {
 		return err
 	}
 	if after >= count {
 		return nil
 	}
-	rows, err := journal.tx.QueryContext(journal.ctx, `WITH RECURSIVE path(number,parent,depth) AS (SELECT entry_no,parent_no,path_depth FROM `+events+` WHERE event_id=? AND entry_no IS NOT NULL UNION ALL SELECT p.entry_no,p.parent_no,p.path_depth FROM `+events+` p JOIN path ON path.parent=p.entry_no WHERE path.depth>? AND p.entry_no<path.number AND p.path_depth=path.depth-1) SELECT number FROM path ORDER BY depth`, leaf, after+1)
-	if err != nil {
-		return err
+	// Only branch edges depart from the immediately preceding ordinal. Walk
+	// the partial edge index backwards, then stream the selected runs forwards.
+	// Depth, parent identity, ordinal and leaf are checked on the actual rows.
+	type interval struct{ first, last int64 }
+	var spans []interval
+	for remaining := count - after; remaining > 0; {
+		if remaining-1 > end {
+			return ErrContentIntegrity
+		}
+		first := end - (remaining - 1)
+		var edge int64
+		var parent sql.NullInt64
+		err := journal.tx.QueryRowContext(journal.ctx, `SELECT entry_no,parent_no FROM `+events+` WHERE entry_no IS NOT NULL AND (parent_no IS NULL OR parent_no != entry_no-1) AND entry_no>? AND entry_no<=? ORDER BY entry_no DESC LIMIT 1`, first, end).Scan(&edge, &parent)
+		if errors.Is(err, sql.ErrNoRows) {
+			spans = append(spans, interval{first, end})
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if !parent.Valid || parent.Int64 >= edge || parent.Int64 < 0 {
+			return ErrContentIntegrity
+		}
+		spans = append(spans, interval{edge, end})
+		remaining -= end - edge + 1
+		end = parent.Int64
 	}
-	defer rows.Close()
 	var lastID string
 	depth := after
 	// Read payloads in bounded pages, checking every parent and depth as
@@ -308,24 +340,20 @@ func (journal *Journal) VisitPathAfter(leaf string, after int64, visit func(Entr
 		return visit(entry)
 	}
 	var batch [128]int64
-	n := 0
-	for rows.Next() {
-		if err := rows.Scan(&batch[n]); err != nil {
-			return err
-		}
-		n++
-		if n == len(batch) {
-			if err := journal.visitEntryNumbers(batch[:], accept); err != nil {
+	for _, span := range slices.Backward(spans) {
+		for first := span.first; ; {
+			n := int(min(span.last-first, int64(len(batch)-1))) + 1
+			for i := range n {
+				batch[i] = first + int64(i)
+			}
+			if err := journal.visitEntryNumbers(batch[:n], accept); err != nil {
 				return err
 			}
-			n = 0
+			if batch[n-1] == span.last {
+				break
+			}
+			first += int64(n)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if err := journal.visitEntryNumbers(batch[:n], accept); err != nil {
-		return err
 	}
 	if depth != count || lastID != leaf {
 		return ErrContentIntegrity

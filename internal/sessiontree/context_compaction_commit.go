@@ -150,14 +150,18 @@ func validateContextCompactionCommit(req ContextCompactionCommit) error {
 }
 
 func projectContextCompactionCommit(path []Entry, req ContextCompactionCommit) ([]session.Message, error) {
-	active, err := BuildProviderContext(path)
+	active, err := selectedContext(path)
 	if err != nil {
 		return nil, err
 	}
+	return validateCompactionProjection(active, req)
+}
+
+func validateCompactionProjection(active forwardContext, req ContextCompactionCommit) ([]session.Message, error) {
 	if req.History != nil && !reflect.DeepEqual(req.History, active.Messages()) {
 		return nil, fmt.Errorf("%w: compaction history changed", ErrStaleAuthority)
 	}
-	previous := active.PreviousCompaction()
+	previous := active.previous
 	if req.Summary.PreviousCompactionID != previous.CompactionID || req.Summary.CompactionGeneration != previous.CompactionGeneration+1 || req.Summary.CompactionID == "" || req.Summary.CompactionWindowID != req.Summary.CompactionID {
 		return nil, fmt.Errorf("%w: compaction generation conflicts with canonical path", ErrAuthorityCorrupt)
 	}

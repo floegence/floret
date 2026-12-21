@@ -85,7 +85,16 @@ func (adapter preparedModelGatewayProvider) SupportsCompactionPreparation() bool
 }
 
 func (adapter preparedModelGatewayProvider) PrepareRequest(ctx context.Context, request provider.Request) (provider.PreparedRequest, error) {
-	projectedRequest, err := adapter.modelRequest(request)
+	return adapter.PrepareGatewayRequest(ctx, &request)
+}
+
+func (adapter preparedModelGatewayProvider) PrepareGatewayRequest(ctx context.Context, request *provider.Request) (provider.PreparedRequest, error) {
+	projectedRequest, err := adapter.modelRequest(*request)
+	if len(request.Messages) > 0 && request.Messages[0].Role == session.System {
+		request.Messages = []session.Message{request.Messages[0]}
+	} else {
+		request.Messages = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -167,6 +176,11 @@ func (adapter modelGatewayProvider) EstimateTokens(_ context.Context, request pr
 // Filter only the detached transport projection. Canonical messages and earlier
 // checkpoints retain reasoning, including reasoning-only interrupted output.
 func (adapter modelGatewayProvider) requestMessages(request provider.Request) ([]session.Message, error) {
+	// modelRequest immediately builds its own detached messages. Only the
+	// filtering and insertion branches need a writable intermediate copy.
+	if request.EphemeralUser == nil && adapter.reasoningHistory != publicprovider.ReasoningHistoryCurrentUser {
+		return request.Messages, nil
+	}
 	messagesWithEphemeral, err := provider.MessagesWithEphemeralUser(request.Messages, request.EphemeralUser)
 	if err != nil || adapter.reasoningHistory != publicprovider.ReasoningHistoryCurrentUser {
 		return messagesWithEphemeral, err

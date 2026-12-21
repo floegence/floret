@@ -32,42 +32,25 @@ func CountAttributed(provider, model, format string, payload []byte, attrs []Att
 	if strings.TrimSpace(model) == "" || len(payload) == 0 {
 		return Estimate{}, errors.New("request estimate requires a model and input")
 	}
-	var body map[string]any
-	if !json.Valid(payload) {
-		return Estimate{}, errors.New("request estimate requires a JSON object")
-	}
-	rest, err := wirejson.Parse(payload, &body, wirejson.UseNumber)
-	if err != nil || body == nil || len(rest) != 0 {
-		return Estimate{}, errors.New("request estimate requires a JSON object")
+	body, err := renderedFields(payload, format)
+	if err != nil {
+		return Estimate{}, err
 	}
 	media := int64(0)
 	c := newCounter(provider, model, &media)
 	switch format {
 	case "openai_chat", "anthropic_messages":
-		if err := sanitizeMessages(body["messages"], &c); err != nil {
-			return Estimate{}, err
+		if _, ok := body["messages"].([]json.RawMessage); !ok {
+			return Estimate{}, errors.New("request messages must be an array")
 		}
 	case "openai_responses":
-		if list, ok := body["input"].([]any); ok {
-			for _, item := range list {
-				if m, ok := item.(map[string]any); ok {
-					field := "content"
-					if m["type"] == "function_call_output" {
-						field = "output"
-					}
-					if err := c.parts(m[field]); err != nil {
-						return Estimate{}, err
-					}
-				}
-			}
-		}
 	case "input_json":
 		c.encoding = ""
 		c.margin = 25
 		c.opaque = true
 		if body["messages"] != nil {
-			if err := sanitizeMessages(body["messages"], &c); err != nil {
-				return Estimate{}, err
+			if _, ok := body["messages"].([]json.RawMessage); !ok {
+				return Estimate{}, errors.New("request messages must be an array")
 			}
 		}
 	default:
@@ -75,29 +58,6 @@ func CountAttributed(provider, model, format string, payload []byte, attrs []Att
 	}
 	stripCacheControl(body["system"])
 	stripCacheControl(body["tools"])
-	// Typed media placeholders never occur in caller JSON. Opaque transports keep
-	// their byte bounds, while image-like text in schemas and arguments stays text.
-	var mediaCost func(any) int64
-	mediaCost = func(v any) int64 {
-		switch v := v.(type) {
-		case mediaBudget:
-			return int64(v)
-		case []any:
-			var n int64
-			for _, x := range v {
-				n += mediaCost(x)
-			}
-			return n
-		case map[string]any:
-			var n int64
-			for _, x := range v {
-				n += mediaCost(x)
-			}
-			return n
-		}
-		return 0
-	}
-	media = mediaCost(body)
 	collected, err := collectContent(c, format, body, attrs)
 	if err != nil {
 		return Estimate{}, err
@@ -135,21 +95,77 @@ func CountAttributed(provider, model, format string, payload []byte, attrs []Att
 
 type mediaBudget int64
 
-func sanitizeMessages(value any, c *counter) error {
-	list, ok := value.([]any)
-	if !ok {
-		return errors.New("request messages must be an array")
+// Keep array elements as slices of the validated, frozen wire payload.
+// Only one decoded message and its media placeholders are live at a time.
+func renderedFields(payload []byte, format string) (map[string]any, error) {
+	invalid := errors.New("request estimate requires a JSON object")
+	if !json.Valid(payload) {
+		return nil, invalid
 	}
-	for _, item := range list {
-		m, ok := item.(map[string]any)
-		if !ok {
-			return errors.New("request message must be an object")
-		}
-		if err := c.parts(m["content"]); err != nil {
-			return err
+	var fields map[string]json.RawMessage
+	rest, err := wirejson.Parse(payload, &fields, wirejson.DontCopyRawMessage)
+	if err != nil || fields == nil || len(rest) != 0 {
+		return nil, invalid
+	}
+	key := "messages"
+	if format == "openai_responses" {
+		key = "input"
+	}
+	body := make(map[string]any, len(fields))
+	for name, raw := range fields {
+		if name == key && len(raw) > 0 && raw[0] == '[' {
+			var items []json.RawMessage
+			if rest, err := wirejson.Parse(raw, &items, wirejson.DontCopyRawMessage); err != nil || len(rest) > 0 {
+				return nil, invalid
+			}
+			body[name] = items
+		} else {
+			var value any
+			if rest, err := wirejson.Parse(raw, &value, wirejson.UseNumber); err != nil || len(rest) > 0 {
+				return nil, invalid
+			}
+			body[name] = value
 		}
 	}
-	return nil
+	return body, nil
+}
+
+func (c counter) message(format string, raw json.RawMessage, m map[string]any) (map[string]any, error) {
+	rest, err := wirejson.Parse(raw, &m, wirejson.UseNumber|wirejson.ZeroCopy)
+	if err != nil || m == nil || len(rest) > 0 {
+		return nil, errors.New("request message must be an object")
+	}
+	field := "content"
+	if format == "openai_responses" && m["type"] == "function_call_output" {
+		field = "output"
+	}
+	if err := c.parts(m[field]); err != nil {
+		return nil, err
+	}
+	*c.media += mediaCost(m[field])
+	return m, nil
+}
+
+// Only protocol parts can contain typed media placeholders. Schemas and
+// literal text containing image-like keys must not contribute.
+func mediaCost(v any) int64 {
+	switch v := v.(type) {
+	case mediaBudget:
+		return int64(v)
+	case []any:
+		var n int64
+		for _, x := range v {
+			n += mediaCost(x)
+		}
+		return n
+	case map[string]any:
+		var n int64
+		for _, x := range v {
+			n += mediaCost(x)
+		}
+		return n
+	}
+	return 0
 }
 
 // Inspect only protocol content parts. Tool arguments, schemas and literal text

@@ -3,9 +3,10 @@ package tools
 import (
 	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"strings"
 
@@ -493,9 +494,6 @@ func (presentation ActivityPresentation) MarshalJSON() ([]byte, error) {
 func (presentation *ActivityPresentation) UnmarshalJSON(data []byte) error {
 	if presentation == nil {
 		return errors.New("tool activity presentation is nil")
-	}
-	if err := rejectDuplicateJSONKeys(data); err != nil {
-		return err
 	}
 	var wire struct {
 		Label       string              `json:"label,omitempty"`
@@ -1272,75 +1270,8 @@ func activityTextTooLong(value string, limit int) bool {
 	return len([]rune(strings.TrimSpace(value))) > limit
 }
 
+// Check names while decoding the wire object and its typed payload. Avoid
+// a second token walk and per-object maps for large historical tool outputs.
 func decodeStrictJSON(data []byte, target any) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(target); err != nil {
-		return err
-	}
-	if err := decoder.Decode(new(any)); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("trailing JSON data")
-		}
-		return err
-	}
-	return nil
-}
-
-func rejectDuplicateJSONKeys(data []byte) error {
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	var walk func() error
-	walk = func() error {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
-		}
-		switch delim {
-		case '{':
-			seen := map[string]struct{}{}
-			for decoder.More() {
-				keyToken, err := decoder.Token()
-				if err != nil {
-					return err
-				}
-				key, ok := keyToken.(string)
-				if !ok {
-					return errors.New("JSON object key is not a string")
-				}
-				if _, exists := seen[key]; exists {
-					return fmt.Errorf("duplicate JSON key %q", key)
-				}
-				seen[key] = struct{}{}
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		case '[':
-			for decoder.More() {
-				if err := walk(); err != nil {
-					return err
-				}
-			}
-			_, err = decoder.Token()
-			return err
-		default:
-			return errors.New("unexpected JSON delimiter")
-		}
-	}
-	if err := walk(); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		if err == nil {
-			return errors.New("trailing JSON data")
-		}
-		return err
-	}
-	return nil
+	return jsonv2.Unmarshal(data, target, json.DefaultOptionsV1(), jsonv2.RejectUnknownMembers(true), jsontext.AllowDuplicateNames(false))
 }

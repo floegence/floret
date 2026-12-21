@@ -401,14 +401,18 @@ func collectContent(c counter, format string, body map[string]any, attrs []Attri
 			return s.out, err
 		}
 	} else if values != nil {
-		list, ok := values.([]any)
+		list, ok := values.([]json.RawMessage)
 		if !ok {
 			return s.out, errors.New("request messages must be an array")
 		}
-		for i, v := range list {
-			m, ok := v.(map[string]any)
-			if !ok {
-				return s.out, errors.New("request message must be an object")
+		// Attribution only retains scalar values. Reuse the envelope after
+		// each item, keeping nested fields local to this iteration.
+		fields := make(map[string]any, 6)
+		for i, raw := range list {
+			clear(fields)
+			m, err := c.message(format, raw, fields)
+			if err != nil {
+				return s.out, err
 			}
 			path := fmt.Sprintf("/%s/%d", key, i)
 			role, _ := m["role"].(string)

@@ -317,7 +317,7 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 	return journal.MarkWindow(true)
 }
 
-func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry, checkpoint verifiedCheckpoint) error {
 	journal := member.From(tx)
 	if err := appendMemberTurnControls(journal, entry); err != nil {
 		return fmt.Errorf("turn controls: %w", err)
@@ -339,7 +339,11 @@ func appendMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, en
 	if err := appendMemberContextControls(ctx, tx, meta, entry); err != nil {
 		return fmt.Errorf("context controls: %w", err)
 	}
-	if err := refreshMemberModelSources(journal, meta.LeafID, &entry); err != nil {
+	if checkpoint != nil {
+		if err := checkpoint.publishModelSources(journal, entry); err != nil {
+			return fmt.Errorf("checkpoint model sources: %w", err)
+		}
+	} else if err := refreshMemberModelSources(journal, meta.LeafID, &entry); err != nil {
 		return fmt.Errorf("model sources: %w", err)
 	}
 	valid, err := journal.WindowValid()
