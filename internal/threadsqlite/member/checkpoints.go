@@ -3,7 +3,9 @@ package member
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -12,14 +14,18 @@ import (
 )
 
 func (journal *Journal) StoreTodo(at int64, raw []byte) error {
-	return journal.appendCheckpoint("todo_updated", at, raw)
+	return journal.storeCheckpoint("todo_updated", at, raw, nil)
 }
 
 func (journal *Journal) StoreContinuation(at int64, raw []byte) error {
-	if err := journal.ClearContinuation(); err != nil {
+	if journal.readOnly {
+		return spi.ErrInvalidArgument
+	}
+	ref, _, _, err := journal.checkpoint("provider_continuation")
+	if err != nil {
 		return err
 	}
-	return journal.appendCheckpoint("provider_continuation", at, raw)
+	return journal.storeCheckpoint("provider_continuation", at, raw, ref)
 }
 
 func (journal *Journal) ClearContinuation() error {
@@ -42,14 +48,20 @@ func (journal *Journal) ClearContinuation() error {
 	return nil
 }
 
-func (journal *Journal) appendCheckpoint(kind string, at int64, raw []byte) error {
+func (journal *Journal) storeCheckpoint(kind string, at int64, raw []byte, previous *BodyRef) error {
 	if journal.readOnly || !json.Valid(raw) {
 		return spi.ErrInvalidArgument
 	}
 	var object any
 	payload := raw
-	if len(raw) > 16384 {
-		ref, err := journal.PutBody(kind, at, raw)
+	if previous != nil || len(raw) > 16384 {
+		var ref BodyRef
+		var err error
+		if previous != nil {
+			ref, err = journal.replaceContinuationBody(*previous, at, raw)
+		} else {
+			ref, err = journal.PutBody(kind, at, raw)
+		}
 		if err != nil {
 			return err
 		}
@@ -63,7 +75,10 @@ func (journal *Journal) appendCheckpoint(kind string, at int64, raw []byte) erro
 	if err != nil {
 		return err
 	}
-	_, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`history_events(event_id,commit_rev,kind,schema_ver,at_ns,object_seq,payload) VALUES(?,?,?,1,?,?,?)`, rand.Text(), rev, kind, at, object, payload)
+	// Only the private provider checkpoint is a singleton. Keep its physical
+	// key stable so SQLite need not scan every referencing history/read row.
+	_, err = journal.tx.ExecContext(journal.ctx, `INSERT INTO `+journal.database+`history_events(event_id,commit_rev,kind,schema_ver,at_ns,object_seq,payload) VALUES(?,?,?,1,?,?,?)
+    ON CONFLICT(kind) WHERE kind='provider_continuation' DO UPDATE SET event_id=excluded.event_id,commit_rev=excluded.commit_rev,at_ns=excluded.at_ns,object_seq=excluded.object_seq,payload=excluded.payload`, rand.Text(), rev, kind, at, object, payload)
 	return err
 }
 
@@ -106,4 +121,36 @@ func (journal *Journal) checkpointBytes(kind string) ([]byte, bool, error) {
 		return nil, false, err
 	}
 	return result.Bytes(), true, nil
+}
+
+// Only the singleton continuation can own this class of body. Never recycle
+// shared journal bodies. Once external, keep using the two private slots even
+// when the replacement fits inline. Clearing still removes the entire object.
+func (journal *Journal) replaceContinuationBody(ref BodyRef, at int64, raw []byte) (BodyRef, error) {
+	content, err := journal.body("provider_continuation", ref)
+	if err != nil {
+		return BodyRef{}, err
+	}
+	rev, err := journal.writeRevision()
+	if err != nil {
+		return BodyRef{}, err
+	}
+	content.Bytes = int64(len(raw))
+	content.SHA256 = sha256.Sum256(raw)
+	ref.End, ref.Digest = content.Bytes, hex.EncodeToString(content.SHA256[:])
+	boundary, err := json.Marshal(bodyBoundary(ref.End, ref.Digest))
+	if err != nil {
+		return BodyRef{}, err
+	}
+	events := journal.database + "history_events"
+	if _, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+events+` SET event_id=?,commit_rev=?,at_ns=?,request_key=? WHERE seq=?`, rand.Text(), rev, at, ref.Digest, ref.Object); err != nil {
+		return BodyRef{}, err
+	}
+	if _, err = journal.tx.ExecContext(journal.ctx, `UPDATE `+events+` SET event_id=?,commit_rev=?,at_ns=?,payload=? WHERE seq=?`, rand.Text(), rev, at, boundary, ref.Boundary); err != nil {
+		return BodyRef{}, err
+	}
+	if _, err = journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`content_blocks WHERE object_seq=?`, ref.Object); err != nil {
+		return BodyRef{}, err
+	}
+	return ref, writeImmutableBlocks(journal.ctx, journal.tx, journal.database, content, bytes.NewReader(raw))
 }
