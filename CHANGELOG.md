@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## v7.172.2
+
+- Stream replies after editing a message triggers automatic compaction, including
+  when the first response calls a tool. Preserve the active draft when a windowed
+  thread read expands to a full view.
+- Reduce memory use and repeated journal reads during compaction of long threads
+  while retaining validation of the complete conversation path.
+
 ## v7.172.1
 
 - Keep the latest completed tool heading available across no-op compactions

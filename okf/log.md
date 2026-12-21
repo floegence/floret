@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-20: Document [live drafts and request attempts](api/runtime.md) across automatic compaction and thread view expansion.
+
 - 2026-12-20: Clarify [tool preview boundaries](api/storage.md) for no-op compactions.
 
 - 2026-12-18: Specify [draft removal and joined reading publication](api/storage.md).
