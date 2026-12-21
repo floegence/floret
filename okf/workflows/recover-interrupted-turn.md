@@ -19,6 +19,11 @@ For a settled conversation, present explicit `ThreadResumer.Resume` only when
 its exact Thread/Turn/Run. This appends a new typed turn from current history,
 not a user message or a replay from a retry checkpoint.
 
+Retain the acknowledged turn identity immediately. If the host missed that
+binding, `ThreadTurnRequestReader.ReadTurnRequest` accepts a fresh query scope
+and the exact opening Thread/Turn/Run. Match the result to the original host
+request and recheck authority before an explicit retry. See the [reader](../../runtime/thread_turn_request.go).
+
 1. Open the Host with the same durable storage source.
 2. Hydrate the exact thread through `ThreadService.View`; Floret validates the
    canonical turn markers and current leaf.

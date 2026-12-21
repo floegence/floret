@@ -1,11 +1,14 @@
 package runtime
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/floegence/floret/v7/identity"
+	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/sessiontree"
 )
 
@@ -147,13 +150,43 @@ func (service *threadRuntimeService) sourceWindowInterests(id identity.ThreadID)
 // the accepted display interval. Ordinary append never replaces a subscriber's
 // window; complete execution preparation promotes this same actor later.
 func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor *threadRuntimeState) error {
+	return service.advanceCommittedTail(ctx, actor, nil)
+}
+
+// A response can commit several tool calls before the first dispatch event.
+// Install the batch at the same leaf in membership order. Otherwise the last
+// call gets appended first and later observations cannot recover its position.
+func (service *threadRuntimeService) advanceCommittedTail(ctx context.Context, actor *threadRuntimeState, entries []sessiontree.Entry) error {
 	if actor.sourceWindow == nil && !actor.state.messageEditActive {
 		return service.advanceCanonical(ctx, actor)
 	}
-	input := ThreadWindowInput{ThreadID: identity.ThreadID(actor.threadID), Limit: 1, ActivityFields: true}
-	canonical, page, err := service.loadSourceWindow(ctx, input)
-	if err != nil {
+	ids, calls := committedToolItems(entries)
+	var read terminalCanonicalRead
+	if err := service.readSourceTail(ctx, actor.threadID, ids, &read); err != nil {
 		return err
+	}
+	canonical := *read.full
+	if len(ids) > 0 {
+		// The companion windows allow missing alternatives. Every committed
+		// call must nevertheless have exactly one member for this execution.
+		for id, item := range read.observations {
+			if item.RunID != actor.state.runID {
+				delete(read.observations, id)
+			}
+		}
+		if len(read.observations) != calls {
+			return ErrAuthorityCorrupt
+		}
+		// The tail can also be one of the selected calls. Keep the mounted
+		// interval separate from the extra members used by the actor.
+		for _, item := range canonical.Items {
+			read.observations[item.ID] = item
+		}
+		canonical.Items = make([]ThreadItem, 0, len(read.observations))
+		for _, item := range read.observations {
+			canonical.Items = append(canonical.Items, item)
+		}
+		slices.SortFunc(canonical.Items, func(a, b ThreadItem) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
 	}
 	// The terminal marker may arrive through the event sink before finishSend.
 	// Keep the execution active until its observations settle in that transition.
@@ -161,8 +194,23 @@ func (service *threadRuntimeService) advanceAdmission(ctx context.Context, actor
 	if current.Activity == ThreadActivityActive && canonical.Activity == ThreadActivityIdle && current.TurnID == canonical.TurnID && current.RunID == canonical.RunID {
 		return nil
 	}
-	page.input = input
-	return service.installSourceTail(actor, canonical, page)
+	return service.installSourceTail(actor, canonical, *read.source)
+}
+
+// The journal assigns a subsequent use of a call ID its own occurrence.
+// Resolve both forms at the same leaf. A single call is already the tail.
+func committedToolItems(entries []sessiontree.Entry) (ids []string, calls int) {
+	for _, entry := range entries {
+		if entry.Type != sessiontree.EntryToolCall || entry.Message.Kind != session.MessageKindNormal {
+			continue
+		}
+		calls++
+		ids = append(ids, threadToolSegmentID(identity.TurnID(entry.TurnID), entry.Message.ToolCallID), sessiontree.ToolOccurrenceID(entry.ID))
+	}
+	if calls < 2 {
+		return nil, 0
+	}
+	return ids, calls
 }
 
 // installSourceTail preserves mounted history while advancing current facts.
@@ -241,9 +289,6 @@ func editedTailPosition(items []ThreadItem, incoming ThreadItem) (int, error) {
 }
 
 func (service *threadRuntimeService) installMessageEditSourceTail(actor *threadRuntimeState, canonical canonicalThreadView, page threadSourceProjection) error {
-	if len(canonical.Items) > 1 {
-		return ErrAuthorityCorrupt
-	}
 	tailInteractions := canonical.Interactions
 	applyThreadInteractionsToItems(canonical.Items, tailInteractions)
 	items := actor.state.view.Items

@@ -9,6 +9,9 @@ import (
 	"github.com/floegence/floret/v7/internal/session"
 )
 
+// ToolOccurrenceID disambiguates a call ID reused on the same turn.
+func ToolOccurrenceID(entryID string) string { return "tool-occurrence:" + entryID }
+
 // ItemMember contains source-backed presentation membership, never content or
 // lifecycle. Slot includes private input reservations; public Ordinal does not.
 // A reservation becomes visible at its original slot when the batch waits.
@@ -229,7 +232,7 @@ func (p *ItemMembership) Observe(entry Entry, ordinal uint64) (ItemMembershipSte
 		} else {
 			id := "tool:" + entry.TurnID + ":" + strings.TrimSpace(entry.Message.ToolCallID)
 			if p.toolIDs[id] {
-				id = "tool-occurrence:" + entry.ID
+				id = ToolOccurrenceID(entry.ID)
 			}
 			p.toolIDs[id] = true
 			step.Main = add(id, "tool", false)

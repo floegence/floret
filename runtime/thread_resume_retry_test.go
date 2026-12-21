@@ -12,6 +12,7 @@ import (
 	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/provider"
 	"github.com/floegence/floret/v7/storage"
+	"github.com/floegence/floret/v7/threadquery"
 )
 
 // Only the uncompressed business request after an explicit Resume is over budget.
@@ -148,6 +149,16 @@ func TestExplicitResumeRetryContext(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, service = open()
+			target := ResumeThreadInput{ThreadID: id, ExpectedTurnID: live.TurnID, ExpectedRunID: live.RunID}
+			replay, err := service.(ThreadResumer).Resume(ctx, target)
+			if err != nil || replay.TurnID != resumed.TurnID || replay.RunID != resumed.RunID || replay.RequestKey != target.RequestKey() {
+				t.Fatalf("replayed resume: %+v %v", replay, err)
+			}
+			original := ThreadExecutionTarget{ThreadID: id, TurnID: resumed.TurnID, RunID: resumed.RunID}
+			key, err := service.(ThreadTurnRequestReader).ReadTurnRequest(ctx, threadquery.Scope{Authority: "reader", ThreadIDs: []identity.ThreadID{id}}, original)
+			if err != nil || key != target.RequestKey() {
+				t.Fatalf("original resume key %q: %v", key, err)
+			}
 			branch, err := service.Fork(ctx, ForkThreadInput{SourceThreadID: id, RequestKey: "branch"})
 			if err != nil {
 				t.Fatal(err)

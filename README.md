@@ -724,7 +724,12 @@ requires no domain schema migration and adds no UI message or second transcript.
 history for an exact stopped Thread/Turn/Run. Use `ThreadRuntimeFacts.CanResume`
 for presentation, and `ResumeThreadInput.RequestKey()` for host admission identity.
 It neither admits user input nor replays tools. Repeated clicks on the same target
-identify one admission, including after restart. Completion, waiting, snapshot
+identify one admission, including after restart. Save the original TurnID and
+RunID from the acknowledgment even if execution preparation subsequently fails.
+A freshly authorized `ThreadTurnRequestReader.ReadTurnRequest` resolves the
+request key of an exact opening execution on the active path without dispatch.
+Hosts must verify their own matching authorization before using that identity.
+Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.
 
 Retrying a failed turn uses its latest committed save point and retains completed

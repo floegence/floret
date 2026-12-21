@@ -2418,7 +2418,10 @@ func (p *turnProjection) notifyCommittedOutput(ctx context.Context, entries []se
 			err = fmt.Errorf("committed output notification panicked: %v", recovered)
 		}
 	}()
-	p.recordAssistantEntries(entries)
+	// Install the atomic batch before any per-entry event can advance a
+	// window to its last item. Observers still see every committed entry
+	// even when the downstream notification fails.
+	defer p.recordAssistantEntries(entries)
 	return p.publishOutputCommit(ctx, entries)
 }
 

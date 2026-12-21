@@ -555,7 +555,7 @@ func matchesItemTool(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, item I
 	if item.ID == "tool:"+item.TurnID+":"+strings.TrimSpace(call) {
 		return true
 	}
-	if item.ID != "tool-occurrence:"+item.SourceID {
+	if item.ID != ToolOccurrenceID(item.SourceID) {
 		return false
 	}
 	source, err := activeLocatedEntry(ctx, tx, meta, item.SourceID)

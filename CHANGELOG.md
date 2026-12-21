@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Preserve canonical order when a windowed thread commits multiple tool calls
+  in one response. Subsequent sends and resumes retain the complete batch.
+- Return the original execution identity on repeated Resume acknowledgments.
+  The optional scoped `ThreadTurnRequestReader` lets hosts verify an admitted
+  command after a restart without executing it again.
+
 ## v7.172.2
 
 - Stream replies after editing a message triggers automatic compaction, including

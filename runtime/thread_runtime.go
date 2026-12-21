@@ -2582,6 +2582,11 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 			return ThreadView{}, &RequestConflictError{Operation: "context_compaction", RequestID: requestKey, Err: ErrRequestConflict}
 		}
 		if kind != "" {
+			// A duplicate Resume acknowledges the original start, even if a
+			// later turn now owns the actor or the process has restarted.
+			if mode == threadAckResult {
+				return ThreadView{ThreadID: threadID, TurnID: identity.TurnID(entry.TurnID), RunID: identity.RunID(entry.RunID)}, nil
+			}
 			return service.completedCommandResult(ctx, threadID, mode)
 		}
 	}
@@ -5347,11 +5352,7 @@ func (sink threadRuntimeEventSink) commitProviderOutput(ctx context.Context, com
 		if identity.TurnID(commit.TurnID) != actor.state.turnID || identity.RunID(commit.RunID) != actor.state.runID {
 			return ErrStaleAuthority
 		}
-		advance := sink.service.advanceCanonical
-		if actor.sourceWindow != nil || actor.state.messageEditActive {
-			advance = sink.service.advanceAdmission
-		}
-		if err := advance(ctx, actor); err != nil {
+		if err := sink.service.advanceCommittedTail(ctx, actor, commit.Entries); err != nil {
 			return err
 		}
 

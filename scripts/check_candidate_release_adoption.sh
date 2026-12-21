@@ -80,6 +80,7 @@ sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_summary_page_external_test.go" > thread_summary_page_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_steering_tools_external_test.go" > thread_steering_tools_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_turn_failure_external_test.go" > thread_turn_failure_test.go
+sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_turn_request_external_test.go" > thread_turn_request_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/stream_stop_external_test.go" > stream_stop_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/thread_output_external_test.go" > thread_output_test.go
 sed 's/package runtime_test/package adoption_test/' "${repository_root}/runtime/goal_argument_validation_external_test.go" > goal_argument_validation_test.go
