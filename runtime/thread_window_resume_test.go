@@ -21,7 +21,7 @@ func TestWindowedResumePreservesToolBatchOrder(t *testing.T) {
 	}{{1, 1, false}, {2, 1, false}, {5, 1, false}, {5, 2, false}, {2, 2, true}} {
 		size, batches := test.size, test.batches
 		t.Run(fmt.Sprintf("%dx%d", size, batches), func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			require := func(err error) {
 				t.Helper()
@@ -97,11 +97,28 @@ func TestWindowedResumePreservesToolBatchOrder(t *testing.T) {
 					return nil
 				}))
 			}
+			// Observe the same settled execution as the UI, without promoting
+			// the window to a full view. The case deadline covers all batches.
+			wait := func(ack ThreadCommandAck) ThreadSummary {
+				t.Helper()
+				for {
+					summary, err := s.Summary(ctx, id)
+					require(err)
+					if summary.Activity == ThreadActivityIdle {
+						if summary.TurnID != ack.TurnID || summary.RunID != ack.RunID || summary.LastOutcome == nil {
+							t.Fatalf("wrong settled execution for %s: %s/%s", ack.RequestKey, summary.TurnID, summary.RunID)
+						}
+						return summary
+					}
+					select {
+					case <-ctx.Done():
+						t.Fatal(ctx.Err())
+					case <-time.After(10 * time.Millisecond):
+					}
+				}
+			}
 			for _, key := range []string{"previous", "second"} {
-				send(key)
-				waitThreadExecutionDone(t, s, id)
-				settled, err := s.Summary(ctx, id)
-				require(err)
+				settled := wait(send(key))
 				if test.reuse && key == "previous" {
 					// Reject a conflicting invocation before it leaves an
 					// unpaired call in the history or runs another effect.
@@ -110,16 +127,14 @@ func TestWindowedResumePreservesToolBatchOrder(t *testing.T) {
 					}
 					// Retry promotes the actor to a complete view. Check the window first.
 					checkBatch()
-					_, err = s.RetryAck(ctx, RetryInput{ThreadID: id, SourceTurnID: settled.TurnID, RequestKey: "retry"})
+					retry, err := s.RetryAck(ctx, RetryInput{ThreadID: id, SourceTurnID: settled.TurnID, RequestKey: "retry"})
 					require(err)
-					waitThreadExecutionDone(t, s, id)
-					settled, err = s.Summary(ctx, id)
-					require(err)
+					settled = wait(retry)
 					if invoked.Load() != int32(size) {
 						t.Fatal("retry replayed a tool")
 					}
 				}
-				if settled.LastOutcome == nil || *settled.LastOutcome != TurnOutcomeCompleted {
+				if *settled.LastOutcome != TurnOutcomeCompleted {
 					t.Fatalf("%s failed: %+v requests=%d", key, settled.Failure, len(gateway.Requests()))
 				}
 			}
@@ -127,22 +142,8 @@ func TestWindowedResumePreservesToolBatchOrder(t *testing.T) {
 			require(gateway.WaitForRequests(ctx, len(steps)-1))
 			_, err = s.CancelAck(ctx, CancelInput{ThreadID: id, ExpectedTurnID: a.TurnID, ExpectedRunID: a.RunID, RequestKey: "stop", Mode: CancelModeGraceful, IncludeDescendants: true})
 			require(err)
-			// Stop acceptance and publication of the settled cancellation are
-			// separate. Wait for the same facts the UI requires before Resume.
-			for {
-				summary, err := s.Summary(ctx, id)
-				require(err)
-				if summary.Activity == ThreadActivityIdle {
-					if summary.TurnID != a.TurnID || summary.RunID != a.RunID || summary.Cancellation == nil || summary.LastOutcome == nil || *summary.LastOutcome != TurnOutcomeCancelled {
-						t.Fatal("expected the stopped execution")
-					}
-					break
-				}
-				select {
-				case <-ctx.Done():
-					t.Fatal(ctx.Err())
-				case <-time.After(time.Millisecond):
-				}
+			if stopped := wait(a); stopped.Cancellation == nil || *stopped.LastOutcome != TurnOutcomeCancelled {
+				t.Fatal("expected the stopped execution")
 			}
 			if !test.reuse {
 				checkBatch()
@@ -150,10 +151,8 @@ func TestWindowedResumePreservesToolBatchOrder(t *testing.T) {
 			target := ResumeThreadInput{ThreadID: id, ExpectedTurnID: a.TurnID, ExpectedRunID: a.RunID}
 			ack, err := s.Resume(ctx, target)
 			require(err)
-			waitThreadExecutionDone(t, s, id)
-			final, err := s.Summary(ctx, id)
-			require(err)
-			if final.TurnID != ack.TurnID || final.LastOutcome == nil || *final.LastOutcome != TurnOutcomeCompleted || len(gateway.Requests()) != len(steps) {
+			final := wait(ack)
+			if *final.LastOutcome != TurnOutcomeCompleted || len(gateway.Requests()) != len(steps) {
 				t.Fatalf("resume outcome=%v failure=%+v requests=%d", final.LastOutcome, final.Failure, len(gateway.Requests()))
 			}
 			replay, err := s.Resume(ctx, target)
