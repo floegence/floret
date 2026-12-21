@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v7.173.0
+
 - Preserve canonical order when a windowed thread commits multiple tool calls
   in one response. Subsequent sends and resumes retain the complete batch.
 - Reject a repeated local effect call ID in the same run before saving a
