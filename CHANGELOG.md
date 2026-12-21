@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Report a retired text locator as an unavailable record when publication
+  moves an answer between page lookup and the bounded body read.
 - Reduce peak memory while editing long conversations. Validate SQLite history
   in ordered pages, measure complete gateway requests before staging cache
   records and preserve the original transcript through compaction and retry.

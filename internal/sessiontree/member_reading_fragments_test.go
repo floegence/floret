@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -28,6 +29,46 @@ func TestReadingPageWorkIndependentOfOutputFragments(t *testing.T) {
 		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "answer" || len(page.Entries) != 0 || page.Nodes[0].Text == nil || page.Nodes[0].Text.Bytes != 8192 {
 			t.Fatalf("%d fragments, %d timeline sources decoded for one visible answer: %v", count, len(page.Entries), err)
 		}
+	}
+}
+
+func TestIndexedTextPinRetiresBetweenPageAndRange(t *testing.T) {
+	ctx := t.Context()
+	repo, _ := newTestMemberRepo(t)
+	if _, err := repo.CreateThread(ctx, ThreadMeta{ID: "thread"}); err != nil {
+		t.Fatal(err)
+	}
+	parent := member.NodeKey{Kind: "process", ID: "turn"}
+	appendText := func(id string) {
+		t.Helper()
+		entry := Entry{ID: id, ThreadID: "thread", TurnID: "turn", RunID: "run", Type: EntryAssistantMessage,
+			Message: session.Message{Role: session.Assistant, Content: "response", ContentSourceID: "answer"}}
+		if _, err := repo.Append(ctx, entry, AppendOptions{ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pin := func() member.NodeVersion {
+		t.Helper()
+		page, err := repo.ReadNodePage(ctx, ReadingPageOptions{ThreadID: "thread", Parent: parent, Limit: 1}, func(PathMetadata, bool) []string { return nil })
+		if err != nil || len(page.Nodes) != 1 || page.Nodes[0].ID != "answer" {
+			t.Fatal("missing process item", err)
+		}
+		return member.NodeVersion{Parent: parent, Generation: page.Generation, Revision: page.Nodes[0].Revision}
+	}
+	appendText("first")
+	previous := pin()
+	appendText("second")
+	current := pin()
+	if current.Generation != previous.Generation || current.Revision == previous.Revision {
+		t.Fatal("expected a new revision of the same answer")
+	}
+	for _, before := range []bool{false, true} {
+		if text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", previous, 0, 8, before); text != "" || !errors.Is(err, ErrEntryNotFound) {
+			t.Fatalf("retired text pin returned %q with %v", text, err)
+		}
+	}
+	if text, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", current, 0, 8, false); err != nil || text != "response" {
+		t.Fatal("fresh locator", text, err)
 	}
 }
 
@@ -74,8 +115,8 @@ func TestPinnedTextSeeksPastUnrelatedCorruptBlock(t *testing.T) {
 	if tail, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 40*1024-7, 7, true); err != nil || tail != "🌸" {
 		t.Fatal("reverse tail read", tail, err)
 	}
-	if _, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 0, 8, false); err == nil {
-		t.Fatal("corrupt selected block returned as text")
+	if _, err := repo.ReadIndexedTextRange(ctx, "thread", "answer", pin, 0, 8, false); err == nil || errors.Is(err, ErrEntryNotFound) {
+		t.Fatalf("corrupt selected block accepted or treated as a retired locator: %v", err)
 	}
 }
 

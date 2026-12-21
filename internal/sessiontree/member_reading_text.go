@@ -215,6 +215,12 @@ func (repo *BackendRepo) ReadIndexedTextRange(ctx context.Context, thread, item 
 	err := repo.publishedReadingView(ctx, thread, func(tx spi.ReadTx, _ ThreadMeta, _ bool) error {
 		journal := member.From(tx)
 		if err := journal.VerifyNodeVersion(member.NodeKey{Kind: "item", ID: item}, version); err != nil {
+			// Publication can retire the locator after the page read. Match the
+			// missing-item result at that boundary without masking a missing
+			// body or corrupt bytes after a successful version check.
+			if errors.Is(err, spi.ErrNotFound) {
+				return errors.Join(ErrEntryNotFound, err)
+			}
 			return err
 		}
 		encodedHead, err := journal.TextHead(item)
