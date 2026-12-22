@@ -734,6 +734,12 @@ identity to return the selected turn's outcome, owning run, final item IDs and a
 preview of up to 1024 Unicode characters. An unsettled turn has no outcome.
 This read remains independent of the current thread summary and page size.
 
+The optional ThreadInboxService posts input to an authorized, exact running
+execution at a step boundary, without interrupting the provider. A stale,
+suspended or sealed target returns ErrThreadBusy. Use SendAck for a new turn.
+LookupInbox distinguishes pending, applied and cancelled inputs. WithdrawInbox
+can cancel a pending post only. Application does not attest model success.
+
 Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.
 

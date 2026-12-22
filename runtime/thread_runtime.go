@@ -4132,7 +4132,11 @@ func (service *threadRuntimeService) respondResult(ctx context.Context, threadID
 			replayedRespond = true
 			return nil
 		}
-		if actor.state.view.Cancellation != nil || len(actor.state.steering) > 0 {
+		interrupt, err := service.interrupts(ctx, actor)
+		if err != nil {
+			return err
+		}
+		if actor.state.view.Cancellation != nil || interrupt {
 			return ErrRequestConflict
 		}
 		for interactionID := range resolutions {

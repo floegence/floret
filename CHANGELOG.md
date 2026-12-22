@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.175.0
+
+- Add optional ThreadInboxService for bounded step-boundary input, lookup and
+  pending withdrawal on an exact execution. Existing Send and Steer commands
+  keep their admission policies. No storage migration is needed.
+
 ## v7.174.0
 
 - Read the canonical result of an exact admitted turn with the optional

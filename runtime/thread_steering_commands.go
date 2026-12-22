@@ -30,7 +30,7 @@ var _ ThreadSteeringCommandService = (*threadRuntimeService)(nil)
 var _ ThreadSteeringReader = (*threadRuntimeService)(nil)
 
 func (service *threadRuntimeService) SteerAck(ctx context.Context, in SteerInput) (ThreadCommandAck, error) {
-	view, err := service.steer(ctx, in, nil, threadAckResult)
+	view, err := service.steer(ctx, in, nil, threadAckResult, nil)
 	ack, err := commandAck(view, in.RequestKey, err)
 	if err != nil {
 		return ThreadCommandAck{}, err

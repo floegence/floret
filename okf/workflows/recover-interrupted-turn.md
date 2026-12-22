@@ -32,6 +32,14 @@ An absent outcome means the turn has not settled. Unavailable identity or scope
 returns no result. A reply is never proof of a host effect. This additive API
 keeps ThreadService unchanged and requires no new persistent state.
 
+Read ThreadInboxService.LookupInbox with the scoped original request key
+before retrying a post. Posts reuse the durable steering request and its
+resolution. PostInbox targets only the authorized active execution and leaves
+provider calls and pending interactions alone. Each step applies up to 32
+ordinary posts within 32 KiB of serialized messages, always allowing the
+first. WithdrawInbox races application under the same thread owner. An applied
+input entered context and may still belong to an unsuccessful turn.
+
 1. Open the Host with the same durable storage source.
 2. Hydrate the exact thread through `ThreadService.View`; Floret validates the
    canonical turn markers and current leaf.

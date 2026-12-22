@@ -58,7 +58,7 @@ type ThreadSteering struct {
 var _ ThreadSteeringController = (*threadRuntimeService)(nil)
 
 func (service *threadRuntimeService) Steer(ctx context.Context, in SteerInput) (ThreadView, error) {
-	view, err := service.steer(ctx, in, nil, threadFullResult)
+	view, err := service.steer(ctx, in, nil, threadFullResult, nil)
 	return service.completeViewResult(ctx, view, err)
 }
 
@@ -66,11 +66,11 @@ func (service *threadRuntimeService) SteerQueued(ctx context.Context, in SteerQu
 	if strings.TrimSpace(in.QueueItemID) == "" {
 		return ThreadView{}, ErrRequestConflict
 	}
-	view, err := service.steer(ctx, SteerInput{ThreadID: in.ThreadID, Input: in.ExpectedInput, RequestKey: in.RequestKey}, &in, threadFullResult)
+	view, err := service.steer(ctx, SteerInput{ThreadID: in.ThreadID, Input: in.ExpectedInput, RequestKey: in.RequestKey}, &in, threadFullResult, nil)
 	return service.completeViewResult(ctx, view, err)
 }
 
-func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, queued *SteerQueuedInput, mode threadResultMode) (ThreadView, error) {
+func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, queued *SteerQueuedInput, mode threadResultMode, inbox *ThreadExecutionTarget) (ThreadView, error) {
 	if err := service.host.requireExecution(); err != nil {
 		return ThreadView{}, err
 	}
@@ -120,7 +120,7 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			}
 			entry, readErr := service.host.store.repo.Entry(ctx, in.ThreadID.String(), "steer:"+key)
 			if readErr == nil {
-				if entry.Type != sessiontree.EntrySteeringRequested || entry.RequestFingerprint != fingerprint {
+				if entry.Type != sessiontree.EntrySteeringRequested || entry.RequestFingerprint != fingerprint || inbox != nil && (entry.Metadata[inboxMetadata] != "1" || entry.TurnID != inbox.TurnID.String() || entry.RunID != inbox.RunID.String()) {
 					return ErrRequestConflict
 				}
 				replay = true
@@ -147,12 +147,15 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			if existing, ok, readErr := service.lookupSendEntry(ctx, in.ThreadID, key); readErr != nil {
 				return readErr
 			} else if ok && queued == nil {
-				if existing.RequestFingerprint != fingerprint {
+				if inbox != nil || existing.RequestFingerprint != fingerprint {
 					return ErrRequestConflict
 				}
 				replay = true
 				current = threadResult(actor.state.view, mode)
 				return nil
+			}
+			if inbox != nil && (actor.state.view.Activity != ThreadActivityActive || actor.state.turnID != inbox.TurnID || actor.state.runID != inbox.RunID || actor.state.cancel == nil || actor.state.executionSealed || actor.state.view.Attention.InputCount+actor.state.view.Attention.ApprovalCount > 0) {
+				return ErrThreadBusy
 			}
 			if actor.state.view.Cancellation != nil && actor.state.view.Activity == ThreadActivityActive {
 				return ErrThreadBusy
@@ -196,6 +199,9 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			request := sessiontree.Entry{ID: "steer:" + key, Type: sessiontree.EntrySteeringRequested, ThreadID: in.ThreadID.String(), TurnID: actor.state.turnID.String(), RunID: actor.state.runID.String(), RequestKey: key, RequestFingerprint: fingerprint, CreatedAt: now,
 				Metadata: subAgentUserMessageMetadata(messageOrigin),
 				Message:  session.Message{Role: session.User, Content: input.Text, Attachments: sessionMessageAttachments(input.Attachments), References: sessionMessageReferences(input.References), Context: sessionMessageContext(input.Context), ModelContextSnapshot: sessionModelContext(input.ModelContextSnapshot)}}
+			if inbox != nil {
+				request.Metadata = map[string]string{inboxMetadata: "1"}
+			}
 			entries = append(entries, request)
 			if err := service.appendRuntimeFactsError(ctx, in.ThreadID, entries); err != nil {
 				return err
@@ -208,7 +214,7 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 			actor.state.view.Items = appendThreadItem(actor.state.view.Items, ThreadItem{ID: request.ID, TurnID: actor.state.turnID, RunID: actor.state.runID, Kind: ThreadItemSteering, Text: input.Text, CreatedAt: now, Attachments: cloneMessageAttachments(input.Attachments), References: slices.Clone(input.References), Context: slices.Clone(input.Context), Steering: &ThreadSteering{Status: ThreadSteeringPending}})
 			actor.markItem(request.ID, ThreadItemAdded)
 			actor.state.view.ViewVersion++
-			if actor.state.fragmentCancel != nil {
+			if inbox == nil && actor.state.fragmentCancel != nil {
 				actor.state.fragmentCancel(&agentharness.GracefulCancellation{Deadline: time.Now().Add(gracefulCancellationLimit)})
 			}
 			suspended = actor.state.cancel == nil
@@ -373,7 +379,15 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 				if actor.state.view.Cancellation != nil {
 					return context.Canceled
 				}
-				if len(actor.state.steering) > 0 || !waiting && (actor.state.pauses.refresh || len(actor.state.pauses.holders) > 0) {
+				pending := len(actor.state.steering) > 0
+				if pending && waiting {
+					var err error
+					pending, err = service.interrupts(ctx, actor)
+					if err != nil {
+						return err
+					}
+				}
+				if pending || !waiting && (actor.state.pauses.refresh || len(actor.state.pauses.holders) > 0) {
 					return nil
 				}
 				actor.state.executionSealed = true
@@ -410,11 +424,24 @@ func (service *threadRuntimeService) resolveSteeringInteractions(ctx context.Con
 }
 
 func (service *threadRuntimeService) applySteering(ctx context.Context, actor *threadRuntimeState, runID identity.RunID) error {
+	batch, err := service.stepInputs(ctx, actor)
+	if err != nil {
+		return err
+	}
+	if actor.state.view.Attention.InputCount+actor.state.view.Attention.ApprovalCount > 0 {
+		interrupt, err := service.interrupts(ctx, actor)
+		if err != nil {
+			return err
+		}
+		if !interrupt {
+			return ErrThreadBusy
+		}
+	}
 	if err := service.resolveSteeringInteractions(ctx, actor); err != nil {
 		return err
 	}
 	var facts []sessiontree.Entry
-	for _, id := range actor.state.steering {
+	for _, id := range batch {
 		payload, _ := json.Marshal(sessiontree.SteeringResolution{SteeringID: id})
 		facts = append(facts, sessiontree.Entry{ID: "steer-resolved:" + id, Type: sessiontree.EntrySteeringApplied, ThreadID: actor.threadID, TurnID: actor.state.turnID.String(), RunID: runID.String(), Payload: payload})
 	}
@@ -423,12 +450,12 @@ func (service *threadRuntimeService) applySteering(ctx context.Context, actor *t
 	}
 	for i := range actor.state.view.Items {
 		item := &actor.state.view.Items[i]
-		if slices.Contains(actor.state.steering, item.ID) {
+		if slices.Contains(batch, item.ID) {
 			item.Steering = &ThreadSteering{Status: ThreadSteeringApplied}
 			actor.markItem(item.ID, ThreadItemReplaced)
 		}
 	}
-	actor.state.steering = nil
+	actor.state.steering = actor.state.steering[len(batch):]
 	actor.state.view.ViewVersion++
 	return nil
 }

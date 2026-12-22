@@ -368,6 +368,9 @@ func TestSteerWithdrawsWaitingInput(t *testing.T) {
 	var done <-chan struct{}
 	_ = actor.apply(t.Context(), func() error { done = actor.state.executionDone; return nil })
 	waitClosed(t, done, "waiting execution did not stop")
+	if _, err := service.(ThreadInboxService).PostInbox(t.Context(), ThreadExecutionTarget{child.ThreadID, waiting.TurnID, waiting.RunID}, "ordinary", UserInput{Text: "other task"}); !errors.Is(err, ErrThreadBusy) {
+		t.Fatal(err)
+	}
 	_, err = service.(ThreadSteeringController).Steer(t.Context(), SteerInput{ThreadID: child.ThreadID, Input: UserInput{Text: "proceed without an answer"}, RequestKey: "guide"})
 	if err != nil {
 		t.Fatal(err)
