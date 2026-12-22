@@ -729,6 +729,11 @@ RunID from the acknowledgment even if execution preparation subsequently fails.
 A freshly authorized `ThreadTurnRequestReader.ReadTurnRequest` resolves the
 request key of an exact opening execution on the active path without dispatch.
 Hosts must verify their own matching authorization before using that identity.
+The optional `ThreadTurnResultReader.ReadTurnResult` uses the same scoped opening
+identity to return the selected turn's outcome, owning run, final item IDs and a
+preview of up to 1024 Unicode characters. An unsettled turn has no outcome.
+This read remains independent of the current thread summary and page size.
+
 Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.
 

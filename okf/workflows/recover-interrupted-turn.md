@@ -24,6 +24,14 @@ binding, `ThreadTurnRequestReader.ReadTurnRequest` accepts a fresh query scope
 and the exact opening Thread/Turn/Run. Match the result to the original host
 request and recheck authority before an explicit retry. See the [reader](../../runtime/thread_turn_request.go).
 
+Use the optional [turn result reader](../../runtime/thread_turn_result.go) with
+that opening execution and fresh scope to observe a specific turn after follow-ups
+or restart. Its RunID identifies the latest execution of that turn. Only a
+confirmed final boundary supplies final item identities and a bounded preview.
+An absent outcome means the turn has not settled. Unavailable identity or scope
+returns no result. A reply is never proof of a host effect. This additive API
+keeps ThreadService unchanged and requires no new persistent state.
+
 1. Open the Host with the same durable storage source.
 2. Hydrate the exact thread through `ThreadService.View`; Floret validates the
    canonical turn markers and current leaf.

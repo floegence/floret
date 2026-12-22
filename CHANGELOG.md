@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.174.0
+
+- Read the canonical result of an exact admitted turn with the optional
+  `ThreadTurnResultReader`. A later reply or a display page boundary cannot
+  replace or hide its final response. No storage change is required.
+
 ## v7.173.1
 
 - Replace private provider checkpoints in place to avoid scanning unrelated
