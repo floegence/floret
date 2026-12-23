@@ -20,6 +20,8 @@ An absolute server deadline is never shortened. Server waits over one minute,
 authentication, billing, contract, unknown-effect and unclassified errors end
 recovery. Parent cancellation and deadlines interrupt requests and waits.
 
+The exact `server_is_overloaded` code on a failed HTTP 200 stream uses the
+existing transient retry budget. Confirmed tools stay outside the retry loop.
 The exact protocol code `basispoints_tool_arguments_stalled` is a stream
 interruption even when transported with HTTP 200. It enters this existing loop;
 the Engine never infers retry permission from whitespace, error prose or a code

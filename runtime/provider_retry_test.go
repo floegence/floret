@@ -20,6 +20,11 @@ func TestAutomaticProviderRecoveryPreservesConfirmedToolsAndTurn(t *testing.T) {
 	testAutomaticProviderRecoveryPreservesConfirmedToolsAndTurn(t, failure)
 }
 
+func TestServerOverloadRecoveryPreservesConfirmedToolsAndTurn(t *testing.T) {
+	failure := &provider.ProviderHTTPError{Provider: "openai", StatusCode: 200, Code: "server_is_overloaded"}
+	testAutomaticProviderRecoveryPreservesConfirmedToolsAndTurn(t, failure)
+}
+
 func TestToolArgumentStallRecoveryPreservesConfirmedToolsAndTurn(t *testing.T) {
 	failure := &provider.ProviderHTTPError{Provider: "openai", StatusCode: 200, Code: "basispoints_tool_arguments_stalled", Message: "Tool arguments stopped making progress: consecutive whitespace outside JSON strings (output_index=24, whitespace_bytes=8192, limit_bytes=8192)"}
 	testAutomaticProviderRecoveryPreservesConfirmedToolsAndTurn(t, failure)

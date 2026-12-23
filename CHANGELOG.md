@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.176.1
+
+- Treat the exact `server_is_overloaded` stream code as transient even on
+  HTTP 200. Preserve the frozen request and confirmed tool results.
+
 ## v7.176.0
 
 - Add opt-in InboxBatchPolicy for authorized queue prefixes and

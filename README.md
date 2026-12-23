@@ -934,6 +934,8 @@ At provider transport boundaries, `provider.RetryAdviceForError` shares the
 Engine classifier, including ordinary and wrapped EOF as stream interruption.
 The outermost explicit adviser wins even with empty advice. This helper does
 not schedule recovery and must not classify storage, decoding or tool errors.
+The exact `server_is_overloaded` code on a failed HTTP 200 stream uses the
+existing transient retry budget. Confirmed tools stay outside the retry loop.
 The exact `basispoints_tool_arguments_stalled` code, including HTTP 200 stream
 errors, uses `RetryStreamInterrupted` and the same bounded recovery policy.
 Unknown codes and error prose do not establish retry permission; permanent

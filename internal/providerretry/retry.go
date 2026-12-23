@@ -80,7 +80,7 @@ func HTTPAdvice(status int, code string, headers http.Header, received time.Time
 		a.Category = Permanent
 	case "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "concurrency_limit_exceeded":
 		a.Category = RateLimit
-	case "overloaded_error", "server_error", "internal_error", "internal_server_error", "service_unavailable", "upstream_error", "upstream_gateway_error", "request_conflict":
+	case "overloaded_error", "server_is_overloaded", "server_error", "internal_error", "internal_server_error", "service_unavailable", "upstream_error", "upstream_gateway_error", "request_conflict":
 		a.Category = Transient
 	case "request_timeout", "timeout_error":
 		a.Category = Timeout
