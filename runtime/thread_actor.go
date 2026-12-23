@@ -65,6 +65,8 @@ type threadRuntimeData struct {
 	messageEditActive   bool
 	contextErr          error
 	steering            []string
+	inboxPrefix         []QueuedInput
+	yieldToQueue        bool
 	pauses              turnPauses
 	fragmentCancel      context.CancelCauseFunc
 	executionSealed     bool
@@ -156,6 +158,8 @@ func (runtime *threadRuntimeState) beginRun(input beginThreadRunInput) (<-chan s
 	runtime.state.executionSealed = false
 	runtime.state.fragmentCancel = nil
 	runtime.state.steering = nil
+	runtime.state.inboxPrefix = nil
+	runtime.state.yieldToQueue = false
 	runtime.state.attemptID = ""
 	runtime.state.attemptEpoch = input.previousAttemptEpoch
 	runtime.state.retiredAttempt = input.previousAttemptEpoch > 0

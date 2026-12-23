@@ -154,6 +154,10 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 				current = threadResult(actor.state.view, mode)
 				return nil
 			}
+			// Once a batch has passed a waiting queue, let the promoted head run.
+			if inbox != nil && actor.state.yieldToQueue && len(actor.state.view.Queue) > 0 {
+				return ErrThreadBusy
+			}
 			if inbox != nil && (actor.state.view.Activity != ThreadActivityActive || actor.state.turnID != inbox.TurnID || actor.state.runID != inbox.RunID || actor.state.cancel == nil || actor.state.executionSealed || actor.state.view.Attention.InputCount+actor.state.view.Attention.ApprovalCount > 0) {
 				return ErrThreadBusy
 			}
@@ -265,7 +269,8 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 	}
 }
 
-func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) *engine.SteeringControl {
+func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, review func(context.Context, ThreadExecutionTarget) (bool, error)) *engine.SteeringControl {
+	reviewed := false
 	var turnID identity.TurnID
 	var runID identity.RunID
 	_ = actor.apply(context.Background(), func() error { turnID, runID = actor.state.turnID, actor.state.runID; return nil })
@@ -302,7 +307,7 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 						return err
 					}
 					p := &actor.state.pauses
-					pending := p.refresh || len(actor.state.steering) > 0
+					pending := p.refresh || len(actor.state.steering) > 0 || len(actor.state.inboxPrefix) > 0
 					if pending && !prepared {
 						needPrepare = true
 						return nil
@@ -320,7 +325,12 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 						wake = p.wake
 						return nil
 					}
-					if len(actor.state.steering) > 0 {
+					if len(actor.state.inboxPrefix) > 0 {
+						if err := service.applyInboxPrefix(ctx, actor); err != nil {
+							return err
+						}
+					} else if len(actor.state.steering) > 0 {
+						reviewed = false
 						if err := service.applySteering(ctx, actor, runID); err != nil {
 							return err
 						}
@@ -366,6 +376,13 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState) 
 			}
 		},
 		Finish: func(ctx context.Context, waiting bool) (bool, error) {
+			if !waiting && !reviewed && review != nil {
+				reviewed = true
+				again, err := review(ctx, ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID})
+				if err != nil || again {
+					return false, err
+				}
+			}
 			sealed := false
 			err := actor.apply(ctx, func() error {
 				if actor.state.messageEditKey != "" {
@@ -443,7 +460,7 @@ func (service *threadRuntimeService) applySteering(ctx context.Context, actor *t
 	var facts []sessiontree.Entry
 	for _, id := range batch {
 		payload, _ := json.Marshal(sessiontree.SteeringResolution{SteeringID: id})
-		facts = append(facts, sessiontree.Entry{ID: "steer-resolved:" + id, Type: sessiontree.EntrySteeringApplied, ThreadID: actor.threadID, TurnID: actor.state.turnID.String(), RunID: runID.String(), Payload: payload})
+		facts = append(facts, sessiontree.Entry{ID: "steer-resolved:" + id, Type: sessiontree.EntrySteeringApplied, Metadata: map[string]string{inboxBatchKey: batch[0]}, ThreadID: actor.threadID, TurnID: actor.state.turnID.String(), RunID: runID.String(), Payload: payload})
 	}
 	if err := service.appendRuntimeFactsError(ctx, identity.ThreadID(actor.threadID), facts); err != nil {
 		return err
@@ -454,6 +471,9 @@ func (service *threadRuntimeService) applySteering(ctx context.Context, actor *t
 			item.Steering = &ThreadSteering{Status: ThreadSteeringApplied}
 			actor.markItem(item.ID, ThreadItemReplaced)
 		}
+	}
+	if _, ok := service.factory.(InboxBatchPolicy); ok && len(actor.state.view.Queue) > 0 {
+		actor.state.yieldToQueue = true
 	}
 	actor.state.steering = actor.state.steering[len(batch):]
 	actor.state.view.ViewVersion++

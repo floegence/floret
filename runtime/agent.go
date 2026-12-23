@@ -22,6 +22,7 @@ type Agent struct {
 	userInputDisabled   bool
 	builtinToolNames    BuiltinToolNames
 	steering            *engine.SteeringControl
+	inboxReview         func(context.Context, ThreadExecutionTarget) (bool, error)
 	configuration       config.AgentConfig
 	gateway             provider.Gateway
 	tools               *tools.Registry
@@ -180,6 +181,19 @@ func WithAgentEffectAuthorization(gate EffectAuthorizationGate) AgentOption {
 			return errors.New("agent effect authorization gate is required")
 		}
 		builder.agent.effectAuthorization = gate
+		return nil
+	}}
+}
+
+// WithAgentInboxReview allows one additional decision step per input batch
+// before natural completion. Review must only inspect state. It receives no
+// credentials, cannot resolve a waiting interaction and adds no user message.
+func WithAgentInboxReview(review func(context.Context, ThreadExecutionTarget) (bool, error)) AgentOption {
+	return AgentOption{category: "inbox_review", apply: func(b *agentBuilder) error {
+		if review == nil {
+			return errors.New("agent inbox review is required")
+		}
+		b.agent.inboxReview = review
 		return nil
 	}}
 }

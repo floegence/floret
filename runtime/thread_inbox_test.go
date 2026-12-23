@@ -141,7 +141,104 @@ func TestInboxBatchAtNextStep(t *testing.T) {
 	if rc, ok, err := inbox.LookupInbox(ctx, LookupSteerInput{ThreadID: v.ThreadID, RequestKey: "event-00"}); err != nil || !ok || rc.Status != ThreadSteeringApplied {
 		t.Fatal(rc, ok, err)
 	}
+	for i, key := range []RequestKey{"event-00", "event-31", "event-32", "event-40"} {
+		receipt, found, err := s.(ThreadInputPlacementReader).LookupInputPlacement(ctx, LookupSendInput{v.ThreadID, key})
+		if err != nil || found != (i < 3) || found && (receipt.Target != target || (receipt.BatchID == "steer:event-00") != (i < 2)) {
+			t.Fatalf("%s: %+v, found %v, %v", key, receipt, found, err)
+		}
+	}
 	if err = inbox.WithdrawInbox(ctx, target, "event-00"); err == nil {
 		t.Fatal("withdrew consumed input")
+	}
+}
+
+// Only explicitly compatible queue heads may share their first model step.
+type batchFactory struct{ AgentFactory }
+
+func (batchFactory) AllowInboxJoin(_ context.Context, opening AgentRequest, input QueuedInput) bool {
+	return opening.RequestKey == "deferred-0" && input.RequestKey != "deferred-3"
+}
+func TestInboxQueuePrefix(t *testing.T) {
+	g := &inboxGateway{steeringGateway: steeringGateway{started: make(chan struct{}), interrupted: make(chan struct{})}, release: make(chan struct{})}
+	_, s := testThreadService(t, g)
+	ctx := t.Context()
+	svc := s.(*threadRuntimeService)
+	svc.factory = batchFactory{svc.factory}
+	reader := s.(ThreadInputPlacementReader)
+	v, err := s.Create(ctx, CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Send(ctx, SendInput{ThreadID: v.ThreadID, Input: UserInput{Text: "start"}, RequestKey: "open"}); err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, g.started, "start")
+	for i := range 4 {
+		key := fmt.Sprintf("deferred-%d", i)
+		if _, err = s.Send(ctx, SendInput{ThreadID: v.ThreadID, Input: UserInput{Text: key}, RequestKey: RequestKey(key)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(g.release)
+	waitThreadView(t, s, v.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle && len(v.Queue) == 0 })
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var previous InputPlacement
+	for i := range 4 {
+		key := RequestKey(fmt.Sprintf("deferred-%d", i))
+		placement, found, err := reader.LookupInputPlacement(ctx, LookupSendInput{v.ThreadID, key})
+		if err != nil || !found || placement.Input.Text != string(key) || placement.Position <= previous.Position || placement.BatchID == "" || (i > 0 && (i < 3) != (previous.BatchID == placement.BatchID && placement.Target == previous.Target)) {
+			t.Fatalf("placement %d: %+v, found %v: %v", i, placement, found, err)
+		}
+		previous = placement
+	}
+	if len(g.requests) != 3 {
+		t.Fatalf("got %d provider calls, want opening, compatible batch and isolated suffix", len(g.requests))
+	}
+	for i, n := range []int{0, 3, 4} {
+		got := 0
+		for _, m := range g.requests[i].Messages {
+			got += strings.Count(m.Text, "deferred-")
+		}
+		if got != n {
+			t.Fatalf("step %d: %d, want %d", i, got, n)
+		}
+	}
+}
+
+func TestInboxReviewBound(t *testing.T) {
+	g := &inboxGateway{steeringGateway: steeringGateway{started: make(chan struct{}), interrupted: make(chan struct{})}, release: make(chan struct{})}
+	_, s := testThreadService(t, g)
+	ctx := t.Context()
+	svc := s.(*threadRuntimeService)
+	original := svc.factory
+	reviewed := make(chan ThreadExecutionTarget, 2)
+	svc.factory = AgentFactoryFunc(func(ctx context.Context, req AgentRequest) (*Agent, error) {
+		agent, err := original.Agent(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		copy := *agent
+		option := WithAgentInboxReview(func(_ context.Context, target ThreadExecutionTarget) (bool, error) {
+			reviewed <- target
+			return true, nil
+		})
+		return &copy, option.apply(&agentBuilder{agent: &copy})
+	})
+	v, err := s.Create(ctx, CreateThreadInput{RequestKey: "create"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start, err := s.Send(ctx, SendInput{ThreadID: v.ThreadID, Input: UserInput{Text: "one"}, RequestKey: "open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitClosed(t, g.started, "start")
+	close(g.release)
+	view := waitThreadView(t, s, v.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle })
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(reviewed) != 1 || len(g.requests) != 2 || (<-reviewed).TurnID != start.TurnID || view.LastOutcome == nil || *view.LastOutcome != TurnOutcomeCompleted {
+		t.Fatalf("reviews %d calls %d outcome %v", len(reviewed), len(g.requests), view.LastOutcome)
 	}
 }

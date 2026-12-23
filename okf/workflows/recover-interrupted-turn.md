@@ -32,6 +32,21 @@ An absent outcome means the turn has not settled. Unavailable identity or scope
 returns no result. A reply is never proof of a host effect. This additive API
 keeps ThreadService unchanged and requires no new persistent state.
 
+For factories opting into InboxBatchPolicy, only a promoted queue head can
+share its first step with an authorized prefix. The host checks each original
+sender and execution scope outside the thread lock. A changed prefix, origin,
+supplement or model context ends sharing. At most 32 entries including the
+head fit within the 32 KiB budget, with a large head progressing alone.
+After an active inbox step passes a queued input, further posts wait for
+the next run or an empty queue. This bounds overtaking under constant load.
+Read ThreadInputPlacementReader.LookupInputPlacement by original request key
+to order applied inputs on the path. A joined request retains its own content
+and a redirected send disposition. Its batch is not a cancellation target.
+
+WithAgentInboxReview can request one additional model step per applied batch.
+The callback runs outside the actor, never on a waiting interaction. A new
+step reads the current host context without submitting synthetic input.
+
 Read ThreadInboxService.LookupInbox with the scoped original request key
 before retrying a post. Posts reuse the durable steering request and its
 resolution. PostInbox targets only the authorized active execution and leaves

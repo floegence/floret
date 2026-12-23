@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## v7.176.0
+
+- Add opt-in InboxBatchPolicy for authorized queue prefixes and
+  ThreadInputPlacementReader for ordered input receipts across admission
+  and step boundaries. Keep queue edits and withdrawals authoritative until
+  the first step. No storage migration is required.
+- Allow one bounded pre-completion review per batch via WithAgentInboxReview.
+- Recheck active execution before queueing a send racing completion.
+
 ## v7.175.0
 
 - Add optional ThreadInboxService for bounded step-boundary input, lookup and

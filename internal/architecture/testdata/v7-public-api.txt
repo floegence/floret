@@ -1082,6 +1082,7 @@ type ImportedPendingInput struct
 field ImportedPendingInput.RequestKey github.com/floegence/floret/v7/runtime.RequestKey tag="json:\"request_key\""
 field ImportedPendingInput.Input github.com/floegence/floret/v7/runtime.UserInput tag="json:\"input\""
 field ImportedPendingInput.SupplementalContext []github.com/floegence/floret/v7/runtime.TurnSupplementalContextItem tag="json:\"supplemental_context,omitempty\""
+type InboxBatchPolicy interface interface{AllowInboxJoin(context.Context, github.com/floegence/floret/v7/runtime.AgentRequest, github.com/floegence/floret/v7/runtime.QueuedInput) bool}
 type InboxReceipt struct
 field InboxReceipt.Target github.com/floegence/floret/v7/runtime.ThreadExecutionTarget tag="json:\"target\""
 field InboxReceipt.Status github.com/floegence/floret/v7/runtime.ThreadSteeringStatus tag="json:\"status\""
@@ -1090,6 +1091,11 @@ field InputChoice.ChoiceID string tag="json:\"choice_id,omitempty\""
 field InputChoice.Value string tag="json:\"value\""
 field InputChoice.Label string tag="json:\"label\""
 field InputChoice.Description string tag="json:\"description,omitempty\""
+type InputPlacement struct
+field InputPlacement.Target github.com/floegence/floret/v7/runtime.ThreadExecutionTarget
+field InputPlacement.BatchID string
+field InputPlacement.Position int64
+field InputPlacement.Input github.com/floegence/floret/v7/runtime.UserInput
 type InputPresentation struct
 field InputPresentation.ReasonCode string tag="json:\"reason_code,omitempty\""
 field InputPresentation.RequiredFromUser []string tag="json:\"required_from_user,omitempty\""
@@ -1766,6 +1772,7 @@ type ThreadGoalController interface interface{DeleteGoal(context.Context, github
 type ThreadGoalSubmitter interface interface{SubmitGoal(context.Context, github.com/floegence/floret/v7/runtime.SetGoalInput) (github.com/floegence/floret/v7/runtime.GoalSubmissionResult, error)}
 type ThreadHostWorkService interface interface{BindHostWork(context.Context, github.com/floegence/floret/v7/runtime.BindHostWorkInput) error; CompleteHostWork(context.Context, github.com/floegence/floret/v7/runtime.CompleteHostWorkInput) error; ListHostWork(context.Context, github.com/floegence/floret/v7/identity.ThreadID) ([]github.com/floegence/floret/v7/runtime.HostWork, error); ReadHostWorkOutput(context.Context, github.com/floegence/floret/v7/identity.ThreadID, string) (string, error)}
 type ThreadInboxService interface interface{LookupInbox(context.Context, github.com/floegence/floret/v7/runtime.LookupSteerInput) (github.com/floegence/floret/v7/runtime.InboxReceipt, bool, error); PostInbox(context.Context, github.com/floegence/floret/v7/runtime.ThreadExecutionTarget, github.com/floegence/floret/v7/runtime.RequestKey, github.com/floegence/floret/v7/runtime.UserInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); WithdrawInbox(context.Context, github.com/floegence/floret/v7/runtime.ThreadExecutionTarget, github.com/floegence/floret/v7/runtime.RequestKey) error}
+type ThreadInputPlacementReader interface interface{LookupInputPlacement(context.Context, github.com/floegence/floret/v7/runtime.LookupSendInput) (github.com/floegence/floret/v7/runtime.InputPlacement, bool, error)}
 type ThreadInteraction struct
 field ThreadInteraction.ID string tag="json:\"id\""
 field ThreadInteraction.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id\""
@@ -2748,6 +2755,7 @@ func WithAgentEventSink func(sink github.com/floegence/floret/v7/runtime.EventSi
 func WithAgentGoals func() github.com/floegence/floret/v7/runtime.AgentOption
 func WithAgentHostedTools func(definitions ...github.com/floegence/floret/v7/provider.HostedToolDefinition) github.com/floegence/floret/v7/runtime.AgentOption
 func WithAgentIDGenerator func(generator func(string) string) github.com/floegence/floret/v7/runtime.AgentOption
+func WithAgentInboxReview func(review func(context.Context, github.com/floegence/floret/v7/runtime.ThreadExecutionTarget) (bool, error)) github.com/floegence/floret/v7/runtime.AgentOption
 func WithAgentLoopLimits func(limits github.com/floegence/floret/v7/runtime.LoopLimits) github.com/floegence/floret/v7/runtime.AgentOption
 func WithAgentManualCompactions func(source github.com/floegence/floret/v7/runtime.ManualCompactionSource) github.com/floegence/floret/v7/runtime.AgentOption
 func WithAgentProviderRequestTimeoutPolicy func(policy github.com/floegence/floret/v7/runtime.ProviderRequestTimeoutPolicy) github.com/floegence/floret/v7/runtime.AgentOption

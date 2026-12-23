@@ -2642,6 +2642,12 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 				replayedQueue = true
 				return nil
 			}
+			// Completion may have won since the optimistic activity read.
+			// Do not strand an input behind a promotion check that already ran.
+			if actor.state.view.Activity != ThreadActivityActive {
+				active = false
+				return nil
+			}
 			for _, existing := range actor.state.view.Queue {
 				if existing.ID == queued.ID {
 					replayedQueue = true
@@ -2668,10 +2674,12 @@ func (service *threadRuntimeService) admitThreadExecutionGuarded(ctx context.Con
 		if replayedQueue {
 			return service.replaySendResult(ctx, service.currentResult(actor, mode), requestKey, mode)
 		}
-		if mode == threadAckResult {
-			replay.TurnID, replay.RunID = "", ""
+		if active {
+			if mode == threadAckResult {
+				replay.TurnID, replay.RunID = "", ""
+			}
+			return replay, nil
 		}
-		return replay, nil
 	}
 	turnID, runID, err := service.host.nextTurnRunIDs()
 	if err != nil {
@@ -2796,6 +2804,9 @@ func (service *threadRuntimeService) prepareExecutionMode(ctx context.Context, a
 		}
 		if prepared.err == nil {
 			prepared.agent, prepared.err = service.factory.Agent(ctx, request)
+			if prepared.err == nil && prepared.agent != nil {
+				prepared.err = service.authorizeInboxPrefix(ctx, actor, request)
+			}
 		}
 		if prepared.err == nil && prepared.agent == nil {
 			prepared.err = errors.New("Agent factory returned nil")
@@ -3191,7 +3202,7 @@ func (service *threadRuntimeService) executionAgent(actor *threadRuntimeState, a
 	}
 	copy := *agent
 	copy.executionGate = service.host.requireExecution
-	copy.steering = service.steeringControl(actor)
+	copy.steering = service.steeringControl(actor, agent.inboxReview)
 	copy.eventSink = combinedThreadEventSink{primary: agent.eventSink, runtime: threadRuntimeEventSink{service: service}}
 	copy.effectAuthorization = threadRuntimeEffectGate{service: service, downstream: agent.effectAuthorization}
 	return &copy
@@ -4755,6 +4766,10 @@ func (service *threadRuntimeService) startAcceptedResult(ctx context.Context, ac
 		if promotedQueueID != "" {
 			for index := range actor.state.view.Queue {
 				if actor.state.view.Queue[index].ID == promotedQueueID {
+					if _, ok := service.factory.(InboxBatchPolicy); ok && index == 0 && len(steeringQueued) == 0 && request.UserMessageOrigin == "" && len(supplemental) == 0 {
+						queue := actor.state.view.Queue
+						actor.state.inboxPrefix = slices.Clone(queue[1:min(32, len(queue))])
+					}
 					actor.state.view.Queue = append(actor.state.view.Queue[:index], actor.state.view.Queue[index+1:]...)
 					actor.markComponents(threadQueueChanged)
 					break

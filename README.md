@@ -740,6 +740,14 @@ suspended or sealed target returns ErrThreadBusy. Use SendAck for a new turn.
 LookupInbox distinguishes pending, applied and cancelled inputs. WithdrawInbox
 can cancel a pending post only. Application does not attest model success.
 
+An AgentFactory can implement InboxBatchPolicy to authorize consecutive
+queued inputs at a promoted head's first step. The first incompatible input
+ends the batch. Queue consumption and application commit together. Use
+ThreadInputPlacementReader for the actual input, execution and ordered
+batch receipt. A placement is never a grant to steer or stop another run.
+WithAgentInboxReview can request one additional decision step per input
+batch before natural completion, without creating a user message.
+
 Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.
 
