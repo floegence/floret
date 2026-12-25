@@ -22,6 +22,7 @@ type Agent struct {
 	userInputDisabled   bool
 	builtinToolNames    BuiltinToolNames
 	steering            *engine.SteeringControl
+	parentEventReview   func(context.Context, ThreadExecutionTarget) (bool, error)
 	inboxReview         func(context.Context, ThreadExecutionTarget) (bool, error)
 	configuration       config.AgentConfig
 	gateway             provider.Gateway
@@ -194,6 +195,21 @@ func WithAgentInboxReview(review func(context.Context, ThreadExecutionTarget) (b
 			return errors.New("agent inbox review is required")
 		}
 		b.agent.inboxReview = review
+		return nil
+	}}
+}
+
+// WithAgentParentEventReview lets an active parent wait for delegated work
+// before natural completion. The observer may inspect facts and wait with ctx.
+// Returning true requests a decision only for a new pending parent receipt.
+// Requests without an advancing canonical receipt fail with ErrRequestConflict.
+// A suspended interaction is never reviewed. This does not wake idle parents.
+func WithAgentParentEventReview(review func(context.Context, ThreadExecutionTarget) (bool, error)) AgentOption {
+	return AgentOption{category: "parent_event_review", apply: func(b *agentBuilder) error {
+		if review == nil {
+			return errors.New("agent parent event review is required")
+		}
+		b.agent.parentEventReview = review
 		return nil
 	}}
 }

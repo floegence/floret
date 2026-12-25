@@ -44,6 +44,11 @@ to order applied inputs on the path. A joined request retains its own content
 and a redirected send disposition. Its batch is not a cancellation target.
 
 WithAgentInboxReview can request one additional model step per applied batch.
+WithAgentParentEventReview lets an active parent wait for delegated results
+before each natural finish. Return true only for new pending parent events.
+Each additional decision requires an advancing canonical receipt. A stale
+request fails with ErrRequestConflict. Waiting interactions and idle parents
+are unaffected. The observer must respect cancellation and cannot grant access.
 The callback runs outside the actor, never on a waiting interaction. A new
 step reads the current host context without submitting synthetic input.
 

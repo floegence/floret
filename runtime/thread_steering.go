@@ -269,7 +269,9 @@ func (service *threadRuntimeService) steer(ctx context.Context, in SteerInput, q
 	}
 }
 
-func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, review func(context.Context, ThreadExecutionTarget) (bool, error)) *engine.SteeringControl {
+func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, agent *Agent) *engine.SteeringControl {
+	var reviewedThrough uint64
+	review := agent.inboxReview
 	reviewed := false
 	var turnID identity.TurnID
 	var runID identity.RunID
@@ -381,6 +383,26 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, 
 				again, err := review(ctx, ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID})
 				if err != nil || again {
 					return false, err
+				}
+			}
+			if !waiting && agent.parentEventReview != nil {
+				target := ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID}
+				again, err := agent.parentEventReview(ctx, target)
+				if err != nil {
+					return false, err
+				}
+				if again {
+					page, err := service.ListParentEvents(ctx, ListParentEventsInput{ThreadID: target.ThreadID, PendingOnly: true, Limit: 1})
+					if err != nil {
+						return false, err
+					}
+					// Admission happens in the next ordinary step. A host cannot
+					// spin on a repeated notification or unconsumed receipt.
+					if len(page.Events) == 0 || page.Events[0].CanonicalOrdinal <= reviewedThrough {
+						return false, ErrRequestConflict
+					}
+					reviewedThrough = page.Events[0].CanonicalOrdinal
+					return false, nil
 				}
 			}
 			sealed := false

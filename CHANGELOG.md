@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.177.0
+
+- Add optional `WithAgentParentEventReview` for active parents to process
+  successive batches of delegated results before natural completion. Each
+  extra decision requires a new pending canonical receipt. No storage change.
+
 ## v7.176.1
 
 - Treat the exact `server_is_overloaded` stream code as transient even on

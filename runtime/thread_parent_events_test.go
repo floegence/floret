@@ -734,3 +734,70 @@ func TestParentEventPublicOrdinalSeekIsPathBound(t *testing.T) {
 		}
 	}
 }
+
+func TestParentEventReviewAcrossBatches(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		t.Run(fmt.Sprint(stale), func(t *testing.T) {
+			host, service, gateway := parentEventHost(t, true, storage.Memory())
+			svc := service.(*threadRuntimeService)
+			original := svc.factory
+			ctx := t.Context()
+			parent, err := service.Create(ctx, CreateThreadInput{RequestKey: "parent"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			review := make(chan ThreadExecutionTarget)
+			next := make(chan bool)
+			svc.factory = AgentFactoryFunc(func(ctx context.Context, req AgentRequest) (*Agent, error) {
+				agent, err := original.Agent(ctx, req)
+				if err != nil {
+					return nil, err
+				}
+				copy := *agent
+				option := WithAgentParentEventReview(func(ctx context.Context, target ThreadExecutionTarget) (bool, error) {
+					select {
+					case review <- target:
+					case <-ctx.Done():
+						return false, ctx.Err()
+					}
+					select {
+					case again := <-next:
+						return again, nil
+					case <-ctx.Done():
+						return false, ctx.Err()
+					}
+				})
+				return &copy, option.apply(&agentBuilder{agent: &copy})
+			})
+			start, err := service.Send(ctx, SendInput{ThreadID: parent.ThreadID, Input: UserInput{Text: "check"}, RequestKey: "open"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i <= 2; i++ {
+				select {
+				case target := <-review:
+					if target.ThreadID != parent.ThreadID || target.TurnID != start.TurnID || target.RunID != start.RunID {
+						t.Fatal(target)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatalf("missing review %d", i)
+				}
+				if i < 2 {
+					child := parentEventChild(t, host, parent.ThreadID, fmt.Sprint("task-", i))
+					parentEventFinish(t, host, child, sessiontree.TurnCompleted)
+				}
+				next <- i < 2 || stale
+			}
+			view := waitThreadView(t, service, parent.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle })
+			requests := gateway.Requests()
+			if len(requests) != 3 || view.LastOutcome == nil || (*view.LastOutcome == TurnOutcomeCompleted) == stale {
+				t.Fatalf("calls %d outcome %v", len(requests), view.LastOutcome)
+			}
+			for i := 1; i <= 2; i++ {
+				if _, text := parentEventCount(requests[i]); !strings.Contains(text, fmt.Sprint("task-", i-1)) {
+					t.Fatalf("request %d omitted receipt: %s", i, text)
+				}
+			}
+		})
+	}
+}

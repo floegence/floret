@@ -747,6 +747,11 @@ ThreadInputPlacementReader for the actual input, execution and ordered
 batch receipt. A placement is never a grant to steer or stop another run.
 WithAgentInboxReview can request one additional decision step per input
 batch before natural completion, without creating a user message.
+WithAgentParentEventReview lets an active parent wait for delegated results
+before each natural finish. Return true only for new pending parent events.
+Each additional decision requires an advancing canonical receipt. A stale
+request fails with ErrRequestConflict. Waiting interactions and idle parents
+are unaffected. The observer must respect cancellation and cannot grant access.
 
 Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.

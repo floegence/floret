@@ -3202,7 +3202,7 @@ func (service *threadRuntimeService) executionAgent(actor *threadRuntimeState, a
 	}
 	copy := *agent
 	copy.executionGate = service.host.requireExecution
-	copy.steering = service.steeringControl(actor, agent.inboxReview)
+	copy.steering = service.steeringControl(actor, agent)
 	copy.eventSink = combinedThreadEventSink{primary: agent.eventSink, runtime: threadRuntimeEventSink{service: service}}
 	copy.effectAuthorization = threadRuntimeEffectGate{service: service, downstream: agent.effectAuthorization}
 	return &copy
