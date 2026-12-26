@@ -1016,6 +1016,11 @@ steps:
 			message, goalErr := opts.AdmitGoalContext(ctx, activeHistory)
 			if errors.Is(goalErr, ErrGoalContinuationUnneeded) {
 				if opts.Steering != nil {
+					if again, reviewErr := opts.Steering.review(rootCtx, ""); reviewErr != nil {
+						return e.end(state, opts, step, Failed, output, reviewErr, metrics, started, RunDecision{})
+					} else if again {
+						continue steps
+					}
 					sealed, sealErr := opts.Steering.Finish(rootCtx, false)
 					if sealErr != nil {
 						return e.end(state, opts, step, Failed, output, withFailureOrigin(sealErr, FailureOriginStorage), metrics, started, RunDecision{})
@@ -1253,6 +1258,23 @@ steps:
 					e.emit(opts, event.Event{Type: event.ContextContinue, TraceID: opts.TraceID, RunID: opts.RunID, ThreadID: opts.ThreadID, Step: step, Provider: opts.ProviderName, Model: opts.Model, Message: prompt, Metadata: map[string]any{"message_kind": string(hook.Kind)}, ContinuationReason: string(ContinueHook), Result: decision.Detail})
 					e.emitStepEnd(opts, step, providerLatency, 0, usage, 0, decision)
 					continue
+				}
+				if opts.Steering != nil {
+					again, reviewErr := opts.Steering.review(ctx, stepText)
+					if rootCtx.Err() != nil {
+						return e.end(state, opts, step, Cancelled, output, rootCtx.Err(), metrics, started, decision)
+					}
+					if ctx.Err() != nil && opts.Steering.CanContinue != nil && opts.Steering.CanContinue(reviewErr) {
+						continue steps
+					}
+					if reviewErr != nil {
+						return e.end(state, opts, step, Failed, output, withFailureOrigin(reviewErr, FailureOriginContract), metrics, started, decision)
+					}
+					if again {
+						decision.ContinuationReason = ContinueHook
+						e.emitStepEnd(opts, step, providerLatency, 0, usage, 0, decision)
+						continue steps
+					}
 				}
 				decision.CompletionReason = CompletionReasonNaturalStop
 				e.emitStepEnd(opts, step, providerLatency, 0, usage, 0, decision)

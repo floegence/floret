@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.178.0
+
+- Add opt-in `WithAgentTurnHooks` for preparation, bounded completion feedback
+  and terminal observation on ordinary thread turns. No storage migration.
+
 ## v7.177.0
 
 - Add optional `WithAgentParentEventReview` for active parents to process

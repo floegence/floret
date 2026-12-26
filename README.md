@@ -753,6 +753,23 @@ Each additional decision requires an advancing canonical receipt. A stale
 request fails with ErrRequestConflict. Waiting interactions and idle parents
 are unaffected. The observer must respect cancellation and cannot grant access.
 
+Use WithAgentTurnHooks with TurnHooks to extend ordinary ThreadService turns.
+BeforeTurn runs after admission and before task inference. It can return a
+preparation note or fail the turn. BeforeTurnComplete receives the execution
+target, last assistant text and prior continuation count after Goal, inbox
+and parent reviews. Return empty text to finish, actionable feedback to
+continue, or an error to fail. Two corrections are allowed per turn.
+Nonempty text is durable model context under the reserved key
+floret.turn_hook (UTF-8, at most 16384 bytes). Keep it free of secrets.
+An opted-in turn replaces or clears that section, even when no new host
+snapshot is supplied. Host snapshots must not set the reserved key.
+AfterTurn receives the final outcome once, including failure or cancellation.
+It has an independent ten-second deadline. Errors only produce a warning.
+Stop does not wait for cleanup; the next execution still waits for it.
+Callbacks must honor cancellation and avoid synchronous lifecycle mutations.
+Waiting preserves the original hooks across runs. Recovery does not replay
+callbacks. Explicit Retry starts a new turn. Hooks confer no authority.
+
 Completion, waiting, snapshot
 restore and unknown-effect failure are not resume targets.
 

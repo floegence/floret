@@ -22,6 +22,7 @@ type Agent struct {
 	userInputDisabled   bool
 	builtinToolNames    BuiltinToolNames
 	steering            *engine.SteeringControl
+	turnHooks           *TurnHooks
 	parentEventReview   func(context.Context, ThreadExecutionTarget) (bool, error)
 	inboxReview         func(context.Context, ThreadExecutionTarget) (bool, error)
 	configuration       config.AgentConfig

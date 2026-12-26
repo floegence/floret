@@ -88,6 +88,7 @@ type threadRuntimeData struct {
 	effectsDone         chan struct{}
 	requestKeys         map[string]threadRuntimeRequest
 	agent               *Agent
+	turnHooks           *activeTurnHooks
 	pendingInteractions map[string]*pendingThreadInteraction
 	hydrationStarted    bool
 }
@@ -145,6 +146,7 @@ func (runtime *threadRuntimeState) beginRun(input beginThreadRunInput) (<-chan s
 	runtime.state.autoPromotion = nil
 	if runtime.state.turnID != input.turnID {
 		runtime.clearPauses()
+		runtime.state.turnHooks = nil
 	}
 	runtime.state.turnID = input.turnID
 	runtime.state.runID = input.runID

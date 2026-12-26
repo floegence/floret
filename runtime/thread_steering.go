@@ -276,7 +276,38 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, 
 	var turnID identity.TurnID
 	var runID identity.RunID
 	_ = actor.apply(context.Background(), func() error { turnID, runID = actor.state.turnID, actor.state.runID; return nil })
-	return &engine.SteeringControl{
+	reviewWork := func(ctx context.Context) (bool, error) {
+		if !reviewed && review != nil {
+			reviewed = true
+			again, err := review(ctx, ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID})
+			if err != nil || again {
+				return again, err
+			}
+		}
+		if agent.parentEventReview != nil {
+			target := ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID}
+			again, err := agent.parentEventReview(ctx, target)
+			if err != nil {
+				return false, err
+			}
+			if again {
+				page, err := service.ListParentEvents(ctx, ListParentEventsInput{ThreadID: target.ThreadID, PendingOnly: true, Limit: 1})
+				if err != nil {
+					return false, err
+				}
+				// Admission happens in the next ordinary step. A host cannot
+				// spin on a repeated notification or unconsumed receipt.
+				if len(page.Events) == 0 || page.Events[0].CanonicalOrdinal <= reviewedThrough {
+					return false, ErrRequestConflict
+				}
+				reviewedThrough = page.Events[0].CanonicalOrdinal
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	var hooks *activeTurnHooks
+	control := &engine.SteeringControl{
 		CanContinue: func(err error) bool {
 			return !errors.Is(err, ErrEffectOutcomeUnknown) && !errors.Is(err, sessiontree.ErrEffectOutcomeUnknown)
 		},
@@ -294,6 +325,7 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, 
 					actor.state.fragmentCancel(context.Canceled)
 				}
 				fragment, actor.state.fragmentCancel = context.WithCancelCause(ctx)
+				hooks = actor.state.turnHooks
 			}
 			// A quick release still has to retire the previous fragment. Sleep
 			// outside the actor and check all holds again on every wake.
@@ -378,33 +410,6 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, 
 			}
 		},
 		Finish: func(ctx context.Context, waiting bool) (bool, error) {
-			if !waiting && !reviewed && review != nil {
-				reviewed = true
-				again, err := review(ctx, ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID})
-				if err != nil || again {
-					return false, err
-				}
-			}
-			if !waiting && agent.parentEventReview != nil {
-				target := ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID}
-				again, err := agent.parentEventReview(ctx, target)
-				if err != nil {
-					return false, err
-				}
-				if again {
-					page, err := service.ListParentEvents(ctx, ListParentEventsInput{ThreadID: target.ThreadID, PendingOnly: true, Limit: 1})
-					if err != nil {
-						return false, err
-					}
-					// Admission happens in the next ordinary step. A host cannot
-					// spin on a repeated notification or unconsumed receipt.
-					if len(page.Events) == 0 || page.Events[0].CanonicalOrdinal <= reviewedThrough {
-						return false, ErrRequestConflict
-					}
-					reviewedThrough = page.Events[0].CanonicalOrdinal
-					return false, nil
-				}
-			}
 			sealed := false
 			err := actor.apply(ctx, func() error {
 				if actor.state.messageEditKey != "" {
@@ -436,6 +441,26 @@ func (service *threadRuntimeService) steeringControl(actor *threadRuntimeState, 
 			return sealed, err
 		},
 	}
+	control.HookContext = func() (*session.ModelContextSection, bool) {
+		if hooks == nil {
+			return nil, false
+		}
+		return hooks.note, true
+	}
+	control.ReviewPending = reviewWork
+	control.ReviewCompletion = func(ctx context.Context, last string) (bool, error) {
+		if hooks == nil {
+			return false, nil
+		}
+		actor.mu.Lock()
+		pending := actor.state.turnID != turnID || actor.state.runID != runID || actor.state.view.Cancellation != nil || len(actor.state.steering) > 0 || actor.state.pauses.refresh || len(actor.state.pauses.holders) > 0
+		actor.mu.Unlock()
+		if pending {
+			return true, nil
+		}
+		return hooks.review(ctx, ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID}, last)
+	}
+	return control
 }
 
 func (service *threadRuntimeService) resolveSteeringInteractions(ctx context.Context, actor *threadRuntimeState) error {

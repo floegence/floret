@@ -93,6 +93,13 @@ defines the host-facing contracts.
 
 # Boundary
 
+[Turn hooks](../../runtime/turn_hooks.go) follow the active Turn across input
+waits. Preparation runs once before task inference. Goal, inbox and receipt
+reviews precede completion checks. A check may supply two corrections via
+managed model context. The terminal owner detaches the observer before
+calling it outside the lock. A recovered execution never repeats these
+process-local callbacks. Explicit Retry admits fresh work.
+
 Floret owns turn admission, execution identity, canonical terminal state,
 effect attempt identity, and durable thread facts. The host owns endpoint
 authorization, external resource resolution, and product audit; it must not

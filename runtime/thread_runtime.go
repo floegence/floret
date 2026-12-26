@@ -2967,6 +2967,13 @@ func (service *threadRuntimeService) queuedUserMessageOrigin(ctx context.Context
 	return origin, nil
 }
 
+func closeExecutionInOrder(previous <-chan struct{}, done chan<- struct{}) {
+	if previous != nil {
+		<-previous
+	}
+	close(done)
+}
+
 func (service *threadRuntimeService) executePreparedSend(
 	ctx context.Context,
 	actor *threadRuntimeState,
@@ -2979,12 +2986,12 @@ func (service *threadRuntimeService) executePreparedSend(
 	select {
 	case <-ctx.Done():
 		service.recordCancellation(accepted.ThreadID, request.TurnID, request.RunID, "execution_context", ctx.Err().Error())
-		close(executionDone)
+		defer closeExecutionInOrder(previousExecution, executionDone)
 		service.finishUnloadedCancellation(actor, accepted.ThreadID, request.TurnID, request.RunID)
 		return
 	case execution := <-prepared:
 		if execution.err != nil {
-			close(executionDone)
+			defer closeExecutionInOrder(previousExecution, executionDone)
 			service.finishUnloadedTerminal(ctx, actor, accepted.ThreadID, request.TurnID, request.RunID, TurnResult{}, execution.err)
 			return
 		}
@@ -2993,6 +3000,9 @@ func (service *threadRuntimeService) executePreparedSend(
 		_ = actor.apply(context.Background(), func() error {
 			if actor.state.turnID == request.TurnID && actor.state.runID == request.RunID {
 				actor.state.agent = execution.agent
+				if request.TurnKind == "" && !accepted.Replayed && execution.agent.turnHooks != nil && actor.state.view.Activity == ThreadActivityActive {
+					actor.state.turnHooks = &activeTurnHooks{hooks: *execution.agent.turnHooks}
+				}
 			}
 			return nil
 		})
@@ -3001,7 +3011,7 @@ func (service *threadRuntimeService) executePreparedSend(
 }
 
 func (service *threadRuntimeService) executeAcceptedSend(ctx context.Context, actor *threadRuntimeState, runner *turnRunnerHandle, accepted acceptedTurn, request turnExecutionRequest, previousExecution <-chan struct{}, executionDone chan<- struct{}) {
-	defer close(executionDone)
+	defer closeExecutionInOrder(previousExecution, executionDone)
 	if previousExecution != nil {
 		select {
 		case <-ctx.Done():
@@ -3010,6 +3020,10 @@ func (service *threadRuntimeService) executeAcceptedSend(ctx context.Context, ac
 			return
 		case <-previousExecution:
 		}
+	}
+	if err := actor.startTurnHooks(ctx, ThreadExecutionTarget{accepted.ThreadID, request.TurnID, request.RunID}); err != nil {
+		service.finishUnloadedTerminal(ctx, actor, accepted.ThreadID, request.TurnID, request.RunID, TurnResult{}, err)
+		return
 	}
 	completed, err := runner.ExecuteAccepted(ctx, acceptedTurnExecutionRequest{
 		Accepted: accepted, LogicalRequestID: request.LogicalRequestID, RunID: request.RunID, TurnID: request.TurnID, TurnKind: request.TurnKind,
@@ -3039,6 +3053,10 @@ func (service *threadRuntimeService) finishSend(actor *threadRuntimeState, turnI
 	// can be installed in one actor transition. View and Send read this state
 	// directly; delaying publication alone cannot prevent partial settlement.
 	read, refreshErr := service.readTerminalCanonical(context.Background(), actor)
+	var hooks *activeTurnHooks
+	var finalOutcome TurnOutcome
+	var cancelledExecution <-chan struct{}
+	var cleanupDone chan struct{}
 	var canonical canonicalThreadView
 	startQueue := false
 	var promotion *threadQueuePromotion
@@ -3111,6 +3129,15 @@ func (service *threadRuntimeService) finishSend(actor *threadRuntimeState, turnI
 				}
 			}
 			view := actor.state.view
+			if view.LastOutcome != nil && view.Activity == ThreadActivityIdle {
+				hooks, actor.state.turnHooks = actor.state.turnHooks, nil
+				finalOutcome = *view.LastOutcome
+				if hooks != nil && hooks.hooks.AfterTurn != nil && (view.Cancellation != nil || finalOutcome == TurnOutcomeCancelled) {
+					cancelledExecution = actor.state.executionDone
+					cleanupDone = make(chan struct{})
+					actor.state.executionDone = cleanupDone
+				}
+			}
 			startQueue = view.LastOutcome != nil && *view.LastOutcome == TurnOutcomeCompleted && view.Cancellation == nil
 			if startQueue && completed.Status == TurnStatusCompleted && runErr == nil && len(view.Queue) > 0 && actor.state.messageEditKey == "" {
 				promotion = &threadQueuePromotion{ThreadExecutionTarget{view.ThreadID, turnID, runID}, view.Queue[0]}
@@ -3126,6 +3153,20 @@ func (service *threadRuntimeService) finishSend(actor *threadRuntimeState, turnI
 	}
 	if !changed {
 		return
+	}
+	if hooks != nil {
+		target := ThreadExecutionTarget{identity.ThreadID(actor.threadID), turnID, runID}
+		if cleanupDone == nil {
+			hooks.finish(target, finalOutcome)
+		} else {
+			go func() {
+				defer close(cleanupDone)
+				if cancelledExecution != nil {
+					<-cancelledExecution
+				}
+				hooks.finish(target, finalOutcome)
+			}()
+		}
 	}
 	if completed.Status == TurnStatusCompleted && runErr == nil && startQueue {
 		if promotion != nil {
