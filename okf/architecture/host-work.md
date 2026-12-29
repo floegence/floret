@@ -129,3 +129,8 @@ while an unmounted past call stays outside the active interval. Run-end
 observations can finalize mounted calls but cannot append old calls after a
 pending question. Promotion to a complete view still validates source identity
 and relative order before the answer is admitted.
+
+After restart a window can omit both earlier turns and intermediate items.
+Retiring an attempt preserves each committed member's public ordinal. Drafts
+use slots after the preceding visible member and exchange slots when reordered.
+The terminal read validates those public positions against the source.

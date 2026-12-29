@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.178.2
+
+- Keep public item positions across provider attempts in partially loaded
+  threads, including after restart. No API or storage format changes.
+
 ## v7.178.1
 
 - Preserve active window order on host-work settlement so pending answers can

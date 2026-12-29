@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-28: Document [public positions across attempts](architecture/host-work.md) after restart.
+
 - 2026-12-28: Clarify [bounded settlement and pending answers](architecture/host-work.md).
 
 - 2026-12-21: Document [turn request lookup](workflows/recover-interrupted-turn.md) after an interrupted host binding.

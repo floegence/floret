@@ -3216,8 +3216,17 @@ func threadItemIndexByID(items []ThreadItem, id string) int {
 	return -1
 }
 
+// A bounded view may omit a prefix or have gaps between source members.
+// Only a new draft takes the next slot. Never renumber a committed member.
+func nextThreadItemOrdinal(items []ThreadItem) uint64 {
+	if len(items) == 0 {
+		return 1
+	}
+	return items[len(items)-1].Ordinal + 1
+}
+
 func appendThreadItem(items []ThreadItem, item ThreadItem) []ThreadItem {
-	item.Ordinal = uint64(len(items) + 1)
+	item.Ordinal = nextThreadItemOrdinal(items)
 	return append(items, item)
 }
 

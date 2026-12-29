@@ -22,14 +22,17 @@ import (
 // during execution would promote the actor and hide a lost source interval.
 func TestHostWorkAnswerFromBoundedWindow(t *testing.T) {
 	// Each number denotes a batch of read-only tools. Zero denotes a bound command.
+	mixed := []int{1, 5, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 4, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0}
 	for _, tc := range []struct {
-		name    string
-		batches []int
+		name     string
+		batches  []int
+		reopened bool
 	}{
-		{"two_commands", []int{0, 0}},
-		{"read_then_command", []int{1, 0}},
-		{"late", []int{0, 1}},
-		{"mixed_batches", []int{1, 5, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 0, 1, 0, 1, 4, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0}},
+		{"two_commands", []int{0, 0}, false},
+		{"read_then_command", []int{1, 0}, false},
+		{"late", []int{0, 1}, false},
+		{"mixed_batches", mixed, false},
+		{"reopened", mixed, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -40,6 +43,9 @@ func TestHostWorkAnswerFromBoundedWindow(t *testing.T) {
 				}
 			}
 			var steps []florettest.Step
+			if tc.reopened {
+				steps = append(steps, compactionTestStep("prior"))
+			}
 			var commands int32
 			for no, n := range append(tc.batches, -1) {
 				var events []provider.Event
@@ -95,7 +101,7 @@ func TestHostWorkAnswerFromBoundedWindow(t *testing.T) {
 			opts := Options{Storage: storage.ThreadSQLite(t.TempDir() + "/member.sqlite"), EnableParentEvents: true}
 			host, err := Open(ctx, opts)
 			check(err)
-			defer host.Shutdown(context.Background())
+			defer func() { _ = host.Shutdown(context.Background()) }()
 			svc, err := host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
 			check(err)
 			s := svc.(*threadRuntimeService)
@@ -103,6 +109,19 @@ func TestHostWorkAnswerFromBoundedWindow(t *testing.T) {
 			created, err := s.CreateAck(ctx, CreateThreadInput{RequestKey: "create"})
 			check(err)
 			id := created.ThreadID
+			if tc.reopened {
+				_, err = s.SendAck(ctx, SendInput{ThreadID: id, RequestKey: "prior", Input: UserInput{Text: "prior"}})
+				check(err)
+				waitThreadExecutionDone(t, s, id)
+				check(host.Shutdown(ctx))
+				reopened, err := Open(ctx, opts)
+				check(err)
+				host = reopened
+				svc, err = host.ThreadService(AgentFactoryFunc(func(context.Context, AgentRequest) (*Agent, error) { return agent, nil }))
+				check(err)
+				s = svc.(*threadRuntimeService)
+				hostWork = s
+			}
 
 			_, err = s.SendAck(ctx, SendInput{ThreadID: id, RequestKey: "send", Input: UserInput{Text: "user request"}})
 			check(err)
@@ -117,9 +136,16 @@ func TestHostWorkAnswerFromBoundedWindow(t *testing.T) {
 					t.Fatal("thread did not reach input")
 				}
 			}
+			check(actor.apply(ctx, func() error { return actor.state.contextErr }))
 			_, err = s.Summary(ctx, id)
 			check(err)
 			scope := threadquery.Scope{Authority: "isolated", ThreadIDs: []identity.ThreadID{id}}
+			win, err := s.SubscribeWindowUpdates(ctx, scope)
+			check(err)
+			defer win.Close()
+			check(win.SetWindow(ctx, scope, ThreadWindowInput{ThreadID: id, ActivityFields: true, IncludeSummary: true, Limit: 80, PreviewBytes: 1024}))
+			_, err = win.Next(ctx)
+			check(err)
 			o, sub, err := s.ObserveReading(ctx, scope, id, 40)
 			check(err)
 			defer sub.Close()
@@ -217,5 +243,28 @@ func TestRunEndDoesNotAppendUnmountedTools(t *testing.T) {
 	}
 	if len(actor.state.view.Items) != 2 || actor.state.view.Items[0].Live || actor.state.view.Items[1].ID != question.ID || len(actor.observedItemIDs) != 1 {
 		t.Fatal("terminal update changed membership")
+	}
+}
+
+func TestSparseAttemptOrdinals(t *testing.T) {
+	for _, edit := range []bool{false, true} {
+		actor := &threadRuntimeState{sourceWindow: &threadSourceProjection{}}
+		actor.state.messageEditActive = edit
+		actor.messageEditItemBase = 1
+		actor.state.view.Items = []ThreadItem{{ID: "a", Ordinal: 82, CanonicalOrdinal: 206}, {ID: "b", Ordinal: 85, CanonicalOrdinal: 213}}
+		actor.state.attemptDraftIDs = map[string]bool{"b": true, "x": true, "y": true}
+		for _, id := range []string{"x", "y", "z"} {
+			actor.state.view.Items = appendThreadItem(actor.state.view.Items, ThreadItem{ID: id})
+		}
+		actor.orderAttemptOutput([]string{"y", "x"})
+		items := actor.state.view.Items
+		if items[2].ID != "y" || items[2].Ordinal != 86 || items[3].Ordinal != 87 {
+			t.Fatalf("edit=%t: draft slots changed", edit)
+		}
+		actor.discardAttemptDraft()
+		items = settleTerminalToolSegments(actor.state.view.Items, "turn", observation.ActivityTimeline{})
+		if len(items) != 3 || items[0].Ordinal != 82 || items[1].Ordinal != 85 || items[2].ID != "z" || items[2].Ordinal != 86 {
+			t.Fatalf("edit=%t: incorrect sparse positions: %+v", edit, items)
+		}
 	}
 }

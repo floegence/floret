@@ -619,7 +619,9 @@ func settleTerminalToolSegments(items []ThreadItem, turnID identity.TurnID, time
 				continue
 			}
 		}
-		item.Ordinal = uint64(len(out) + 1)
+		if item.CanonicalOrdinal == 0 {
+			item.Ordinal = nextThreadItemOrdinal(out)
+		}
 		out = append(out, item)
 	}
 	return out
@@ -661,8 +663,11 @@ func (runtime *threadRuntimeState) discardAttemptDraft() {
 			runtime.markItem(item.ID, ThreadItemRemoved)
 			continue
 		}
-		reordered = reordered || item.Ordinal != uint64(len(items)+1)
-		item.Ordinal = uint64(len(items) + 1)
+		if item.CanonicalOrdinal == 0 {
+			ordinal := nextThreadItemOrdinal(items)
+			reordered = reordered || item.Ordinal != ordinal
+			item.Ordinal = ordinal
+		}
 		items = append(items, item)
 	}
 	clear(runtime.state.view.Items[len(items):])
@@ -692,8 +697,7 @@ func (runtime *threadRuntimeState) discardMessageEditAttemptDraft() {
 			}
 			continue
 		}
-		ordinal := uint64(len(kept) + 1)
-		if item.Ordinal != ordinal {
+		if ordinal := nextThreadItemOrdinal(kept); item.CanonicalOrdinal == 0 && item.Ordinal != ordinal {
 			item.Ordinal = ordinal
 			runtime.markItemSnapshot(item, ThreadItemReplaced)
 		}
@@ -764,7 +768,7 @@ func (runtime *threadRuntimeState) orderAttemptOutput(order []string) {
 	for i, position := range positions {
 		previous := runtime.state.view.Items[position]
 		reordered = reordered || previous.ID != drafts[i].ID
-		drafts[i].Ordinal = uint64(position + 1)
+		drafts[i].Ordinal = previous.Ordinal
 		runtime.state.view.Items[position] = drafts[i]
 		if runtime.itemIndex != nil {
 			runtime.itemIndex[drafts[i].ID] = position
