@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.178.1
+
+- Preserve active window order on host-work settlement so pending answers can
+  resume after multiple commands. No API or storage format changes.
+
 ## v7.178.0
 
 - Add opt-in `WithAgentTurnHooks` for preparation, bounded completion feedback

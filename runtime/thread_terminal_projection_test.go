@@ -78,7 +78,7 @@ func TestTerminalCanonicalIntervalMatchesFullSQLiteProjection(t *testing.T) {
 	if err := actor.apply(t.Context(), func() error {
 		actor.state.turnID, actor.state.runID = "turn", "run"
 		actor.state.view.Activity = ThreadActivityActive
-		actor.applyActivityItems(id, "turn", "run", []observation.ActivityItem{{ToolID: "tool", ToolName: "read", Kind: observation.ActivityKindTool, Status: observation.ActivityStatusSuccess, Presentation: &tools.ActivityPresentation{Label: "stale observation", Renderer: tools.ActivityRendererTerminal, Payload: tools.TerminalActivityPayload{Output: "must disappear"}}}}, actor.state.view.Items[0].CreatedAt)
+		actor.applyActivityItems(Event{ThreadID: id, TurnID: "turn", RunID: "run", Timestamp: actor.state.view.Items[0].CreatedAt}, []observation.ActivityItem{{ToolID: "tool", ToolName: "read", Kind: observation.ActivityKindTool, Status: observation.ActivityStatusSuccess, Presentation: &tools.ActivityPresentation{Label: "stale observation", Renderer: tools.ActivityRendererTerminal, Payload: tools.TerminalActivityPayload{Output: "must disappear"}}}})
 		actor.appendLiveTextSegment(ThreadItemAssistant, "orphan draft", actor.state.view.Items[0].CreatedAt, "orphan")
 		return nil
 	}); err != nil {

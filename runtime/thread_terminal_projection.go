@@ -141,6 +141,16 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 	if read.full != nil {
 		canonical := *read.full
 		if read.source != nil {
+			// A sparse observation may disappear only if it was never committed.
+			// Validate before the tail replaces any mounted source.
+			for id := range actor.observedItemIDs {
+				if index := actor.itemIndexByID(id); index >= 0 {
+					previous := actor.state.view.Items[index]
+					if previous.CanonicalOrdinal != 0 && !sameSourceMember(previous, read.observations[id]) {
+						return canonicalThreadView{}, ErrAuthorityCorrupt
+					}
+				}
+			}
 			if err := service.installSourceTail(actor, canonical, *read.source); err != nil {
 				return canonicalThreadView{}, err
 			}
@@ -220,6 +230,10 @@ func (service *threadRuntimeService) installTerminalCanonical(ctx context.Contex
 		canonical.TurnKind = facts.kind
 	}
 	return canonical, nil
+}
+
+func sameSourceMember(previous, item ThreadItem) bool {
+	return previous.ID == item.ID && previous.Kind == item.Kind && previous.TurnID == item.TurnID && previous.RunID == item.RunID && previous.contentSourceID == item.contentSourceID && (previous.CanonicalOrdinal == 0 || previous.CanonicalOrdinal == item.CanonicalOrdinal && previous.Ordinal == item.Ordinal)
 }
 
 func (actor *threadRuntimeState) settleSourceObservations(committed map[string]ThreadItem) {

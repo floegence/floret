@@ -292,7 +292,7 @@ func TestActivitySummaryVersionChangesOnlyWithItsActivity(t *testing.T) {
 	activity := func(text string) observation.ActivityItem {
 		return observation.ActivityItem{ToolID: "call", Kind: observation.ActivityKindTool, Status: observation.ActivityStatusRunning, Presentation: &tools.ActivityPresentation{Label: "Inspect", Renderer: tools.ActivityRendererTerminal, Payload: tools.TerminalActivityPayload{Output: text}}}
 	}
-	actor.applyActivityItems(identity.ThreadID(actor.threadID), "turn", "run", []observation.ActivityItem{activity("before")}, time.Now())
+	actor.applyActivityItems(Event{ThreadID: identity.ThreadID(actor.threadID), TurnID: "turn", RunID: "run", Timestamp: time.Now()}, []observation.ActivityItem{activity("before")})
 	index := actor.itemIndexByID(threadToolSegmentID("turn", "call"))
 	first := actor.freezeWindowItem(actor.state.view.Items[index], 1024, true).ActivitySummary
 	actor.state.view.ViewVersion++
@@ -301,7 +301,7 @@ func TestActivitySummaryVersionChangesOnlyWithItsActivity(t *testing.T) {
 		t.Fatalf("unrelated update changed activity identity: first=%+v next=%+v", first, unchanged)
 	}
 	actor.state.view.Items[index].activitySummary = first
-	actor.applyActivityItems(identity.ThreadID(actor.threadID), "turn", "run", []observation.ActivityItem{activity("change")}, time.Now())
+	actor.applyActivityItems(Event{ThreadID: identity.ThreadID(actor.threadID), TurnID: "turn", RunID: "run", Timestamp: time.Now()}, []observation.ActivityItem{activity("change")})
 	second := actor.freezeWindowItem(actor.state.view.Items[index], 1024, true).ActivitySummary
 	if second == nil || second.Version == first.Version {
 		t.Fatalf("equal shape hid changed content: first=%+v next=%+v", first, second)
@@ -326,7 +326,7 @@ func TestLiveActivityTargetsLatestCanonicalCallOccurrence(t *testing.T) {
 	actor.state.view.Items, _ = projection.items.snapshot()
 	before := actor.state.view.Items[0].Activity
 	activity := observation.ActivityItem{ToolID: "shared", ToolName: "inspect", Kind: observation.ActivityKindTool, Status: observation.ActivityStatusSuccess}
-	if !actor.applyActivityItems(identity.ThreadID(actor.threadID), "turn", "run", []observation.ActivityItem{activity}, time.Now()) {
+	if !actor.applyActivityItems(Event{ThreadID: identity.ThreadID(actor.threadID), TurnID: "turn", RunID: "run", Timestamp: time.Now()}, []observation.ActivityItem{activity}) {
 		t.Fatal("activity not applied")
 	}
 	if len(actor.state.view.Items) != 2 || actor.state.view.Items[0].Activity != before || actor.state.view.Items[1].ID != "tool-occurrence:second" || actor.state.view.Items[1].Activity.Status != activity.Status {

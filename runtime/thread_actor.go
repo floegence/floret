@@ -402,14 +402,8 @@ func (runtime *threadRuntimeState) releaseEffectDispatch() {
 // The Engine's Activity projection already owns validation, presentation merging,
 // and tool status. Apply that snapshot in the actor before dispatch can proceed;
 // provider argument streams are not admitted tool executions.
-func (runtime *threadRuntimeState) applyToolActivity(timeline *observation.ActivityTimeline, observedAt time.Time) bool {
-	if timeline == nil {
-		return false
-	}
-	return runtime.applyActivityItems(timeline.ThreadID, timeline.TurnID, timeline.RunID, timeline.Items, observedAt)
-}
-
-func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID, turnID identity.TurnID, runID identity.RunID, items []observation.ActivityItem, observedAt time.Time) bool {
+func (runtime *threadRuntimeState) applyActivityItems(event Event, items []observation.ActivityItem) bool {
+	threadID, turnID, runID := event.ThreadID, event.TurnID, event.RunID
 	if threadID != runtime.state.view.ThreadID || turnID != runtime.state.turnID || runID != runtime.state.runID {
 		return false
 	}
@@ -435,6 +429,11 @@ func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID
 			}
 		}
 		index := runtime.itemIndexByMutationID(id)
+		// RunEnd republishes the timeline. An absent local call in a sparse
+		// window is not a new dispatch. Only membership can supply a position.
+		if index < 0 && runtime.sourceWindow != nil && event.Type == observation.EventTypeRunEnd && activity.Kind == observation.ActivityKindTool {
+			continue
+		}
 		live := !threadToolActivityTerminal(activity.Status)
 		activity = observation.CloneActivityTimeline(&observation.ActivityTimeline{Items: []observation.ActivityItem{activity}}).Items[0]
 		if index >= 0 {
@@ -455,7 +454,7 @@ func (runtime *threadRuntimeState) applyActivityItems(threadID identity.ThreadID
 			runtime.markItem(id, ThreadItemReplaced)
 		} else {
 			runtime.finishLiveTextSegment()
-			createdAt := observedAt
+			createdAt := event.Timestamp
 			if activity.StartedAtUnixMS > 0 {
 				createdAt = time.UnixMilli(activity.StartedAtUnixMS).UTC()
 			}

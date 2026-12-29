@@ -3459,9 +3459,12 @@ func (sink threadRuntimeEventSink) EmitEvent(event Event) {
 				return nil
 			}
 		}
-		activityChanged := actor.applyToolActivity(event.ActivityTimeline, event.Timestamp)
+		activityChanged := false
+		if event.ActivityTimeline != nil {
+			activityChanged = actor.applyActivityItems(event, event.ActivityTimeline.Items)
+		}
 		if len(event.activityItems) > 0 {
-			activityChanged = actor.applyActivityItems(event.ThreadID, event.TurnID, event.RunID, event.activityItems, event.Timestamp) || activityChanged
+			activityChanged = actor.applyActivityItems(event, event.activityItems) || activityChanged
 		}
 		actor.orderAttemptOutput(event.outputOrder)
 		previewChanged := actor.applyArgumentPreview(event)

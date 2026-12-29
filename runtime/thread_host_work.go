@@ -122,18 +122,18 @@ func (s *threadRuntimeService) CompleteHostWork(ctx context.Context, in Complete
 	if in.Output != nil {
 		req.Output = &artifact.FullOutput{Text: *in.Output}
 	}
-	_, err := repo.SettleHostWork(ctx, req)
+	work, err := repo.SettleHostWork(ctx, req)
 	if errors.Is(err, sessiontree.ErrHostWorkOutputStorage) {
 		// The failed transaction published neither fact nor reference. Preserve
 		// the observed completion without claiming its output was retained.
 		req.Output = nil
 		req.OutputUnavailable = true
-		_, err = repo.SettleHostWork(ctx, req)
+		work, err = repo.SettleHostWork(ctx, req)
 	}
 	if err != nil {
 		return runtimeHostError(err)
 	}
-	if err := s.publishHostWorkSettlement(in.ThreadID); err != nil && !errors.Is(err, ErrThreadDeleted) && !errors.Is(err, ErrHostClosed) {
+	if err := s.publishHostWorkSettlement(in.ThreadID, work.Invocation); err != nil && !errors.Is(err, ErrThreadDeleted) && !errors.Is(err, ErrHostClosed) {
 		s.host.store.reportBackgroundError(err)
 	}
 	if in.Notify {
@@ -142,7 +142,7 @@ func (s *threadRuntimeService) CompleteHostWork(ctx context.Context, in Complete
 	return nil
 }
 
-func (s *threadRuntimeService) publishHostWorkSettlement(id identity.ThreadID) error {
+func (s *threadRuntimeService) publishHostWorkSettlement(id identity.ThreadID, inv sessiontree.EffectInvocationIdentity) error {
 	s.runtimesMu.Lock()
 	actor := s.runtimes[id.String()]
 	s.runtimesMu.Unlock()
@@ -150,23 +150,57 @@ func (s *threadRuntimeService) publishHostWorkSettlement(id identity.ThreadID) e
 		return nil
 	}
 	ctx := context.Background()
-	var window *ThreadWindowInput
-	err := actor.apply(ctx, func() error {
-		if actor.sourceWindow != nil {
-			input := actor.sourceWindow.input
-			window = &input
-			return nil
-		}
+	return actor.apply(ctx, func() error {
 		if actor.state.view.ViewVersion == 0 {
 			return nil
 		}
-		return s.advanceCanonical(ctx, actor)
+		if actor.sourceWindow == nil {
+			return s.advanceCanonical(ctx, actor)
+		}
+
+		// Settlement changes a tool, never the mounted interval. Read the
+		// accepted occurrence and the new tip together. The last page may
+		// be a one-item admission tail or belong to a later execution.
+		ids := []string{threadToolSegmentID(identity.TurnID(inv.TurnID), inv.ToolCallID)}
+		for _, item := range actor.state.view.Items {
+			if item.Kind == ThreadItemTool && item.ID != ids[0] && item.TurnID.String() == inv.TurnID && item.RunID.String() == inv.RunID && item.Activity != nil && item.Activity.ToolID == inv.ToolCallID {
+				ids = append(ids, item.ID)
+			}
+		}
+		var read terminalCanonicalRead
+		if err := s.readSourceTail(ctx, actor.threadID, ids, nil, &read); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			item, ok := read.observations[id]
+			index := actor.itemIndexByID(id)
+			if index >= 0 && !sameSourceMember(actor.state.view.Items[index], item) {
+				return ErrAuthorityCorrupt
+			}
+			if !ok || item.RunID.String() != inv.RunID {
+				continue
+			}
+			if item.Kind != ThreadItemTool || item.TurnID.String() != inv.TurnID || item.Activity == nil || item.Activity.ToolID != inv.ToolCallID {
+				return ErrAuthorityCorrupt
+			}
+		}
+		for _, item := range read.observations {
+			if item.RunID.String() != inv.RunID {
+				continue
+			}
+			if index := actor.itemIndexByID(item.ID); index >= 0 {
+				actor.state.view.Items[index] = item
+				delete(actor.observedItemIDs, item.ID)
+			}
+			// A subscriber can hold this identity outside the actor's page.
+			actor.markItemSnapshot(item, ThreadItemReplaced)
+		}
+		actor.sourceWindow = read.source
+		actor.state.view.ViewVersion++
+		return nil
 	})
-	if err == nil && window != nil {
-		err = s.hydrateThreadWindow(ctx, *window, actor)
-	}
-	return err
 }
+
 func (s *threadRuntimeService) ListHostWork(ctx context.Context, id identity.ThreadID) ([]HostWork, error) {
 	if _, err := s.ensureThread(ctx, id); err != nil {
 		return nil, err

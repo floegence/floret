@@ -122,7 +122,8 @@ func (subscription *ThreadUpdateSubscription) prepareActorWindow(ctx context.Con
 				if coldView == nil {
 					if sameWindowInterval(input, cold.input) {
 						value := canonicalThreadView{ThreadView: actor.state.view}
-						value.Items = cloneThreadItems(value.Items)
+						// The actor can retain other admissions and live drafts beyond this interval.
+						value.Items = cloneThreadItems(cold.items)
 						value.Turns = cloneThreadTurns(value.Turns)
 						value.Interactions = cloneThreadInteractions(value.Interactions)
 						coldView = &value

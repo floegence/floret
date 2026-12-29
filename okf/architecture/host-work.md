@@ -119,3 +119,13 @@ Regression coverage includes the public validator after executor restart,
 summary/counts, released metadata reads without mutation, and blank-module
 adoption. Producer success and API symbol compatibility alone are insufficient;
 consumers must qualify the final public DTO and rendered state.
+
+## Settlement while reading a bounded window
+
+Settlement updates the original invocation in place. Its membership and the
+new tip are read together. A one-item admission tail does not describe all
+mounted items. Subscribers holding a selected tool receive its replacement,
+while an unmounted past call stays outside the active interval. Run-end
+observations can finalize mounted calls but cannot append old calls after a
+pending question. Promotion to a complete view still validates source identity
+and relative order before the answer is admitted.
