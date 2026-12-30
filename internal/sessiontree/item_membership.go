@@ -192,19 +192,7 @@ func (p *ItemMembership) Observe(entry Entry, ordinal uint64) (ItemMembershipSte
 			step.Main = add(entry.ID+":goal", "goal", false)
 		}
 	case EntryHostWork:
-		if entry.Message.Activity == nil && entry.bodyFields["activity_json"].Bytes == 0 && (entry.Message.ToolResult == nil || entry.Message.ToolResult.Status == "") {
-			break
-		}
-		index, found := p.tools[key]
-		if !found {
-			return step, ErrAuthorityCorrupt
-		}
-		step.Main = previous(index)
-		member := &p.Members[index]
-		member.HostWorkFinal = true
-		member.ActivityStatus = CanonicalToolStatus(entry)
-		member.ActivitySource = contextSourceRef{ID: entry.ID, Hash: entry.RawHash, Depth: entry.PathDepth}
-		step.Main.Member = *member
+		return p.observeWorkResult(entry)
 	case EntryToolCall, EntryToolResult:
 		if entry.Type == EntryToolCall {
 			reasoning()
@@ -350,4 +338,27 @@ func (p *ItemMembership) Ordinal(slot int) uint64 {
 		}
 	}
 	return uint64(ordinal)
+}
+
+// A retained result updates an existing tool without consuming a second
+// position on the selected branch.
+func (p *ItemMembership) observeWorkResult(entry Entry) (ItemMembershipStep, error) {
+	key := itemMemberKey{entry.TurnID, entry.RunID, entry.Message.ToolCallID}
+	var step ItemMembershipStep
+
+	if entry.Message.Activity == nil && entry.bodyFields["activity_json"].Bytes == 0 && (entry.Message.ToolResult == nil || entry.Message.ToolResult.Status == "") {
+		return step, nil
+	}
+	index, found := p.tools[key]
+	if !found {
+		return step, ErrAuthorityCorrupt
+	}
+	step.Main = &ItemContribution{Member: p.Members[index]}
+	member := &p.Members[index]
+	member.HostWorkFinal = true
+	member.ActivityStatus = CanonicalToolStatus(entry)
+	member.ActivitySource = contextSourceRef{ID: entry.ID, Hash: entry.RawHash, Depth: entry.PathDepth}
+	step.Main.Member = *member
+
+	return step, nil
 }

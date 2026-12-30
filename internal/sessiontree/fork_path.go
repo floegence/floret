@@ -16,6 +16,10 @@ import (
 // The same projection rewrites canonical references for every storage owner.
 // Effect authority stays with the source, while the copy closes pending calls.
 func projectForkPath(ctx context.Context, path []Entry, meta ThreadMeta, now time.Time, nextEntryID func() string) (ThreadMeta, []Entry, map[string]string, error) {
+	path, err := freezeRevisionWork(path)
+	if err != nil {
+		return ThreadMeta{}, nil, nil, err
+	}
 	path, removedEffectParents, err := removeEffectAuthorityEntries(path)
 	if err != nil {
 		return ThreadMeta{}, nil, nil, errors.Join(ErrAuthorityCorrupt, err)

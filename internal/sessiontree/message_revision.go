@@ -79,6 +79,22 @@ func LatestEditableInput(path []Entry) (Entry, error) {
 	return Entry{}, ErrEntryNotFound
 }
 
+func validateRevisionWork(path []Entry) error {
+	works, _, err := hostWorksFromPath(path)
+	if err != nil {
+		return err
+	}
+	for _, work := range works {
+		if work.State == "bound" {
+			return ErrActiveTurn
+		}
+		if work.State == "unknown" {
+			return ErrEffectOutcomeUnknown
+		}
+	}
+	return nil
+}
+
 func prepareMessageRevision(path []Entry, req AcceptTurnRequest, now time.Time) (Entry, error) {
 	source, err := LatestEditableInput(path)
 	if err != nil {
@@ -90,7 +106,7 @@ func prepareMessageRevision(path []Entry, req AcceptTurnRequest, now time.Time) 
 	var parent string
 	found := false
 	for _, entry := range path {
-		if entry.ID == source.ParentID && entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.TurnID == source.TurnID {
+		if entry.ID == source.ParentID && entry.Type == EntryTurnMarker && entry.TurnStatus == TurnStarted && entry.TurnID == source.TurnID && entry.RunID == source.RunID {
 			parent = entry.ParentID
 			found = true
 			break
@@ -99,17 +115,8 @@ func prepareMessageRevision(path []Entry, req AcceptTurnRequest, now time.Time) 
 	if !found {
 		return Entry{}, ErrAuthorityCorrupt
 	}
-	works, _, err := hostWorksFromPath(path)
-	if err != nil {
+	if err := validateRevisionWork(path); err != nil {
 		return Entry{}, err
-	}
-	for _, work := range works {
-		if work.State == "bound" {
-			return Entry{}, ErrActiveTurn
-		}
-		if work.State == "unknown" {
-			return Entry{}, ErrEffectOutcomeUnknown
-		}
 	}
 	goal, err := GoalFromPath(path)
 	if err != nil {

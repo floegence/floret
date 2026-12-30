@@ -573,7 +573,7 @@ func (r *MemoryRepo) AdmitParentEvents(ctx context.Context, threadID, turnID, ru
 	}
 	admission := ParentEventAdmission{FirstEventID: pending[0].ID, LastEventID: pending[len(pending)-1].ID}
 	payload, _ := json.Marshal(admission)
-	id := "parent-admitted:" + StableHash(string(payload))[:32]
+	id := noticeEntryID("parent-admitted:", threadID, turnID, runID, payload)
 	return r.appendLocked(ctx, Entry{ID: id, ThreadID: threadID, TurnID: turnID, RunID: runID, Type: EntryParentEventsAdmitted, Payload: payload, Message: session.Message{Role: session.User, Kind: session.MessageKindParentEvents, Content: text}}, AppendOptions{ID: id})
 }
 

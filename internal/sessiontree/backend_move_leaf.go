@@ -2,6 +2,7 @@ package sessiontree
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
@@ -26,10 +27,24 @@ func (repo *BackendRepo) MoveLeaf(ctx context.Context, threadID, entryID string)
 			}
 		}
 		mutation.meta.LeafID, mutation.meta.UpdatedAt = entryID, time.Now()
+		path, err := canonicalHostWorkEntries(ctx, mutation.tx, mutation.meta)
+		if err != nil {
+			return err
+		}
+		works, _, err := hostWorksFromPath(path)
+		if err != nil {
+			return err
+		}
+		for _, w := range pendingHostWorks(works) {
+			if _, err := readEntryLocator(mutation.tx, threadID, hostWorkEntryID(w.ID, true)); err == nil {
+				return ErrRequestConflict
+			} else if !errors.Is(err, ErrEntryNotFound) || errors.Is(err, ErrAuthorityCorrupt) {
+				return err
+			}
+		}
 		if err := persistThreadMetadata(ctx, mutation.tx, mutation.meta); err != nil {
 			return err
 		}
-		var err error
 		mutation.query, err = rebuildCanonicalQuery(ctx, mutation.tx, mutation.meta)
 		if err != nil || member.From(mutation.tx) != nil {
 			return err

@@ -22,7 +22,7 @@ func TestControlPageSeeksPastHiddenRows(t *testing.T) {
 					`UPDATE read_items SET role=CASE WHEN first_seq=1 THEN 'input' ELSE 'approval' END WHERE view_kind='pending'`,
 					`INSERT INTO read_tool_calls(item_id,turn_id,run_id,tool_name,call_id,position,facets) SELECT event_id,'turn','run','inspect',event_id,seq,x'7b7d' FROM history_events`,
 					`INSERT INTO read_tool_targets(item_id,turn_id,tool_name,kind,resource,position) SELECT item_id,turn_id,tool_name,'target','resource',position FROM read_tool_calls`,
-					`UPDATE floret_thread_header SET commit_rev=1,read_rev=1,read_version=1 WHERE singleton=1`,
+					`UPDATE floret_thread_header SET commit_rev=1,read_rev=1,read_version=3 WHERE singleton=1`,
 				}
 				for _, statement := range statements {
 					if _, err := journal.tx.ExecContext(ctx, statement); err != nil {

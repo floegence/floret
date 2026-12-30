@@ -490,7 +490,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	commands := map[string]func(context.Context, string, string) error{"prepare": prepare, "prepare-nodes": prepareNodes, "prepare-controls": prepareControls, "prepare-inbox": prepareWorkInbox, "prepare-head": prepareReadingHead, "prepare-attention": prepareReadingControls, "prepare-outlines": prepareTurnOutlines, "prepare-whole-turns": prepareWholeTurns, "prepare-turn-content": prepareTurnContent, "install": installCommand, "verify-window": verifyWindow, "verify-pages": func(ctx context.Context, path, thread string) error { return verifyReader(ctx, path, thread, true) }}
-	commands["prepare-conversation"] = func(ctx context.Context, entrance, stage string) error { return prepareLayout(ctx, entrance, stage, 10) }
+	commands["prepare-revisions"] = func(ctx context.Context, entrance, stage string) error {
+		return prepareLayout(ctx, entrance, stage, 11)
+	}
+	commands["prepare-conversation"] = func(ctx context.Context, entrance, stage string) error {
+		return prepareLayout(ctx, entrance, stage, 10)
+	}
 	if len(os.Args) != 4 || commands[os.Args[1]] == nil {
 		fmt.Fprintln(os.Stderr, "usage: thread-member-cutover prepare|prepare-nodes|prepare-controls|prepare-inbox|prepare-head|prepare-attention|prepare-outlines|prepare-whole-turns|prepare-turn-content|prepare-conversation|install FENCE PRIVATE_DIRECTORY; verify-window|verify-pages INSTALLED_FENCE THREAD_ID")
 		os.Exit(2)

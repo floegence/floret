@@ -76,6 +76,9 @@ func (r *BackendRepo) AppendHostWorkOutput(ctx context.Context, in HostWorkOutpu
 		if err := lifecycleRejectsWrite(meta); err != nil {
 			return err
 		}
+		if _, err := activeEntryLocator(ctx, tx, meta, hostWorkEntryID(in.WorkID, false)); err != nil {
+			return err
+		}
 		work, err := boundHostWork(tx, meta.ID, in.WorkID)
 		if err != nil {
 			return err
@@ -130,6 +133,9 @@ func hostWorkOutputSource(tx spi.ReadTx, thread, work string) (OutputSource, err
 func (r *BackendRepo) ReadHostWorkOutputPage(ctx context.Context, req HostWorkOutputRequest) (OutputSourcePage, error) {
 	var page OutputSourcePage
 	err := r.canonicalThreadView(ctx, req.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if _, err := activeEntryLocator(ctx, tx, meta, hostWorkEntryID(req.WorkID, false)); err != nil {
+			return err
+		}
 		source, err := hostWorkOutputSource(tx, meta.ID, req.WorkID)
 		if err != nil {
 			return err
@@ -145,6 +151,9 @@ func (r *BackendRepo) ReadHostWorkOutputChunks(ctx context.Context, req HostWork
 		return page, spi.ErrInvalidArgument
 	}
 	err := r.canonicalThreadView(ctx, req.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
+		if _, err := activeEntryLocator(ctx, tx, meta, hostWorkEntryID(req.WorkID, false)); err != nil {
+			return err
+		}
 		source, err := hostWorkOutputSource(tx, meta.ID, req.WorkID)
 		if err != nil {
 			return err

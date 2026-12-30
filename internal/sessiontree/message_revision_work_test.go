@@ -1,0 +1,267 @@
+package sessiontree
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/floegence/floret/v7/internal/session"
+	"github.com/floegence/floret/v7/internal/session/artifact"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
+	"github.com/floegence/floret/v7/tools"
+)
+
+func TestMessageRevisionWorkProjection(t *testing.T) {
+	for _, mode := range []string{"drop-binding", "prior-consumed", "prior-settled-late", "prior-observed-in-suffix", "prior-observed-in-prefix", "recheck-revision", "earlier-pending", "prior-unknown-admitted", "reject-skipped-projection", "prior-observed-before-settlement"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := t.Context()
+			repo, _ := newTestMemberRepo(t)
+			const th = "thread"
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, err := repo.CreateThread(ctx, ThreadMeta{ID: th})
+			check(err)
+			send := func(turn, run string, source Entry) Entry {
+				t.Helper()
+				a, e := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: th, TurnID: turn, RunID: run, LogicalRequestID: turn, RequestFingerprint: turn, InputRequestFingerprint: turn + "-in", Input: session.Message{Role: session.User, Content: turn}, EditSourceEntryID: source.ID, EditExpectedInput: source.Message})
+				check(e)
+				return a.UserMessage
+			}
+			done := func(turn, run string) {
+				t.Helper()
+				_, e := repo.Append(ctx, Entry{ThreadID: th, TurnID: turn, RunID: run, Type: EntryTurnMarker, TurnStatus: TurnCompleted}, AppendOptions{})
+				check(e)
+			}
+			source := send("turn", "run", Entry{})
+			call := Entry{ID: "call", ThreadID: th, TurnID: "turn", RunID: "run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "shell", ToolArgs: "{}"}}
+			_, err = repo.AppendRuntimeFacts(ctx, th, []Entry{call})
+			check(err)
+			inv := EffectInvocationIdentity{ThreadID: th, TurnID: "turn", RunID: "run", ToolCallID: "call", ToolName: "shell", ArgumentHash: StableHash("{}")}
+			prepared, err := repo.PrepareEffectAttempt(ctx, PrepareEffectAttemptRequest{Invocation: inv, RequestFingerprint: "effect"})
+			check(err)
+			_, err = repo.BeginEffectDispatch(ctx, BeginEffectDispatchRequest{EffectAttemptID: prepared.Attempt.EffectAttemptID, RequestFingerprint: "effect", AuthorizationProofHash: "proof"})
+			check(err)
+			_, err = repo.BindHostWork(ctx, HostWork{ID: "work", State: "bound", ExecutorID: "executor", Invocation: inv})
+			check(err)
+			settle := func() {
+				t.Helper()
+				state := "completed"
+				if strings.HasPrefix(mode, "prior-unknown") {
+					state = "unknown"
+				}
+				req := HostWorkSettlement{ThreadID: th, ID: "work", ExecutorID: "executor", State: state, Notice: "result", Notify: state == "completed", OutputUnavailable: state == "unknown"}
+				if mode == "prior-settled-late" {
+					req.Activity = &tools.ActivityPresentation{Renderer: tools.ActivityRendererStructured, Payload: tools.StructuredActivityPayload{Status: "success", Summary: "finished"}}
+					req.Output = &artifact.FullOutput{Text: "durable output"}
+				}
+				_, e := repo.SettleHostWork(ctx, req)
+				check(e)
+			}
+			finish := canonicalEffectRequest(prepared.Attempt)
+			if mode == "prior-observed-in-prefix" || mode == "prior-observed-before-settlement" {
+				if mode == "prior-observed-in-prefix" {
+					settle()
+				}
+				finish.Result.Message.ToolResult.ObservedHostWork = "work"
+			}
+			_, err = repo.FinishEffectDispatch(ctx, finish)
+			check(err)
+			done("turn", "run")
+			if mode != "prior-settled-late" && mode != "prior-observed-in-prefix" && mode != "earlier-pending" {
+				settle()
+			}
+			var old Entry
+			if mode != "drop-binding" && mode != "reject-skipped-projection" {
+				source = send("second", "second-run", Entry{})
+				if mode == "prior-consumed" || mode == "prior-unknown-admitted" {
+					old, err = repo.AdmitHostWork(ctx, th, "second", "second-run")
+					check(err)
+					if old.ID == "" {
+						t.Fatal("missing notice")
+					}
+				}
+				if mode == "prior-observed-in-suffix" {
+					c := call
+					c.ID = "read"
+					c.TurnID = "second"
+					c.RunID = "second-run"
+					c.Message.ToolCallID = "read"
+					c.Message.ToolName = "read"
+					res := Entry{ID: "read-result", Type: EntryToolResult, ThreadID: th, TurnID: "second", RunID: "second-run", Message: session.Message{Role: session.Tool, ToolName: "read", ToolCallID: "read", Content: "result", ToolResult: &session.ToolResultView{Status: "success", ObservedHostWork: "work"}}}
+					_, err = repo.AppendRuntimeFacts(ctx, th, []Entry{c, res})
+					check(err)
+				}
+				done("second", "second-run")
+			}
+			if mode == "prior-settled-late" {
+				settle()
+			}
+			if mode == "reject-skipped-projection" {
+				before, e := repo.Thread(ctx, th)
+				check(e)
+				e = repo.updateThreadRecords(ctx, th, func(tx spi.WriteTx) error {
+					// A stale work binding in the removed suffix must prevent publication.
+					return member.From(tx).StageWorkLeaf(before.LeafID, source.ID)
+				})
+				if !errors.Is(e, member.ErrContentIntegrity) {
+					t.Fatalf("stale binding accepted: %v", e)
+				}
+				after, e := repo.Thread(ctx, th)
+				check(e)
+				if after.LeafID != before.LeafID {
+					t.Fatal("partial publish")
+				}
+				return
+			}
+			if mode == "earlier-pending" || mode == "prior-unknown-admitted" {
+				_, re := repo.ReadMessageRevisionReadiness(ctx, th)
+				p, e := repo.Path(ctx, th, "")
+				check(e)
+				req := AcceptTurnRequest{ThreadID: th, TurnID: "edit", RunID: "edit-run", LogicalRequestID: "edit", RequestFingerprint: "edit", InputRequestFingerprint: "edit-in", Input: session.Message{Role: session.User, Content: "edit"}, EditSourceEntryID: source.ID, EditExpectedInput: source.Message}
+				_, ce := prepareMessageRevision(p, req, source.CreatedAt)
+				_, ae := repo.AcceptTurn(ctx, req)
+				want := ErrActiveTurn
+				if mode == "prior-unknown-admitted" {
+					want = ErrEffectOutcomeUnknown
+				}
+				if !errors.Is(re, want) || !errors.Is(ae, want) || !errors.Is(ce, want) {
+					t.Fatalf("want %v, readiness=%v admission=%v full-path=%v", want, re, ae, ce)
+				}
+				return
+			}
+			edited := send("edit", "edit-run", source)
+			if mode == "recheck-revision" {
+				rev, e := repo.Entry(ctx, th, "message-edit:edit")
+				check(e)
+				_, e = repo.ValidateMessageRevision(ctx, th, rev)
+				check(e)
+				call.ID = "second-call"
+				call.TurnID = "edit"
+				call.RunID = "edit-run"
+				call.Message.ToolCallID = "second-call"
+				inv.TurnID = call.TurnID
+				inv.RunID = call.RunID
+				inv.ToolCallID = call.Message.ToolCallID
+				_, e = repo.AppendRuntimeFacts(ctx, th, []Entry{call})
+				check(e)
+				another, e := repo.PrepareEffectAttempt(ctx, PrepareEffectAttemptRequest{Invocation: inv, RequestFingerprint: "other"})
+				check(e)
+				_, e = repo.BeginEffectDispatch(ctx, BeginEffectDispatchRequest{EffectAttemptID: another.Attempt.EffectAttemptID, RequestFingerprint: "other", AuthorizationProofHash: "another-proof"})
+				check(e)
+				_, e = repo.BindHostWork(ctx, HostWork{ID: "new-work", State: "bound", ExecutorID: "executor", Invocation: inv})
+				check(e)
+				_, whileActive := repo.ValidateMessageRevision(ctx, th, rev)
+				_, e = repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: th, ID: "new-work", ExecutorID: "executor", State: "completed", Notice: "new result"})
+				check(e)
+				_, after := repo.ValidateMessageRevision(ctx, th, rev)
+				t.Logf("same immutable revision validation before=new-work-absent-ok during=%v after=%v", whileActive, after)
+				if whileActive != nil || after != nil {
+					t.Fatalf("unexpected result")
+				}
+				return
+			}
+			for pass := 0; pass < 2; pass++ {
+				inventory, err := repo.HostWorks(ctx, th)
+				check(err)
+				if mode == "drop-binding" {
+					if len(inventory) != 0 {
+						t.Fatal(inventory)
+					}
+				} else if len(inventory) != 1 || inventory[0].State != "completed" {
+					t.Fatalf("lost settlement: %+v", inventory)
+				}
+				pending, err := repo.PendingHostWorks(ctx, th)
+				check(err)
+				if len(pending) != 0 {
+					t.Fatal(pending)
+				}
+				stops, err := repo.HostWorkStopSources(ctx, th)
+				check(err)
+				if len(stops) != 0 {
+					t.Fatal(stops)
+				}
+				n, err := repo.AdmitHostWork(ctx, th, "edit", "edit-run")
+				check(err)
+				if pass == 0 && mode != "drop-binding" && mode != "prior-observed-in-prefix" && mode != "prior-observed-before-settlement" {
+					if n.ID == "" || n.ID == old.ID || n.Message.Content != "result\n\n" {
+						t.Fatalf("wrong re-admission %+v", n)
+					}
+				} else if n.ID != "" {
+					t.Fatalf("unexpected notice %+v", n)
+				}
+				meta, err := repo.Thread(ctx, th)
+				check(err)
+				check(repo.updateThreadRecords(ctx, th, func(tx spi.WriteTx) error { _, err := rebuildCanonicalQuery(ctx, tx, meta); return err }))
+			}
+			if mode == "prior-settled-late" {
+				done("edit", "edit-run")
+				send("again", "again-run", edited)
+				n, e := repo.AdmitHostWork(ctx, th, "again", "again-run")
+				check(e)
+				if n.Message.Content != "result\n\n" {
+					t.Fatal(n)
+				}
+				done("again", "again-run")
+				_, e = repo.ReadItemActivitySummary(ctx, th, "tool:turn:call")
+				check(e)
+				_, e = repo.Fork(ctx, ForkOptions{SourceThreadID: th, NewThreadID: "child", Now: time.Now()})
+				check(e)
+				works, e := repo.HostWorks(ctx, "child")
+				check(e)
+				if len(works) != 1 || !works[0].Inherited || works[0].State != "completed" || works[0].Output == nil {
+					t.Fatalf("fork lost result: %+v", works)
+				}
+				out, e := repo.ReadArtifact(ctx, ArtifactReadRequest{ThreadID: "child", ArtifactID: works[0].Output.ID})
+				check(e)
+				if out.Text != "durable output" {
+					t.Fatal("fork lost durable output")
+				}
+			}
+		})
+	}
+}
+
+func TestRevisionNoticeBudgetAndIdentity(t *testing.T) {
+	for _, total := range []int{8191, 8192, 8193} {
+		t.Run(fmt.Sprint(total), func(t *testing.T) {
+			works := make([]HostWork, 8)
+			for i := range works {
+				n := 1024
+				if i == 7 {
+					n += total - 8192
+				}
+				works[i] = HostWork{ID: fmt.Sprint(i), State: "completed", Notice: "界" + strings.Repeat("x", n-5)}
+			}
+			e, err := hostWorkAdmissionForWorks(works, nil, "thread", "turn", "one")
+			want := total
+			if total > 8192 {
+				want = 7168
+			}
+			if err != nil || len(e.Message.Content) != want {
+				t.Fatalf("bytes=%d err=%v", len(e.Message.Content), err)
+			}
+			next, _ := hostWorkAdmissionForWorks(works, nil, "thread", "turn", "two")
+			if next.ID == e.ID || next.Message.Content != e.Message.Content {
+				t.Fatal("receiver identity lost")
+			}
+			seen := map[string]bool{}
+			for i := 0; i < 7; i++ {
+				seen[fmt.Sprint(i)] = true
+			}
+			if total <= 8192 {
+				seen["7"] = true
+			}
+			rest, _ := hostWorkAdmissionForWorks(works, seen, "thread", "turn", "one")
+			if len(rest.Message.Content)+want != total {
+				t.Fatal("lost remainder")
+			}
+		})
+	}
+}

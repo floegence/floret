@@ -560,7 +560,7 @@ Focused acceptance:
 
 ```sh
 GOWORK=off go test ./runtime -run 'MessageEdit' -count=1
-GOWORK=off go test ./internal/sessiontree ./internal/threadsqlite/member -run 'MessageRevision|MessageEdit|MemberWindow|Window' -count=1
+GOWORK=off go test ./internal/sessiontree ./internal/threadsqlite/member -run 'MessageRevision|MessageEdit|RevisionNotice|HostWork|MemberWindow|Window' -count=1
 ```
 
 ## Execution after Retry

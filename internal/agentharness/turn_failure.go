@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"syscall"
 
 	"github.com/floegence/floret/v7/internal/engine"
 	"github.com/floegence/floret/v7/internal/provider/cache"
@@ -95,6 +96,18 @@ func turnFailureCode(status engine.Status, err error, origin engine.FailureOrigi
 	case engine.FailureOriginControl:
 		return sessiontree.TurnFailureControlError, nil
 	case engine.FailureOriginStorage:
+		switch {
+		case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+			return sessiontree.TurnFailureStorageFull, nil
+		case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
+			return sessiontree.TurnFailureStoragePermission, nil
+		case errors.Is(err, sessiontree.ErrWorkProjection):
+			return sessiontree.TurnFailureWorkProjection, nil
+		case errors.Is(err, sessiontree.ErrAuthorityCorrupt) && !errors.Is(err, sessiontree.ErrFinalResponseOwnership):
+			return sessiontree.TurnFailureAuthorityCorrupt, nil
+		case errors.Is(err, sessiontree.ErrRequestConflict):
+			return sessiontree.TurnFailureSourceConflict, nil
+		}
 		return sessiontree.TurnFailureStorage, nil
 	case engine.FailureOriginContract:
 		return sessiontree.TurnFailureEngineContract, nil

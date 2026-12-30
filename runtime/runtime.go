@@ -962,6 +962,11 @@ const (
 	ThreadTurnFailureAuthorizationUnavailable ThreadTurnFailureCode = "authorization_unavailable"
 	ThreadTurnFailureAuthorizationContract    ThreadTurnFailureCode = "authorization_contract"
 	ThreadTurnFailureStorage                  ThreadTurnFailureCode = "storage"
+	ThreadTurnFailureWorkProjection           ThreadTurnFailureCode = "work_projection"
+	ThreadTurnFailureAuthorityCorrupt         ThreadTurnFailureCode = "authority_corrupt"
+	ThreadTurnFailureStorageFull              ThreadTurnFailureCode = "storage_full"
+	ThreadTurnFailureStoragePermission        ThreadTurnFailureCode = "storage_permission"
+	ThreadTurnFailureSourceConflict           ThreadTurnFailureCode = "source_conflict"
 	ThreadTurnFailureEngineContract           ThreadTurnFailureCode = "engine_contract"
 	ThreadTurnFailureContextBudgetInvalid     ThreadTurnFailureCode = "context_budget_invalid"
 	ThreadTurnFailureContextFixedOverhead     ThreadTurnFailureCode = "context_fixed_overhead"
@@ -982,6 +987,11 @@ func (c ThreadTurnFailureCode) Valid() bool {
 		ThreadTurnFailureAuthorizationUnavailable,
 		ThreadTurnFailureAuthorizationContract,
 		ThreadTurnFailureStorage,
+		ThreadTurnFailureWorkProjection,
+		ThreadTurnFailureAuthorityCorrupt,
+		ThreadTurnFailureStorageFull,
+		ThreadTurnFailureStoragePermission,
+		ThreadTurnFailureSourceConflict,
 		ThreadTurnFailureEngineContract,
 		ThreadTurnFailureContextBudgetInvalid,
 		ThreadTurnFailureContextFixedOverhead,

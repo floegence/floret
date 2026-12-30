@@ -127,7 +127,7 @@ func readCanonicalPath(ctx context.Context, tx spi.ReadTx, threadID, leafID stri
 			path = append(path, complete)
 			return nil
 		})
-		return path, err
+		return loadPathWork(ctx, tx, path, err)
 	}
 	err := visitCanonicalPathMetadata(ctx, tx, threadID, leafID, func(entry Entry) error {
 		complete, err := completeLocatedEntry(ctx, tx, entry)
@@ -137,7 +137,7 @@ func readCanonicalPath(ctx context.Context, tx spi.ReadTx, threadID, leafID stri
 		path = append(path, complete)
 		return nil
 	})
-	return path, err
+	return loadPathWork(ctx, tx, path, err)
 }
 
 func canonicalTerminalOutcome(ctx context.Context, tx spi.ReadTx, terminal Entry) (*TurnTerminalOutcome, error) {

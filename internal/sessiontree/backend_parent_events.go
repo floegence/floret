@@ -360,7 +360,7 @@ func (repo *BackendRepo) AdmitParentEvents(ctx context.Context, threadID, turnID
 			return err
 		}
 		payload, _ := json.Marshal(ParentEventAdmission{FirstEventID: pending[0].ID, LastEventID: pending[len(pending)-1].ID})
-		id := "parent-admitted:" + StableHash(string(payload))[:32]
+		id := noticeEntryID("parent-admitted:", threadID, turnID, runID, payload)
 		result, err = mutation.append(Entry{ID: id, ThreadID: threadID, TurnID: turnID, RunID: runID, Type: EntryParentEventsAdmitted, Payload: payload, Message: session.Message{Role: session.User, Kind: session.MessageKindParentEvents, Content: text}}, AppendOptions{ID: id})
 		return err
 	}, func(memory *MemoryRepo) error {

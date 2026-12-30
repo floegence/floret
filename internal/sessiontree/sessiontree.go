@@ -421,6 +421,9 @@ func ThreadAuthorityTreeIDs(threads []ThreadMeta, rootThreadID string) ([]string
 }
 
 type Entry struct {
+	// Selected work sources of an owned revision, derived from its frozen old
+	// leaf. Never encoded in the journal or sent to the model.
+	revisionWork []Entry
 	// ProjectedText is transient read metadata, never canonical history.
 	ProjectedText           map[string]CanonicalTextFacts `json:"-"`
 	bodyFields              map[string]canonicalBodyRef
@@ -1546,7 +1549,7 @@ func (r *MemoryRepo) PathPage(ctx context.Context, threadID, leafID, beforeEntry
 	return r.pathPageLocked(ctx, threadID, leafID, beforeEntryID, limit)
 }
 
-func (r *MemoryRepo) MoveLeaf(_ context.Context, threadID, entryID string) error {
+func (r *MemoryRepo) MoveLeaf(ctx context.Context, threadID, entryID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	meta, ok := r.threads[threadID]
@@ -1558,6 +1561,19 @@ func (r *MemoryRepo) MoveLeaf(_ context.Context, threadID, entryID string) error
 	}
 	if entryID != "" && !containsEntry(r.entries[threadID], entryID) {
 		return ErrEntryNotFound
+	}
+	path, err := r.canonicalPathLocked(ctx, threadID, entryID)
+	if err != nil {
+		return err
+	}
+	works, _, err := hostWorksFromPath(path)
+	if err != nil {
+		return err
+	}
+	for _, w := range pendingHostWorks(works) {
+		if _, ok := r.entryOrdinals[threadID][hostWorkEntryID(w.ID, true)]; ok {
+			return ErrRequestConflict
+		}
 	}
 	meta.LeafID = entryID
 	meta.UpdatedAt = time.Now()

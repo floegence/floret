@@ -2254,6 +2254,7 @@ type ThreadReadingToolTarget struct
 field ThreadReadingToolTarget.Kind string
 field ThreadReadingToolTarget.ResourceRef string
 type ThreadReadingTurn struct
+field ThreadReadingTurn.RetrySourceTurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"retry_source_turn_id,omitempty\""
 field ThreadReadingTurn.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id\""
 field ThreadReadingTurn.Kind github.com/floegence/floret/v7/runtime.TurnKind tag="json:\"kind,omitempty\""
 field ThreadReadingTurn.StartedAt time.Time tag="json:\"started_at\""
@@ -2450,6 +2451,7 @@ field ThreadTurnFailure.ProviderTimeout *github.com/floegence/floret/v7/provider
 field ThreadTurnFailure.Code github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode tag="json:\"code\""
 field ThreadTurnFailure.Message string tag="json:\"message\""
 method ThreadTurnFailure.Validate func() error
+const ThreadTurnFailureAuthorityCorrupt github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "authority_corrupt"
 const ThreadTurnFailureAuthorizationContract github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "authorization_contract"
 const ThreadTurnFailureAuthorizationUnavailable github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "authorization_unavailable"
 const ThreadTurnFailureCancelled github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "cancelled"
@@ -2476,10 +2478,14 @@ const ThreadTurnFailureProvider github.com/floegence/floret/v7/runtime.ThreadTur
 type ThreadTurnFailureReader interface interface{ReadTurnFailure(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadTurnFailureInput) (*github.com/floegence/floret/v7/runtime.ThreadTurnFailure, error)}
 type ThreadTurnFailureReason string
 const ThreadTurnFailureRepeatedToolCalls github.com/floegence/floret/v7/runtime.ThreadTurnFailureReason = "repeated_tool_calls"
+const ThreadTurnFailureSourceConflict github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "source_conflict"
 const ThreadTurnFailureStopHookLoop github.com/floegence/floret/v7/runtime.ThreadTurnFailureReason = "stop_hook_loop"
 const ThreadTurnFailureStorage github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "storage"
+const ThreadTurnFailureStorageFull github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "storage_full"
+const ThreadTurnFailureStoragePermission github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "storage_permission"
 const ThreadTurnFailureToolArgumentCorrectionExhausted github.com/floegence/floret/v7/runtime.ThreadTurnFailureReason = "tool_argument_correction_exhausted"
 const ThreadTurnFailureToolDispatch github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "tool_dispatch"
+const ThreadTurnFailureWorkProjection github.com/floegence/floret/v7/runtime.ThreadTurnFailureCode = "work_projection"
 type ThreadTurnRequestReader interface interface{ReadTurnRequest(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.ThreadExecutionTarget) (github.com/floegence/floret/v7/runtime.RequestKey, error)}
 type ThreadTurnResult struct
 field ThreadTurnResult.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""

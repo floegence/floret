@@ -185,17 +185,19 @@ func readingDetailsRef(value ThreadReadingMessageDetails) (*ThreadReadingDetails
 }
 
 type ThreadReadingTurn struct {
-	RunID                 identity.RunID `json:"run_id"`
-	Kind                  TurnKind       `json:"kind,omitempty"`
-	StartedAt             time.Time      `json:"started_at"`
-	EndedAt               time.Time      `json:"ended_at,omitzero"`
-	Outcome               TurnOutcome    `json:"outcome,omitempty"`
-	HasFailure            bool           `json:"has_failure,omitempty"`
-	CancellationSource    string         `json:"cancellation_source,omitempty"`
-	WaitingMS             int64          `json:"waiting_ms"`
-	ElapsedMS             int64          `json:"elapsed_ms"`
-	WorkDurationMS        int64          `json:"work_duration_ms"`
-	FinalBoundaryComplete bool           `json:"final_boundary_complete,omitempty"`
+	// RetrySourceTurnID links only an explicit retry to its direct source on this path.
+	RetrySourceTurnID     identity.TurnID `json:"retry_source_turn_id,omitempty"`
+	RunID                 identity.RunID  `json:"run_id"`
+	Kind                  TurnKind        `json:"kind,omitempty"`
+	StartedAt             time.Time       `json:"started_at"`
+	EndedAt               time.Time       `json:"ended_at,omitzero"`
+	Outcome               TurnOutcome     `json:"outcome,omitempty"`
+	HasFailure            bool            `json:"has_failure,omitempty"`
+	CancellationSource    string          `json:"cancellation_source,omitempty"`
+	WaitingMS             int64           `json:"waiting_ms"`
+	ElapsedMS             int64           `json:"elapsed_ms"`
+	WorkDurationMS        int64           `json:"work_duration_ms"`
+	FinalBoundaryComplete bool            `json:"final_boundary_complete,omitempty"`
 }
 
 type ThreadReadingGoalOperation sessiontree.ReadingGoalOperation
@@ -203,7 +205,7 @@ type ThreadReadingGoalOperation sessiontree.ReadingGoalOperation
 type ThreadReadingEdit sessiontree.ReadingEdit
 
 func readingTurn(facts sessiontree.ReadingTurn) (*ThreadReadingTurn, error) {
-	turn := &ThreadReadingTurn{RunID: identity.RunID(facts.Run), Kind: TurnKind(facts.Kind), StartedAt: facts.Started, EndedAt: facts.Ended, WaitingMS: facts.WaitingMS, FinalBoundaryComplete: facts.BoundaryDepth > 0}
+	turn := &ThreadReadingTurn{RetrySourceTurnID: identity.TurnID(facts.RetrySourceTurnID), RunID: identity.RunID(facts.Run), Kind: TurnKind(facts.Kind), StartedAt: facts.Started, EndedAt: facts.Ended, WaitingMS: facts.WaitingMS, FinalBoundaryComplete: facts.BoundaryDepth > 0}
 	switch facts.Status {
 	case sessionlifecycle.StatusCompleted:
 		turn.Outcome = TurnOutcomeCompleted

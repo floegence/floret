@@ -141,17 +141,29 @@ func TestCanonicalTurnReadsAcrossEarlierHostWorkSettlement(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				for _, sample := range []struct {
-					leaf    string
-					pending int
-				}{{"first-done", 1}, {"second-done", 0}} {
-					if err := backend.MoveLeaf(t.Context(), "thread", sample.leaf); err != nil {
-						t.Fatal(err)
-					}
-					works, err := backend.PendingHostWorks(t.Context(), "thread")
-					if err != nil || len(works) != sample.pending {
-						t.Fatalf("leaf=%s pending=%v err=%v", sample.leaf, works, err)
-					}
+				// A historical read may select the earlier prefix. Publishing it
+				// as writable would revive an already finalized binding.
+				prefix, err := backend.Path(t.Context(), "thread", "first-done")
+				if err != nil {
+					t.Fatal(err)
+				}
+				snapshot, _, err := hostWorksFromPath(prefix)
+				if err != nil || len(snapshot) != 1 || snapshot[0].State != "bound" {
+					t.Fatalf("historical snapshot=%v err=%v", snapshot, err)
+				}
+				if err := backend.MoveLeaf(t.Context(), "thread", "first-done"); !errors.Is(err, ErrRequestConflict) {
+					t.Fatalf("unsafe move: %v", err)
+				}
+				current, err := backend.Thread(t.Context(), "thread")
+				if err != nil || current.LeafID != meta.LeafID {
+					t.Fatalf("failed move changed leaf: %v %v", current, err)
+				}
+				if err := backend.MoveLeaf(t.Context(), "thread", "second-done"); err != nil {
+					t.Fatal(err)
+				}
+				works, err := backend.PendingHostWorks(t.Context(), "thread")
+				if err != nil || len(works) != 0 {
+					t.Fatalf("revived work %v err=%v", works, err)
 				}
 			}
 		})

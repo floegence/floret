@@ -2,142 +2,279 @@ package sessiontree
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"strings"
+	"slices"
 
 	"github.com/floegence/floret/v7/internal/threadsqlite/member"
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+func workRecord(w HostWork) member.WorkRecord {
+	r := member.WorkRecord{Binding: hostWorkEntryID(w.ID, false), Observed: w.observedAt, Carried: w.carriedAt, Owned: !w.Inherited, Stoppable: stopWorkExecution(w).TurnID != "", Blocked: w.State == "bound" || w.State == "unknown"}
+	if w.State != "bound" {
+		r.Settlement = hostWorkEntryID(w.ID, true)
+	}
+	return r
+}
+
+func storeMemberWork(tx spi.WriteTx, meta ThreadMeta, w HostWork) error {
+	r := workRecord(w)
+	if r.Stoppable {
+		turn, err := readTurnEntryLocator(tx, meta.ID, w.Invocation.TurnID)
+		if err != nil {
+			return err
+		}
+		r.Stoppable = turn.Cancellation == ""
+	}
+	return member.From(tx).ReplaceWork(r.Binding, r)
+}
+
 func rebuildMemberPendingWork(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) error {
-	journal := member.From(tx)
 	path, err := canonicalHostWorkEntries(ctx, tx, meta)
 	if err != nil {
 		return err
 	}
-	works, observed, err := hostWorksFromPath(path)
+	works, _, err := hostWorksFromPath(path)
 	if err != nil {
 		return err
 	}
-	if err := journal.ClearWorkInbox(); err != nil {
+	if err := member.From(tx).ClearWorkInbox(); err != nil {
 		return err
 	}
-	for _, work := range works {
-		binding := hostWorkEntryID(work.ID, false)
-		if observed[work.ID] && work.State != "bound" {
-			continue
-		}
-		if err := journal.BindInboxWork(binding, !work.Inherited); err != nil {
+	for _, w := range works {
+		if err := storeMemberWork(tx, meta, w); err != nil {
 			return err
 		}
-		if observed[work.ID] {
-			if err := journal.ObserveInboxWork(binding, false); err != nil {
-				return err
+	}
+	return member.From(tx).StageWorkLeaf(meta.LeafID, "")
+}
+
+func readMemberWork(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, r member.WorkRecord) (HostWork, error) {
+	entry, err := activeLocatedEntry(ctx, tx, meta, r.Binding)
+	if err != nil {
+		return HostWork{}, errors.Join(ErrWorkProjection, err)
+	}
+	entry, err = completeLocatedEntry(ctx, tx, entry)
+	if err != nil {
+		return HostWork{}, err
+	}
+	w, err := decodeHostWork(entry)
+	if err != nil || w.State != "bound" || r.Owned == w.Inherited {
+		return HostWork{}, errors.Join(ErrWorkProjection, err)
+	}
+	if r.Settlement != "" {
+		final, err := hostWorkOnBranch(ctx, tx, meta.ID, meta.LeafID, w.ID, true)
+		if err != nil || final.ID != r.Settlement {
+			return HostWork{}, errors.Join(ErrWorkProjection, err)
+		}
+		works, _, err := hostWorksFromPath([]Entry{entry, final})
+		if err != nil {
+			return HostWork{}, err
+		}
+		w = works[0]
+	} else if _, err := readEntryLocator(tx, meta.ID, hostWorkEntryID(w.ID, true)); !errors.Is(err, ErrEntryNotFound) || errors.Is(err, ErrAuthorityCorrupt) {
+		return HostWork{}, errors.Join(ErrWorkProjection, err)
+	}
+	for _, reference := range []string{r.Observed, r.Carried} {
+		if reference == "" {
+			continue
+		}
+		source, err := activeLocatedEntry(ctx, tx, meta, reference)
+		if err != nil {
+			return HostWork{}, errors.Join(ErrWorkProjection, err)
+		}
+		if reference == r.Observed {
+			if source.Type != EntryHostWorkAdmitted && source.Type != EntryToolResult {
+				return HostWork{}, ErrWorkProjection
 			}
-		} else if work.State != "bound" {
-			if err := journal.SettleInboxWork(binding, hostWorkEntryID(work.ID, true), stopWorkExecution(work).TurnID != ""); err != nil {
-				return err
+			source, err = completeLocatedEntry(ctx, tx, source)
+			if err != nil {
+				return HostWork{}, err
 			}
+			ids, err := workSubjects(source)
+			if err != nil || !slices.Contains(ids, w.ID) {
+				return HostWork{}, errors.Join(ErrWorkProjection, err)
+			}
+		} else {
+			if err := loadRevisionWork(ctx, tx, &source); err != nil {
+				return HostWork{}, err
+			}
+			matched := false
+			for _, e := range source.revisionWork {
+				ids, err := workSubjects(e)
+				if err != nil {
+					return HostWork{}, err
+				}
+				matched = matched || slices.Contains(ids, w.ID)
+			}
+			if !matched || w.State != "completed" {
+				return HostWork{}, ErrWorkProjection
+			}
+		}
+	}
+	w.observedAt = r.Observed
+	w.carriedAt = r.Carried
+	if r.Blocked != workRecord(w).Blocked || r.Stoppable && stopWorkExecution(w).TurnID == "" {
+		return HostWork{}, ErrWorkProjection
+	}
+	return w, nil
+}
+
+// Apply only the subjects identified by the canonical change, including
+// subjects no longer ready for admission. An absent old row is corruption.
+func appendMemberPendingWork(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+	if err := applyMemberWork(ctx, tx, meta, entry); err != nil {
+		return err
+	}
+	cut := ""
+	if entry.Type == EntryMessageRevision {
+		revision, err := DecodeMessageRevision(entry)
+		if err != nil {
+			return err
+		}
+		cut = revision.SourceEntryID
+	}
+	return member.From(tx).StageWorkLeaf(entry.ID, cut)
+}
+
+func applyMemberWork(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+	journal := member.From(tx)
+	if entry.Type == EntryCancelRequested {
+		return journal.StopWorkForTurn(entry.TurnID)
+	}
+	if entry.Type == EntryMessageRevision {
+		return rewindMemberWork(ctx, tx, meta, entry)
+	}
+	ids, err := workSubjects(entry)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
+	p := newWorkProjection()
+	previous := meta
+	previous.LeafID = entry.ParentID
+	var depth int64
+	for _, id := range ids {
+		row, err := journal.Work(hostWorkEntryID(id, false))
+		if err != nil {
+			return err
+		}
+		if row.Binding == "" {
+			if entry.Type != EntryHostWork || entry.ID != hostWorkEntryID(id, false) {
+				return ErrAuthorityCorrupt
+			}
+			continue
+		}
+		binding, err := hostWorkOnBranch(ctx, tx, meta.ID, entry.ParentID, id, false)
+		if err != nil || binding.PathDepth <= depth {
+			return errors.Join(ErrAuthorityCorrupt, err)
+		}
+		depth = binding.PathDepth
+		var w HostWork
+		if entry.Type == EntryHostWork {
+			if row.Settlement != "" {
+				return ErrAuthorityCorrupt
+			}
+			w, err = decodeHostWork(binding)
+			w.observedAt = row.Observed
+		} else {
+			w, err = readMemberWork(ctx, tx, previous, row)
+		}
+		if err != nil {
+			return err
+		}
+		p.seed(w)
+	}
+	if err := p.apply(entry); err != nil {
+		return err
+	}
+	for _, w := range p.works {
+		if err := storeMemberWork(tx, meta, w); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func appendMemberPendingWork(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+func rewindMemberWork(ctx context.Context, tx spi.WriteTx, meta ThreadMeta, entry Entry) error {
+	if err := loadRevisionWork(ctx, tx, &entry); err != nil {
+		return err
+	}
+	if len(entry.revisionWork) == 0 {
+		return nil
+	}
+	revision, err := DecodeMessageRevision(entry)
+	if err != nil {
+		return err
+	}
 	journal := member.From(tx)
-	switch entry.Type {
-	case EntryHostWork:
-		work, err := decodeHostWork(entry)
+	old := meta
+	old.LeafID = revision.PreviousLeafID
+	removed := map[string]bool{}
+	ids := map[string]bool{}
+	for _, source := range entry.revisionWork {
+		removed[source.ID] = true
+		subjects, err := workSubjects(source)
 		if err != nil {
 			return err
 		}
-		bindingID := hostWorkEntryID(work.ID, false)
-		if work.State == "bound" {
-			return journal.BindInboxWork(bindingID, !work.Inherited)
+		for _, id := range subjects {
+			ids[id] = true
 		}
-		binding, err := hostWorkOnBranch(ctx, tx, meta.ID, entry.ParentID, work.ID, false)
+	}
+	p := newWorkProjection()
+	for id := range ids {
+		binding := hostWorkEntryID(id, false)
+		row, err := journal.Work(binding)
+		if err != nil || row.Binding == "" {
+			return errors.Join(ErrWorkProjection, err)
+		}
+		w, err := readMemberWork(ctx, tx, old, row)
 		if err != nil {
 			return err
 		}
-		if _, _, err := hostWorksFromPath([]Entry{binding, entry}); err != nil {
-			return err
-		}
-		return journal.SettleInboxWork(bindingID, entry.ID, stopWorkExecution(work).TurnID != "")
-	case EntryToolResult:
-		if result := entry.Message.ToolResult; result != nil && result.ObservedHostWork != "" {
-			if _, err := hostWorkOnBranch(ctx, tx, meta.ID, entry.ParentID, result.ObservedHostWork, false); err != nil {
-				return err
-			}
-			return journal.ObserveInboxWork(hostWorkEntryID(result.ObservedHostWork, false), false)
-		}
-	case EntryHostWorkAdmitted:
-		var ids []string
-		if err := validateHostWorkEntry(entry); err != nil {
-			return err
-		}
-		if err := json.Unmarshal(entry.Payload, &ids); err != nil {
-			return err
-		}
-		var expected strings.Builder
-		for _, id := range ids {
-			final, err := hostWorkOnBranch(ctx, tx, meta.ID, entry.ParentID, id, true)
-			if err != nil {
-				return err
-			}
-			work, err := decodeHostWork(final)
-			if err != nil {
-				return err
-			}
-			expected.WriteString(hostWorkNotice(work))
-			if err := journal.ObserveInboxWork(hostWorkEntryID(id, false), true); err != nil {
-				return err
-			}
-		}
-		if expected.String() != entry.Message.Content {
+		if w.State != "completed" {
 			return ErrAuthorityCorrupt
+		}
+		if removed[binding] {
+			if err := journal.ReplaceWork(binding, member.WorkRecord{}); err != nil {
+				return err
+			}
+			continue
+		}
+		retained, err := hostWorkOnBranch(ctx, tx, meta.ID, entry.ParentID, id, false)
+		if err != nil {
+			return err
+		}
+		if removed[row.Settlement] {
+			w, err = decodeHostWork(retained)
+			if err != nil {
+				return err
+			}
+			w.observedAt = row.Observed
+		}
+		if removed[row.Observed] {
+			w.observedAt = ""
+		}
+		p.seed(w)
+	}
+	if err := p.apply(entry); err != nil {
+		return err
+	}
+	for _, w := range p.works {
+		if err := storeMemberWork(tx, meta, w); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func visitMemberWork(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, selection member.WorkSelection, visit func(HostWork) (bool, error)) error {
-	return member.From(tx).VisitWorkInbox(selection, func(binding, settlement string) (bool, error) {
-		entry, err := activeLocatedEntry(ctx, tx, meta, binding)
+	return member.From(tx).VisitWorkInbox(selection, func(row member.WorkRecord) (bool, error) {
+		w, err := readMemberWork(ctx, tx, meta, row)
 		if err != nil {
 			return false, err
 		}
-		entry, err = completeLocatedEntry(ctx, tx, entry)
-		if err != nil {
-			return false, err
-		}
-		work, err := decodeHostWork(entry)
-		if err != nil || work.State != "bound" || binding != hostWorkEntryID(work.ID, false) {
-			return false, errors.Join(ErrAuthorityCorrupt, err)
-		}
-		if settlement == "" {
-			_, err = activeEntryLocator(ctx, tx, meta, hostWorkEntryID(work.ID, true))
-			if !errors.Is(err, ErrEntryNotFound) || errors.Is(err, ErrAuthorityCorrupt) {
-				return false, errors.Join(ErrAuthorityCorrupt, err)
-			}
-		} else {
-			if settlement != hostWorkEntryID(work.ID, true) {
-				return false, ErrAuthorityCorrupt
-			}
-			final, err := hostWorkOnBranch(ctx, tx, meta.ID, meta.LeafID, work.ID, true)
-			if err != nil {
-				return false, err
-			}
-			works, _, err := hostWorksFromPath([]Entry{entry, final})
-			if err != nil {
-				return false, err
-			}
-			work = works[0]
-		}
-		if selection == member.PendingWork && (work.Inherited || work.State != "bound") || selection == member.StoppableWork && stopWorkExecution(work).TurnID == "" {
-			return false, ErrAuthorityCorrupt
-		}
-		return visit(work)
+		return visit(w)
 	})
 }
 
@@ -148,19 +285,11 @@ func readMemberPendingWork(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) 
 }
 
 func memberAdmissionNotice(mutation *canonicalJournalMutation, turn, run string) (Entry, error) {
-	var works []HostWork
-	size := 0
-	err := visitMemberWork(mutation.ctx, mutation.tx, mutation.meta, member.ReadyWork, func(work HostWork) (bool, error) {
-		size += len(hostWorkNotice(work))
-		if size > 8192 {
-			return true, nil
-		}
-		works = append(works, work)
-		return size == 8192, nil
-	})
+	var batch workNoticeBatch
+	err := visitMemberWork(mutation.ctx, mutation.tx, mutation.meta, member.ReadyWork, func(w HostWork) (bool, error) { return batch.add(w), nil })
 	if err != nil {
 		return Entry{}, err
 	}
 	mutation.validatedWork = true
-	return hostWorkAdmissionForWorks(works, nil, mutation.meta.ID, turn, run)
+	return batch.entry(mutation.meta.ID, turn, run), nil
 }

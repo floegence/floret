@@ -22,6 +22,11 @@ permits exactly one prompt lineage reset while preserving old request audit.
 Superseded compaction and provider state are not reused. Unknown effects block
 reexecution; editing never undoes external effects or cancels independent work.
 
+[Host work](host-work.md) uses the same branch boundary. A revision cannot
+publish a reading window while the work ledger still points at the old leaf.
+Read-only historical projections keep their own time boundary. Moving the
+writable leaf to a prefix that would revive a settled binding is rejected.
+
 The member-backed edit path keeps the same storage owner while bounding its
 work to the selected source, control barriers after that source, compacted
 context sources and discarded presentation/query suffix. It validates the

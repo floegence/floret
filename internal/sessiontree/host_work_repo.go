@@ -1,13 +1,15 @@
 package sessiontree
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/floegence/floret/v7/internal/threadsqlite/member"
-	"github.com/floegence/floret/v7/storage/spi"
+	"slices"
 
 	"github.com/floegence/floret/v7/internal/session/artifact"
+	"github.com/floegence/floret/v7/internal/threadsqlite/member"
+	"github.com/floegence/floret/v7/storage/spi"
 )
 
 func (r *MemoryRepo) HostWorks(ctx context.Context, id string) ([]HostWork, error) {
@@ -127,6 +129,7 @@ func (r *BackendRepo) StopHostWork(ctx context.Context, id string, stop HostWork
 		return nil
 	}, func(memory *MemoryRepo) error { return memory.StopHostWork(ctx, id, stop) })
 }
+
 func (r *MemoryRepo) BindHostWork(ctx context.Context, w HostWork) (HostWork, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,6 +154,7 @@ func (r *MemoryRepo) BindHostWork(ctx context.Context, w HostWork) (HostWork, er
 	_, err = r.appendLocked(ctx, entry, AppendOptions{ID: entry.ID})
 	return w, err
 }
+
 func (r *MemoryRepo) SettleHostWork(ctx context.Context, req HostWorkSettlement) (HostWork, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -178,6 +182,7 @@ func (r *MemoryRepo) SettleHostWork(ctx context.Context, req HostWorkSettlement)
 	}
 	return w, nil
 }
+
 func (r *MemoryRepo) AdmitHostWork(ctx context.Context, thread, turn, run string) (Entry, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -217,11 +222,20 @@ func hostWorkOnBranch(ctx context.Context, tx spi.ReadTx, thread, leaf, work str
 	if err != nil {
 		return Entry{}, requiredRecordError(err)
 	}
+	if loc.Depth > tip.Depth {
+		if final {
+			return revisionForSettlement(ctx, tx, thread, tip, loc)
+		}
+		return Entry{}, ErrEntryNotFound
+	}
 	ancestor, err := entryAncestor(ctx, tx, thread, tip, loc.Depth)
 	if err != nil {
 		return Entry{}, err
 	}
 	if ancestor.ID != loc.ID {
+		if final {
+			return revisionForSettlement(ctx, tx, thread, tip, loc)
+		}
 		return Entry{}, ErrEntryNotFound
 	}
 	entry, err := readLocatedEntry(tx, backendDomainV32Format, thread, loc)
@@ -280,14 +294,32 @@ func canonicalHostWorkEntries(ctx context.Context, tx spi.ReadTx, meta ThreadMet
 			}
 			return appendEntry(entry)
 		})
-		return path, err
+		if err == nil && leaf.Depth != int64(count) {
+			err = visitMemberSelection(ctx, tx, meta, leaf, member.SourceSelection{Flag: member.WindowGoal, Kinds: []string{string(EntryMessageRevision)}}, func(event member.EntryEvent) (bool, error) {
+				e, err := memberPathEntry(member.From(tx), event)
+				if err != nil {
+					return false, err
+				}
+				if e.Type == EntryMessageRevision {
+					path = append(path, e)
+				}
+				return false, nil
+			})
+			slices.SortFunc(path, func(a, b Entry) int { return cmp.Compare(a.PathDepth, b.PathDepth) })
+		}
+		return loadPathWork(ctx, tx, path, err)
 	}
 	if leaf.Depth == int64(count) && leaf.Ordinal+1 == count {
 		err = visitHostWorkSourceRecords(ctx, tx, meta.ID, nil, true, appendEntry)
 		return path, err
 	}
-	err = visitHostWorkSourceRecords(ctx, newProjectionSourceTx(tx), meta.ID, &leaf, true, appendEntry)
-	return path, err
+	err = visitCanonicalPathMetadata(ctx, tx, meta.ID, meta.LeafID, func(entry Entry) error {
+		if sparseSourceCategory(entry) == "host_work" || entry.Type == EntryMessageRevision {
+			return appendEntry(entry)
+		}
+		return nil
+	})
+	return loadPathWork(ctx, tx, path, err)
 }
 
 func canonicalHostWorkPath(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) ([]Entry, error) {
@@ -326,6 +358,7 @@ func canonicalHostWorkPath(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) 
 	}
 	return path, nil
 }
+
 func (r *BackendRepo) HostWorks(ctx context.Context, id string) ([]HostWork, error) {
 	if err := r.prepareSparseSources(ctx, id); err != nil {
 		return nil, err
@@ -341,6 +374,7 @@ func (r *BackendRepo) HostWorks(ctx context.Context, id string) ([]HostWork, err
 	}, func(memory *MemoryRepo) error { var err error; works, err = memory.HostWorks(ctx, id); return err })
 	return works, err
 }
+
 func (r *BackendRepo) BindHostWork(ctx context.Context, w HostWork) (HostWork, error) {
 	err := r.canonicalJournalUpdate(ctx, w.Invocation.ThreadID, func(m *canonicalJournalMutation) error {
 		if err := lifecycleRejectsWrite(m.meta); err != nil {
@@ -384,6 +418,7 @@ func (r *BackendRepo) BindHostWork(ctx context.Context, w HostWork) (HostWork, e
 	}, func(memory *MemoryRepo) error { _, err := memory.BindHostWork(ctx, w); return err })
 	return w, err
 }
+
 func (r *BackendRepo) SettleHostWork(ctx context.Context, req HostWorkSettlement) (HostWork, error) {
 	var result HostWork
 	err := r.canonicalJournalUpdate(ctx, req.ThreadID, func(m *canonicalJournalMutation) error {
@@ -459,6 +494,7 @@ func (r *BackendRepo) SettleHostWork(ctx context.Context, req HostWorkSettlement
 	})
 	return result, err
 }
+
 func (r *BackendRepo) AdmitHostWork(ctx context.Context, thread, turn, run string) (Entry, error) {
 	if err := r.prepareSparseSources(ctx, thread); err != nil {
 		return Entry{}, err
@@ -496,8 +532,9 @@ func validateHostWorkEntry(entry Entry) error {
 		if json.Unmarshal(entry.Payload, &ids) != nil || len(ids) == 0 || entry.Message.Kind != "host_work" || entry.Message.Role != "user" || entry.ThreadID == "" || entry.TurnID == "" || entry.RunID == "" || entry.Message.Content == "" || len(entry.Message.Content) > 8192 {
 			return ErrAuthorityCorrupt
 		}
-		raw, _ := json.Marshal(ids)
-		if entry.ID != "host-work-admitted:"+StableHash(string(raw))[:32] {
+		// The immutable journal checks the entry hash and uniqueness. Validate
+		// the observation against its branch, never infer it from the record ID.
+		if entry.ID == "" {
 			return ErrAuthorityCorrupt
 		}
 		seen := make(map[string]bool, len(ids))
@@ -524,6 +561,7 @@ func (r *MemoryRepo) HostWorkContinuationKey(ctx context.Context, id string) (st
 	}
 	return HostWorkContinuation(path)
 }
+
 func (r *BackendRepo) HostWorkContinuationKey(ctx context.Context, id string) (string, bool, error) {
 	if err := r.prepareSparseSources(ctx, id); err != nil {
 		return "", false, err

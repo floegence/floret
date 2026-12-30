@@ -19,6 +19,28 @@ The host owns the OS process and text capture. Floret owns retained text, the
 authorized invocation, immutable completion facts, notice admission and continuation eligibility.
 `ThreadHostWorkService` adds four host methods without adding model tool names.
 
+# Editing a message
+
+The active path owns binding membership and the earliest still-visible observation.
+The binding owns its unique final result. A revision removes only work bound in
+the discarded segment. An earlier binding may retain its completed result from
+that segment, with its activity and output, only when the revision proves the
+original ancestry. Removing a receipt permits one fresh admission, never another
+execution, stop target or automatic continuation. Admission identity includes
+the receiving thread, turn, run and ordered work IDs. A fork freezes retained
+results into its own inherited history. Bound and unknown work block editing,
+including after observation. A historical receipt uses its own path.
+
+A member stores binding, settlement, observation and revision source positions.
+Append and rebuild use the same fold. Rewind validates touched subjects, checks
+that removed bindings and observations are absent, and stages the new work leaf
+before publishing the reading leaf. A mismatched work projection blocks retry.
+Typed failures distinguish projection, source conflict, authority corruption,
+capacity and permission errors. Unclassified storage errors carry no specific
+remediation. `ThreadReadingTurn.RetrySourceTurnID` names an explicit retry edge.
+See [branch cases](../../internal/sessiontree/message_revision_work_test.go) and
+[provider requests](../../runtime/thread_retry_host_work_test.go).
+
 # Execution and delivery
 
 Single-work mutations resolve the stable binding/final entry IDs and check active branch membership without reading unrelated history. An explicit authorized failure read joins completed host facts to unknown attempts by complete invocation identity. The evidence does not alter the failure, authorize replay or synthesize a model result.

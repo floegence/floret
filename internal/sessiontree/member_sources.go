@@ -63,6 +63,29 @@ func visitMemberSelection(ctx context.Context, tx spi.ReadTx, meta ThreadMeta, l
 		if event.Depth < 1 || event.Number < event.Depth-1 {
 			return false, ErrAuthorityCorrupt
 		}
+		if event.Kind == string(EntryHostWork) && (input.Call != "" || input.Output != "") && leaf.Depth != int64(leaf.Ordinal)+1 {
+			// Activity and output may reference a retained terminal. No
+			// other group receives facts from outside its active path.
+			loc, err := readEntryLocator(tx, meta.ID, event.ID)
+			if err != nil {
+				return false, err
+			}
+			if event.Depth <= leaf.Depth {
+				node, err := entryAncestor(ctx, tx, meta.ID, leaf, event.Depth)
+				if err != nil {
+					return false, err
+				}
+				if node.ID == event.ID {
+					return visit(event)
+				}
+			}
+			if _, err = revisionForSettlement(ctx, tx, meta.ID, leaf, loc); errors.Is(err, ErrEntryNotFound) && !errors.Is(err, ErrAuthorityCorrupt) {
+				return false, nil
+			} else if err != nil {
+				return false, err
+			}
+			return visit(event)
+		}
 		if event.Depth > leaf.Depth {
 			return false, nil
 		}

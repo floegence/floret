@@ -13,6 +13,7 @@ import (
 )
 
 type ReadingTurn struct {
+	RetrySourceTurnID  string    `json:"retry_source_turn_id,omitempty"`
 	First              string    `json:"first"`
 	Run                string    `json:"run"`
 	Kind               string    `json:"kind,omitempty"`
@@ -35,6 +36,7 @@ func (turn *ReadingTurn) observe(journal *member.Journal, entry Entry, waits fun
 		if err != nil {
 			return err
 		}
+		turn.RetrySourceTurnID = entry.Metadata[RetrySourceTurnIDMetadataKey]
 		turn.Started, turn.First, turn.Kind, turn.Segmented = start, entry.ID, entry.Metadata[TurnKindMetadataKey], entry.Metadata[ResponseSegmentsMetadataKey] == "1"
 	}
 	if run := entry.ExecutionRun(); run != "" && run != turn.Run {

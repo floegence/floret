@@ -88,6 +88,9 @@ func (r *MemoryRepo) readCanonicalPathLocked(ctx context.Context, threadID, leaf
 			}
 			entry = cloneEntry(entry)
 		}
+		if err := r.loadRevisionWorkLocked(threadID, &entry, ordinal, complete); err != nil {
+			return nil, err
+		}
 		result = append(result, entry)
 		ordinal = node.parent
 	}

@@ -25,7 +25,7 @@ type windowWorkBinding struct {
 }
 
 func stopWorkExecution(work HostWork) HostWorkExecution {
-	if !work.Inherited && (work.State == "bound" || work.State == "completed" && work.Notify) {
+	if work.carriedAt == "" && work.observedAt == "" && !work.Inherited && (work.State == "bound" || work.State == "completed" && work.Notify) {
 		return HostWorkExecution{work.Invocation.TurnID, work.Invocation.RunID}
 	}
 	return HostWorkExecution{}
@@ -122,8 +122,7 @@ func (mutation *canonicalJournalMutation) nextHostWorkNotice(turn, run string) (
 		mutation.validatedWork = true
 		return hostWorkAdmissionForWorks(works, admitted, thread, turn, run)
 	}
-	var works []HostWork
-	size := 0
+	var batch workNoticeBatch
 	for _, id := range window.ready {
 		entry, err := hostWorkOnBranch(mutation.ctx, mutation.tx, thread, mutation.meta.LeafID, id, true)
 		if err != nil {
@@ -133,14 +132,12 @@ func (mutation *canonicalJournalMutation) nextHostWorkNotice(turn, run string) (
 		if err != nil {
 			return Entry{}, err
 		}
-		works = append(works, work)
-		size += len(hostWorkNotice(work))
-		if size >= 8192 {
+		if batch.add(work) {
 			break
 		}
 	}
 	mutation.validatedWork = true
-	return hostWorkAdmissionForWorks(works, nil, thread, turn, run)
+	return batch.entry(thread, turn, run), nil
 }
 
 // Called under the repository lock only after the storage transaction commits.

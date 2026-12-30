@@ -212,6 +212,17 @@ func (r artifactAuthorityReader) liveArtifactRootThreadIDLocked(threadID string)
 }
 
 func (r artifactAuthorityReader) artifactClosureLocked(sourceID, destinationID string, entries []Entry) (artifact.Closure, error) {
+	for _, e := range entries {
+		if len(e.revisionWork) == 0 {
+			continue
+		}
+		frozen, err := freezeRevisionWork(entries)
+		if err != nil {
+			return artifact.Closure{}, err
+		}
+		entries = frozen
+		break
+	}
 	byID := make(map[string]artifact.ManifestItem)
 	for _, entry := range entries {
 		if entry.ThreadID != sourceID || entry.Message.ToolResult == nil || entry.Message.ToolResult.FullOutput == nil {

@@ -12,6 +12,11 @@ const (
 	TurnFailureAuthorizationUnavailable = "authorization_unavailable"
 	TurnFailureAuthorizationContract    = "authorization_contract"
 	TurnFailureStorage                  = "storage"
+	TurnFailureWorkProjection           = "work_projection"
+	TurnFailureAuthorityCorrupt         = "authority_corrupt"
+	TurnFailureStorageFull              = "storage_full"
+	TurnFailureStoragePermission        = "storage_permission"
+	TurnFailureSourceConflict           = "source_conflict"
 	TurnFailureEngineContract           = "engine_contract"
 	TurnFailureContextBudgetInvalid     = "context_budget_invalid"
 	TurnFailureContextFixedOverhead     = "context_fixed_overhead"
@@ -32,6 +37,11 @@ func ValidTurnFailureCode(code string) bool {
 		TurnFailureAuthorizationUnavailable,
 		TurnFailureAuthorizationContract,
 		TurnFailureStorage,
+		TurnFailureWorkProjection,
+		TurnFailureAuthorityCorrupt,
+		TurnFailureStorageFull,
+		TurnFailureStoragePermission,
+		TurnFailureSourceConflict,
 		TurnFailureEngineContract,
 		TurnFailureContextBudgetInvalid,
 		TurnFailureContextFixedOverhead,

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v7.179.0
+
+- Keep host-work results, observations and stop authority consistent when
+  replacing the latest input. Retain earlier results across edits and forks
+  without replaying effects. Scope notice IDs to the receiving execution.
+- Expose explicit retry ancestry on reading turns and typed failure codes for
+  projection, source, authority, disk space and permission errors.
+- ThreadSQLite now requires physical format 17 with format-12 members. Use
+  the [offline operator](scripts/testdata/thread-member-cutover/README.md)
+  on a stopped store before upgrading. No legacy read path is installed.
+
 ## v7.178.2
 
 - Keep public item positions across provider attempts in partially loaded

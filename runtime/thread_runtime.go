@@ -4576,7 +4576,10 @@ func (service *threadRuntimeService) retrySource(ctx context.Context, threadID i
 		if entry.Metadata[restoredFromBackupMetadata] == "true" {
 			return "", UserInput{}, ErrRestoredTurn
 		}
-		if entry.Metadata[sessiontree.TurnFailureCodeMetadataKey] == sessiontree.TurnFailureEffectOutcomeUnknown {
+		switch entry.Metadata[sessiontree.TurnFailureCodeMetadataKey] {
+		case sessiontree.TurnFailureAuthorityCorrupt, sessiontree.TurnFailureWorkProjection, sessiontree.TurnFailureSourceConflict:
+			return "", UserInput{}, ErrNoRetryTarget
+		case sessiontree.TurnFailureEffectOutcomeUnknown:
 			return "", UserInput{}, ErrEffectOutcomeUnknown
 		}
 	}

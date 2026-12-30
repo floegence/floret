@@ -26,6 +26,8 @@ var ErrHostWorkOutputStorage = errors.New("host-work output storage failed")
 // HostWork records only facts that outlive the executing process. The journal
 // owns identity and settlement; the host owns execution and observes its effects.
 type HostWork struct {
+	// Derived locators, scoped to the selected path. Neither is a work fact.
+	observedAt, carriedAt string
 	// OutputStream names the append-only capture owned by this canonical binding.
 	// A Fork pins a watermark; it never acquires authority to append.
 	OutputStream      string                   `json:"output_stream,omitempty"`
@@ -95,7 +97,7 @@ func hostWorkSources(path []Entry, continuationsOnly bool) ([]HostWorkExecution,
 		if continuationsOnly && w.State != "bound" && !(w.State == "completed" && w.Notify) {
 			continue
 		}
-		if w.Inherited || admitted[w.ID] || stopped[w.Invocation.TurnID] {
+		if w.Inherited || w.carriedAt != "" || admitted[w.ID] || stopped[w.Invocation.TurnID] {
 			continue
 		}
 		source := HostWorkExecution{w.Invocation.TurnID, w.Invocation.RunID}
@@ -206,61 +208,19 @@ func decodeHostWork(entry Entry) (HostWork, error) {
 }
 
 func hostWorksFromPath(path []Entry) ([]HostWork, map[string]bool, error) {
-	positions := map[string]int{}
-	out := []HostWork{}
-	admitted := map[string]bool{}
-	for _, e := range path {
-		if e.Type == EntryToolResult && e.Message.ToolResult != nil && e.Message.ToolResult.ObservedHostWork != "" {
-			id := e.Message.ToolResult.ObservedHostWork
-			if _, found := positions[id]; !found {
-				return nil, nil, ErrAuthorityCorrupt
-			}
-			admitted[id] = true
-		}
-		if e.Type == EntryHostWorkAdmitted {
-			if err := validateHostWorkEntry(e); err != nil {
-				return nil, nil, err
-			}
-			var ids []string
-			if json.Unmarshal(e.Payload, &ids) != nil {
-				return nil, nil, ErrAuthorityCorrupt
-			}
-			var expected strings.Builder
-			for _, id := range ids {
-				i, found := positions[id]
-				if !found || admitted[id] || out[i].State == "bound" {
-					return nil, nil, ErrAuthorityCorrupt
-				}
-				admitted[id] = true
-				expected.WriteString(hostWorkNotice(out[i]))
-			}
-			if expected.String() != e.Message.Content {
-				return nil, nil, ErrAuthorityCorrupt
-			}
-			continue
-		}
-		if e.Type != EntryHostWork {
-			continue
-		}
-		w, err := decodeHostWork(e)
-		if err != nil {
+	p := newWorkProjection()
+	for _, entry := range path {
+		if err := p.apply(entry); err != nil {
 			return nil, nil, err
 		}
-		if i, ok := positions[w.ID]; ok {
-			previous := out[i]
-			if previous.State != "bound" || w.State == "bound" || previous.Invocation != w.Invocation || previous.ExecutorID != w.ExecutorID || previous.Inherited != w.Inherited || previous.OutputStream != w.OutputStream || !reflect.DeepEqual(previous.OutputSnapshot, w.OutputSnapshot) {
-				return nil, nil, ErrAuthorityCorrupt
-			}
-			out[i] = w
-		} else {
-			if w.State != "bound" {
-				return nil, nil, ErrAuthorityCorrupt
-			}
-			positions[w.ID] = len(out)
-			out = append(out, w)
+	}
+	observed := map[string]bool{}
+	for _, w := range p.works {
+		if w.observedAt != "" {
+			observed[w.ID] = true
 		}
 	}
-	return out, admitted, nil
+	return p.works, observed, nil
 }
 
 func CompletedWorkForUnknownEffects(entries []CanonicalTurnPathEntry, run string) ([]HostWork, error) {
@@ -387,6 +347,11 @@ func settleHostWorkEntry(req HostWorkSettlement, path []Entry) (Entry, HostWork,
 			if source.ID == entry.ID {
 				original = source.Message.Activity
 			}
+			for _, carried := range source.revisionWork {
+				if carried.ID == entry.ID {
+					original = carried.Message.Activity
+				}
+			}
 		}
 		if !reflect.DeepEqual(w, next) || !reflect.DeepEqual(original, req.Activity) {
 			return Entry{}, w, false, ErrRequestConflict
@@ -416,26 +381,49 @@ func hostWorkAdmission(path []Entry, threadID, turnID, runID string) (Entry, err
 	return hostWorkAdmissionForWorks(works, admitted, threadID, turnID, runID)
 }
 
+// Scope the occurrence to the receiving execution. Work identity and the
+// continuation key survive a revision; observation belongs to the selected path.
+func noticeEntryID(prefix, thread, turn, run string, payload []byte) string {
+	identity, _ := json.Marshal([4]string{thread, turn, run, string(payload)})
+	return prefix + StableHash(string(identity))[:32]
+}
+
 func hostWorkAdmissionForWorks(works []HostWork, admitted map[string]bool, threadID, turnID, runID string) (Entry, error) {
-	var ids []string
-	var text strings.Builder
+	var batch workNoticeBatch
 	for _, w := range works {
-		if w.State == "bound" || admitted[w.ID] {
-			continue
-		}
-		notice := hostWorkNotice(w)
-		if text.Len()+len(notice) > 8192 {
+		if !admitted[w.ID] && batch.add(w) {
 			break
 		}
-		ids = append(ids, w.ID)
-		text.WriteString(notice)
 	}
-	if len(ids) == 0 {
-		return Entry{}, nil
+	return batch.entry(threadID, turnID, runID), nil
+}
+
+type workNoticeBatch struct {
+	ids  []string
+	text strings.Builder
+}
+
+// add reports when no more entries can be selected, including when the next
+// complete notice would cross the byte limit. Never split a notice.
+func (b *workNoticeBatch) add(w HostWork) bool {
+	if w.State == "bound" || w.observedAt != "" {
+		return false
 	}
-	raw, _ := json.Marshal(ids)
-	id := "host-work-admitted:" + StableHash(string(raw))[:32]
-	return Entry{ID: id, ThreadID: threadID, TurnID: turnID, RunID: runID, Type: EntryHostWorkAdmitted, Payload: raw, Message: session.Message{Role: session.User, Kind: session.MessageKindHostWork, Content: text.String()}}, nil
+	notice := hostWorkNotice(w)
+	if b.text.Len()+len(notice) > 8192 {
+		return true
+	}
+	b.ids = append(b.ids, w.ID)
+	b.text.WriteString(notice)
+	return b.text.Len() == 8192
+}
+func (b *workNoticeBatch) entry(threadID, turnID, runID string) Entry {
+	if len(b.ids) == 0 {
+		return Entry{}
+	}
+	raw, _ := json.Marshal(b.ids)
+	id := noticeEntryID("host-work-admitted:", threadID, turnID, runID, raw)
+	return Entry{ID: id, ThreadID: threadID, TurnID: turnID, RunID: runID, Type: EntryHostWorkAdmitted, Payload: raw, Message: session.Message{Role: session.User, Kind: session.MessageKindHostWork, Content: b.text.String()}}
 }
 
 // HostWorkContinuation never wakes unknown work or a stopped execution. The
@@ -463,7 +451,7 @@ func HostWorkContinuation(path []Entry) (string, bool, error) {
 		return "", false, nil
 	}
 	for _, w := range works {
-		if !w.Inherited && w.State == "completed" && w.Notify && !admitted[w.ID] && !cancelled[w.Invocation.TurnID] {
+		if w.carriedAt == "" && !w.Inherited && w.State == "completed" && w.Notify && !admitted[w.ID] && !cancelled[w.Invocation.TurnID] {
 			return "host-work-continuation:" + StableHash(w.ID)[:32], true, nil
 		}
 	}

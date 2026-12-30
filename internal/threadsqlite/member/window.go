@@ -62,6 +62,9 @@ func (journal *Journal) RewindReadPath(leaf, input string) (int64, error) {
 		return 0, err
 	}
 	for _, turn := range turns {
+		if _, err := journal.tx.ExecContext(journal.ctx, `DELETE FROM `+journal.database+`turn_control_sources WHERE turn_id=?`, turn); err != nil {
+			return 0, err
+		}
 		if err := journal.deleteReadItemDerived(`view_kind IN ('message','tool') AND turn_id=?`, turn); err != nil {
 			return 0, err
 		}

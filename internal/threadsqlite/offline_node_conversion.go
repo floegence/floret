@@ -28,7 +28,7 @@ const wholeTurnSchemaDigest = "90f4e2b52f1c5f155c04849bd02f38fb315bad482cea1f93d
 const turnContentSchemaDigest = "397372ecdbcf5f9fee68b0c71bc99557624615eb456459fc183d5547c71f117c"
 
 func OpenOfflineNodeSource(ctx context.Context, entrance string, version int) (*Backend, error) {
-	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13", 9: "14", 10: "15"}[version]
+	catalogVersion := map[int]string{2: "7", 3: "8", 4: "9", 5: "10", 6: "11", 7: "12", 8: "13", 9: "14", 10: "15", 11: "16"}[version]
 	if catalogVersion == "" {
 		return nil, ErrFileFormat
 	}
@@ -74,11 +74,11 @@ func (candidate *Backend) withReleasedMember(ctx context.Context, ref Reference,
 			return err
 		}
 		digest := sha256.Sum256([]byte(ddl))
-		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest, 9: wholeTurnSchemaDigest, 10: turnContentSchemaDigest}[version] {
+		if hex.EncodeToString(digest[:]) != map[int]string{2: releasedMemberSchemaDigest, 3: releasedNodeSchemaDigest, 4: releasedControlSchemaDigest, 5: workInboxSchemaDigest, 6: readingHeadSchemaDigest, 7: readingControlsSchemaDigest, 8: turnOutlineSchemaDigest, 9: wholeTurnSchemaDigest, 10: turnContentSchemaDigest, 11: "2824e3a75d4224600cde4f13f1621396746e9733b3a986ba9b8083e93e3b2c71"}[version] {
 			return ErrFileFormat
 		}
 		var valid bool
-		if err := tx.QueryRowContext(ctx, `SELECT old.format=? AND old.store=new.store AND old.file=new.file AND old.thread=new.thread AND old.store=? AND old.file=? AND old.thread=? AND old.window_valid=1 AND old.read_leaf_seq IS old.leaf_seq AND old.read_version=1 FROM previous.floret_thread_header old,main.floret_thread_header new WHERE old.singleton=1 AND new.singleton=1`, version, candidate.Catalog.Store[:], ref.File[:], ref.Thread.String()).Scan(&valid); err != nil || !valid {
+		if err := tx.QueryRowContext(ctx, `SELECT old.format=? AND old.store=new.store AND old.file=new.file AND old.thread=new.thread AND old.store=? AND old.file=? AND old.thread=? AND old.window_valid=1 AND old.read_leaf_seq IS old.leaf_seq AND old.read_version BETWEEN 1 AND 2 FROM previous.floret_thread_header old,main.floret_thread_header new WHERE old.singleton=1 AND new.singleton=1`, version, candidate.Catalog.Store[:], ref.File[:], ref.Thread.String()).Scan(&valid); err != nil || !valid {
 			return errors.Join(ErrFileIdentity, err)
 		}
 		if err := visit(tx); err != nil {
@@ -134,6 +134,13 @@ func (candidate *Backend) StageReadingAuthority(ctx context.Context, ref Referen
 
 func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Reference, source string, version int) error {
 	return candidate.withReleasedMember(ctx, ref, source, version, func(tx *sql.Tx) error {
+		var valid bool
+		if err := tx.QueryRowContext(ctx, `SELECT work_leaf_seq IS leaf_seq AND read_leaf_seq IS leaf_seq AND NOT EXISTS(
+        SELECT 1 FROM main.host_work_inbox w JOIN main.history_events b ON b.seq=w.binding_seq
+        LEFT JOIN main.history_events s ON s.seq=w.settlement_seq LEFT JOIN main.history_events o ON o.seq=w.observed_seq LEFT JOIN main.history_events c ON c.seq=w.carried_seq
+        WHERE b.kind!='host_work' OR s.kind!='host_work' OR o.kind NOT IN ('host_work_admitted','tool_result') OR c.kind!='message_revision' OR w.stoppable=1 AND (w.owned=0 OR w.observed_seq IS NOT NULL OR w.carried_seq IS NOT NULL)) FROM main.floret_thread_header`).Scan(&valid); err != nil || !valid {
+			return errors.Join(ErrFileIdentity, err)
+		}
 		if err := verifyTurnOutlineCounts(ctx, tx); err != nil {
 			return err
 		}
@@ -144,6 +151,12 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 			if version >= 10 {
 				rows += `,readable_assistant`
 			}
+			// Rebuilt summaries carry the canonical retry edge. Compare the
+			// remaining fields byte-for-byte. Steering used to point at the
+			// request instead of its resolution. Process envelopes derive
+			// their run and byte estimate from the surviving children.
+			rows = strings.Replace(rows, "last_seq,turn_id,run_id,", "CASE WHEN role='steering' OR node_kind='process' THEN NULL ELSE last_seq END,turn_id,CASE WHEN node_kind!='process' THEN run_id END,", 1)
+			rows = strings.Replace(rows, "summary,reading_text,inline_bytes,page_cost", "CASE WHEN view_kind='turn' THEN json_remove(CAST(summary AS TEXT),'$.retry_source_turn_id') ELSE summary END,reading_text,inline_bytes,CASE WHEN node_kind!='process' AND view_kind!='turn' THEN page_cost END", 1)
 			const openings = `WITH openings AS (SELECT r.turn_id,min(r.first_seq) AS seq FROM previous.read_items r JOIN previous.history_events msg ON msg.seq=r.first_seq JOIN previous.history_events start ON start.entry_no=msg.parent_no WHERE r.generation=(SELECT read_gen FROM previous.floret_thread_header) AND r.view_kind='node' AND r.role='user' AND msg.kind='user_message' AND start.kind='turn_marker' AND start.turn_marker='started' AND start.turn_id=msg.turn_id AND start.run_id=msg.run_id GROUP BY r.turn_id) `
 			const expectedParent = `CASE WHEN final_depth IS NOT NULL OR (view_kind='node' AND role='user' AND first_seq IN (SELECT seq FROM openings)) THEN '' ELSE page_parent END`
 			const visibility = `CASE WHEN node_kind!='process' THEN fold_flags END`
@@ -160,8 +173,12 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 			}
 		}
 		if version >= 8 {
-			for _, table := range []string{"read_text_ranges", "read_tool_calls", "read_tool_targets", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "host_work_inbox", "context_lifecycle_sources", "branch_ancestors"} {
-				if err := compareReadingSets(ctx, tx, table, `SELECT * FROM previous.`+table, `SELECT * FROM main.`+table); err != nil {
+			for _, table := range []string{"read_text_ranges", "read_tool_calls", "read_tool_targets", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "context_lifecycle_sources", "branch_ancestors"} {
+				expected := `SELECT * FROM previous.` + table
+				if table == "turn_control_sources" {
+					expected += ` WHERE turn_id IN (SELECT item_id` + releasedPage + ` AND view_kind='turn')`
+				}
+				if err := compareReadingSets(ctx, tx, table, expected, `SELECT * FROM main.`+table); err != nil {
 					return err
 				}
 			}
@@ -186,8 +203,12 @@ func (candidate *Backend) VerifyReadingProjection(ctx context.Context, ref Refer
 				return err
 			}
 			if version == 7 {
-				for _, table := range []string{"read_text_ranges", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "host_work_inbox", "context_lifecycle_sources", "branch_ancestors"} {
-					if err := compareReadingSets(ctx, tx, table, `SELECT * FROM previous.`+table, `SELECT * FROM main.`+table); err != nil {
+				for _, table := range []string{"read_text_ranges", "turn_control_sources", "queue_sources", "goal_sources", "control_sources", "context_lifecycle_sources", "branch_ancestors"} {
+					expected := `SELECT * FROM previous.` + table
+					if table == "turn_control_sources" {
+						expected += ` WHERE turn_id IN (SELECT item_id` + releasedPage + ` AND view_kind='turn')`
+					}
+					if err := compareReadingSets(ctx, tx, table, expected, `SELECT * FROM main.`+table); err != nil {
 						return err
 					}
 				}

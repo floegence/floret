@@ -219,6 +219,37 @@ func rebuildMemberWindow(ctx context.Context, tx spi.WriteTx, meta ThreadMeta) e
 				state.terminal = entry.ID
 			}
 		}
+		if entry.Type == EntryMessageRevision {
+			if err := loadRevisionWork(ctx, tx, &entry); err != nil {
+				return err
+			}
+			for _, source := range entry.revisionWork {
+				if source.Type != EntryHostWork {
+					continue
+				}
+				work, err := decodeHostWork(source)
+				if err != nil {
+					return err
+				}
+				if work.State == "bound" {
+					continue
+				}
+				row, err := journal.Work(hostWorkEntryID(work.ID, false))
+				if err != nil {
+					return err
+				}
+				if row.Settlement != source.ID {
+					continue
+				}
+				step, err := membership.observeWorkResult(source)
+				if err != nil {
+					return err
+				}
+				if step.Main != nil {
+					last[step.Main.Member.ID] = source.ID
+				}
+			}
+		}
 		step, err := membership.Observe(entry, uint64(entry.PathDepth))
 		if err != nil {
 			return err

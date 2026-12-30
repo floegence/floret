@@ -39,7 +39,11 @@ func (repo *BackendRepo) ValidateMessageRevision(ctx context.Context, threadID s
 		source, err = LatestEditableInput(path)
 		return err
 	}, func(memory *MemoryRepo) error {
-		path, err := memory.Path(ctx, threadID, "")
+		revision, err := DecodeMessageRevision(entry)
+		if err != nil {
+			return err
+		}
+		path, err := memory.Path(ctx, threadID, revision.PreviousLeafID)
 		if err != nil {
 			return err
 		}

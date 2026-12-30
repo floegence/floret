@@ -53,19 +53,10 @@ func prepareMemberMessageRevisionWithContext(ctx context.Context, tx spi.ReadTx,
 	if err := validateMemberRevisionBarriers(ctx, tx, meta, source); err != nil {
 		return Entry{}, err
 	}
-	windowValid, err := journal.WindowValid()
-	if err != nil || !windowValid {
-		return Entry{}, errors.Join(ErrAuthorityCorrupt, err)
-	}
-	activeWork := false
-	if err := visitMemberWork(ctx, tx, meta, member.PendingWork, func(HostWork) (bool, error) {
-		activeWork = true
-		return true, nil
-	}); err != nil {
-		return Entry{}, err
-	}
-	if activeWork {
-		return Entry{}, ErrActiveTurn
+	if contextOverride == nil {
+		if err := checkMemberRevisionWork(ctx, tx, meta); err != nil {
+			return Entry{}, err
+		}
 	}
 	if rejectChildren {
 		if repo == nil {
@@ -331,6 +322,28 @@ func messageRevisionHasActiveChild(ctx context.Context, tx spi.ReadTx, repo *Bac
 	return blocked, err
 }
 
+func checkMemberRevisionWork(ctx context.Context, tx spi.ReadTx, meta ThreadMeta) error {
+	journal := member.From(tx)
+	valid, err := journal.QueryReady(meta.LeafID)
+	if err != nil || !valid {
+		return errors.Join(ErrWorkProjection, ErrAuthorityCorrupt, err)
+	}
+	valid, err = journal.WindowValid()
+	if err != nil || !valid {
+		return errors.Join(ErrAuthorityCorrupt, err)
+	}
+	return visitMemberWork(ctx, tx, meta, member.EditBarrierWork, func(work HostWork) (bool, error) {
+		switch work.State {
+		case "bound":
+			return true, ErrActiveTurn
+		case "unknown":
+			return true, ErrEffectOutcomeUnknown
+		default:
+			return true, ErrAuthorityCorrupt
+		}
+	})
+}
+
 type MessageRevisionReadiness struct {
 	Source        Entry
 	SourceOrdinal uint64
@@ -346,6 +359,9 @@ func (repo *BackendRepo) ReadMessageRevisionReadiness(ctx context.Context, threa
 		if journal == nil {
 			path, err := canonicalCompletePath(ctx, tx, threadID, meta.LeafID)
 			if err != nil {
+				return err
+			}
+			if err := validateRevisionWork(path); err != nil {
 				return err
 			}
 			result.Source, err = LatestEditableInput(path)
@@ -400,6 +416,9 @@ func (repo *BackendRepo) ReadMessageRevisionReadiness(ctx context.Context, threa
 		if err := validateMemberRevisionBarriers(ctx, tx, meta, result.Source); err != nil {
 			return err
 		}
+		if err := checkMemberRevisionWork(ctx, tx, meta); err != nil {
+			return err
+		}
 		startedEvent, err := journal.Entry(result.Source.ParentID)
 		if err != nil {
 			return err
@@ -431,6 +450,9 @@ func (repo *BackendRepo) ReadMessageRevisionReadiness(ctx context.Context, threa
 	}, func(memory *MemoryRepo) error {
 		path, err := memory.Path(ctx, threadID, "")
 		if err != nil {
+			return err
+		}
+		if err := validateRevisionWork(path); err != nil {
 			return err
 		}
 		result.Source, err = LatestEditableInput(path)

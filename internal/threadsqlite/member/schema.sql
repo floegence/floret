@@ -3,7 +3,7 @@ CREATE TABLE floret_thread_header (
   store BLOB NOT NULL CHECK (length(store) = 16),
   file BLOB NOT NULL CHECK (length(file) = 16),
   thread TEXT NOT NULL CHECK (length(thread) > 0),
-  format INTEGER NOT NULL CHECK (format = 11),
+  format INTEGER NOT NULL CHECK (format = 12),
   leaf_seq INTEGER REFERENCES history_events(seq),
   summary_seq INTEGER REFERENCES history_events(seq),
   summary_text TEXT CHECK(summary_text IS NULL OR length(CAST(summary_text AS BLOB)) BETWEEN 1 AND 640),
@@ -20,6 +20,7 @@ CREATE TABLE floret_thread_header (
   reading_context BLOB DEFAULT X'7b7d' CHECK(length(reading_context)<=8192),
   model_preceding_seq INTEGER REFERENCES history_events(seq),
   model_current_seq INTEGER REFERENCES history_events(seq),
+  work_leaf_seq INTEGER REFERENCES history_events(seq),
   read_leaf_seq INTEGER REFERENCES history_events(seq),
   current_turn TEXT,
   current_status TEXT NOT NULL DEFAULT 'idle' CHECK(current_status IN ('idle','running','waiting','completed','failed','interrupted','cancelled')),
@@ -128,13 +129,18 @@ CREATE TABLE control_sources (
 CREATE TABLE host_work_inbox (
   binding_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
   settlement_seq INTEGER REFERENCES history_events(seq) CHECK(settlement_seq > binding_seq),
-  observed INTEGER NOT NULL CHECK(observed IN (0,1) AND (observed=0 OR settlement_seq IS NULL)),
+  observed_seq INTEGER REFERENCES history_events(seq) CHECK(observed_seq > binding_seq),
+  carried_seq INTEGER REFERENCES history_events(seq) CHECK(carried_seq IS NULL OR (carried_seq > settlement_seq AND settlement_seq IS NOT NULL)),
+  blocked INTEGER NOT NULL CHECK(blocked IN (0,1) AND (blocked=1 OR settlement_seq IS NOT NULL)),
   owned INTEGER NOT NULL CHECK(owned IN (0,1)),
-  stoppable INTEGER NOT NULL CHECK(stoppable IN (0,1) AND (stoppable=0 OR (owned=1 AND observed=0)))
+  stoppable INTEGER NOT NULL CHECK(stoppable IN (0,1) AND (stoppable=0 OR (owned=1 AND observed_seq IS NULL AND carried_seq IS NULL)))
 ) STRICT;
 CREATE INDEX host_work_pending ON host_work_inbox(binding_seq) WHERE owned=1 AND settlement_seq IS NULL;
 CREATE INDEX host_work_stoppable ON host_work_inbox(binding_seq) WHERE stoppable=1;
-CREATE INDEX host_work_ready ON host_work_inbox(binding_seq) WHERE settlement_seq IS NOT NULL;
+CREATE INDEX host_work_ready ON host_work_inbox(binding_seq) WHERE settlement_seq IS NOT NULL AND observed_seq IS NULL;
+CREATE INDEX host_work_barriers ON host_work_inbox(binding_seq) WHERE blocked=1;
+CREATE INDEX host_work_observation ON host_work_inbox(observed_seq) WHERE observed_seq IS NOT NULL;
+CREATE INDEX host_work_settled ON host_work_inbox(settlement_seq) WHERE settlement_seq IS NOT NULL;
 CREATE TABLE context_lifecycle_sources (
   source_seq INTEGER PRIMARY KEY REFERENCES history_events(seq),
   kind TEXT NOT NULL CHECK(kind IN ('compaction','terminal','observation')),
