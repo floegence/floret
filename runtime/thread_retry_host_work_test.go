@@ -215,21 +215,40 @@ func TestEditDoesNotAdmitReplacedHostWork(t *testing.T) {
 			if err != nil || same.TurnID != ack.TurnID {
 				t.Fatalf("lost receipt: %v %v", same, err)
 			}
+			latest, err := editor.LatestEditableMessage(ctx, created.ThreadID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			again, err := editor.EditLastUserMessage(ctx, EditLastUserMessageInput{ThreadID: created.ThreadID, ItemID: latest.ItemID, ExpectedInput: latest.Input, Input: latest.Input, RequestKey: "second-edit"})
+			if err != nil || again.TurnID == ack.TurnID {
+				t.Fatal(again, err)
+			}
+			waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool {
+				return v.TurnID == again.TurnID && v.Activity == ThreadActivityIdle && v.LastOutcome != nil
+			})
+			if _, p, e := read.ReadSettledHostWorkOutput(ctx, proof); e != nil || p.SHA256 != page.SHA256 || p.LastSeq != page.LastSeq {
+				t.Fatal(p, e)
+			}
+			if works, e := service.(ThreadHostWorkService).ListHostWork(ctx, created.ThreadID); e != nil || len(works) != 0 {
+				t.Fatal(works, e)
+			}
 			requests := gateway.Requests()
-			if len(requests) != 3 || executions.Load() != 1 {
+			if len(requests) != 4 || executions.Load() != 1 {
 				t.Fatalf("requests=%d effects=%d", len(requests), executions.Load())
 			}
-			matched := 0
-			for _, m := range requests[2].Messages {
-				if strings.Contains(m.Text, output) || strings.Contains(m.Text, "PROCESS_STARTED") || strings.Contains(m.Text, "original answer") {
-					t.Fatal("old path leaked")
+			for _, req := range requests[2:] {
+				matched := 0
+				for _, m := range req.Messages {
+					if strings.Contains(m.Text, output) || strings.Contains(m.Text, "part1") || strings.Contains(m.Text, "PROCESS_STARTED") || strings.Contains(m.Text, "original answer") {
+						t.Fatal("old path leaked")
+					}
+					if strings.Contains(m.Text, input.Text) {
+						matched++
+					}
 				}
-				if strings.Contains(m.Text, input.Text) {
-					matched++
+				if matched != 1 {
+					t.Fatalf("input count %d", matched)
 				}
-			}
-			if matched != 1 {
-				t.Fatalf("input count %d", matched)
 			}
 		})
 	}
