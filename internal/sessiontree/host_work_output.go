@@ -146,17 +146,80 @@ func (r *BackendRepo) ReadHostWorkOutputPage(ctx context.Context, req HostWorkOu
 	return page, err
 }
 func (r *BackendRepo) ReadHostWorkOutputChunks(ctx context.Context, req HostWorkOutputRequest, after int64) (HostWorkOutputChunks, error) {
+	return r.readWorkChunks(ctx, req, after, nil)
+}
+
+type WorkOrigin struct {
+	TurnID, RunID, ToolCallID, EffectAttemptID string
+}
+
+type SettledWorkOutputReader interface {
+	ReadSettledWorkOutput(context.Context, HostWorkOutputRequest, int64, WorkOrigin) (HostWork, HostWorkOutputChunks, error)
+}
+
+func (r *BackendRepo) ReadSettledWorkOutput(ctx context.Context, req HostWorkOutputRequest, after int64, origin WorkOrigin) (HostWork, HostWorkOutputChunks, error) {
+	var work HostWork
+	page, err := r.readWorkChunks(ctx, req, after, func(tx spi.ReadTx, meta ThreadMeta) error {
+		// Prove dispatch -> binding -> settlement on the original path. These
+		// local ancestry checks never move a leaf or consult active work controls.
+		entry, err := readCanonicalEntryMetadata(tx, meta.ID, hostWorkEntryID(req.WorkID, true))
+		if err != nil {
+			return err
+		}
+		final, err := decodeHostWork(entry)
+		if err != nil {
+			return err
+		}
+		inv := final.Invocation
+		if final.Inherited || final.ID != req.WorkID || final.State == "bound" || inv.TurnID != origin.TurnID || inv.RunID != origin.RunID || inv.ToolCallID != origin.ToolCallID || effectAttemptID(inv) != origin.EffectAttemptID {
+			return ErrInvalidThreadAuthority
+		}
+		meta.LeafID = entry.ID
+		bound, err := activeLocatedEntry(ctx, tx, meta, hostWorkEntryID(req.WorkID, false))
+		if err != nil {
+			return err
+		}
+		binding, err := decodeHostWork(bound)
+		if err != nil || binding.Inherited || binding.State != "bound" || binding.ID != final.ID || binding.ExecutorID != final.ExecutorID || binding.Invocation != inv || binding.OutputStream != final.OutputStream || final.OutputStream != HostWorkOutputSourceID(meta.ID, req.WorkID) {
+			return ErrAuthorityCorrupt
+		}
+		meta.LeafID = bound.ID
+		dispatch, err := activeLocatedEntry(ctx, tx, meta, effectAttemptEntryID(origin.EffectAttemptID, EffectAttemptDispatching))
+		if err != nil {
+			return err
+		}
+		attempt, err := decodeEffectAttempt(dispatch)
+		if err != nil || attempt.Invocation != inv || attempt.State != EffectAttemptDispatching || attempt.EffectAttemptID != origin.EffectAttemptID {
+			return ErrAuthorityCorrupt
+		}
+		work = final
+		return nil
+	})
+	if err != nil {
+		return HostWork{}, HostWorkOutputChunks{}, err
+	}
+	return work, page, nil
+}
+
+func (r *BackendRepo) readWorkChunks(ctx context.Context, req HostWorkOutputRequest, after int64, prove func(spi.ReadTx, ThreadMeta) error) (HostWorkOutputChunks, error) {
 	var page HostWorkOutputChunks
 	if after < 0 || req.MaxBytes < 4 || req.MaxBytes > 256<<10 {
 		return page, spi.ErrInvalidArgument
 	}
 	err := r.canonicalThreadView(ctx, req.ThreadID, func(tx spi.ReadTx, meta ThreadMeta) error {
-		if _, err := activeEntryLocator(ctx, tx, meta, hostWorkEntryID(req.WorkID, false)); err != nil {
+		if prove != nil {
+			if err := prove(tx, meta); err != nil {
+				return err
+			}
+		} else if _, err := activeEntryLocator(ctx, tx, meta, hostWorkEntryID(req.WorkID, false)); err != nil {
 			return err
 		}
 		source, err := hostWorkOutputSource(tx, meta.ID, req.WorkID)
 		if err != nil {
 			return err
+		}
+		if prove != nil && !source.Sealed {
+			return ErrAuthorityCorrupt
 		}
 		page.Source = source
 		if after > source.Chunks {

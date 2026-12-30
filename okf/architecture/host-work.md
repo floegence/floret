@@ -41,6 +41,17 @@ remediation. `ThreadReadingTurn.RetrySourceTurnID` names an explicit retry edge.
 See [branch cases](../../internal/sessiontree/message_revision_work_test.go) and
 [provider requests](../../runtime/thread_retry_host_work_test.go).
 
+# Historical output
+
+After independently authorizing the original thread and work, a host may use
+`ThreadSettledHostWorkReader.ReadSettledHostWorkOutput`. Each bounded page
+checks the original dispatching effect, binding, executor, settlement ancestry
+and sealed stream in one read. Inherited work is excluded. An empty prefix and
+an unavailable read differ. A sealed stream can be incomplete and an unknown
+outcome remains unknown. This explicit read never reconciles work, moves the
+leaf, admits a notice or restores Stop. Current-path reads remain unchanged.
+See [edit and restart coverage](../../runtime/thread_retry_host_work_test.go).
+
 # Execution and delivery
 
 Single-work mutations resolve the stable binding/final entry IDs and check active branch membership without reading unrelated history. An explicit authorized failure read joins completed host facts to unknown attempts by complete invocation identity. The evidence does not alter the failure, authorize replay or synthesize a model result.

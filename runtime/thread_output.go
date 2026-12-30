@@ -164,14 +164,58 @@ func (s *threadRuntimeService) ReadHostWorkOutputChunks(ctx context.Context, in 
 	if err != nil {
 		return out, runtimeHostError(err)
 	}
+	return workChunkPage(in.AfterSeq, page), nil
+}
+
+// ThreadSettledHostWorkReader is an optional, host-only history capability.
+// Authorize the original thread and work independently before every read.
+// An edit can hide a settled invocation from current history. This method
+// reads its sealed stream without admitting notices or restoring controls.
+type ThreadSettledHostWorkReader interface {
+	ReadSettledHostWorkOutput(context.Context, SettledHostWorkOutputInput) (HostWork, HostWorkOutputChunkPage, error)
+}
+
+// SettledHostWorkOutputInput identifies the original dispatch, not a later
+// host process. Paging limits match ReadHostWorkOutputChunks.
+type SettledHostWorkOutputInput struct {
+	HostWorkOutputChunksInput
+	TurnID                      identity.TurnID
+	RunID                       identity.RunID
+	ToolCallID, EffectAttemptID string
+}
+
+func (s *threadRuntimeService) ReadSettledHostWorkOutput(ctx context.Context, in SettledHostWorkOutputInput) (HostWork, HostWorkOutputChunkPage, error) {
+	// ensureThread also reconciles unfinished work. A history read must not.
+	if err := s.host.available(); err != nil {
+		return HostWork{}, HostWorkOutputChunkPage{}, err
+	}
+	if _, err := identity.ParseThreadID(in.ThreadID.String()); err != nil {
+		return HostWork{}, HostWorkOutputChunkPage{}, err
+	}
+	repo, ok := s.host.store.repo.(sessiontree.SettledWorkOutputReader)
+	if !ok {
+		return HostWork{}, HostWorkOutputChunkPage{}, ErrUnsupportedStoreCapability
+	}
+	if in.MaxBytes == 0 {
+		in.MaxBytes = 8000
+	}
+	w, page, err := repo.ReadSettledWorkOutput(ctx, sessiontree.HostWorkOutputRequest{ThreadID: in.ThreadID.String(), WorkID: in.WorkID, MaxBytes: in.MaxBytes}, in.AfterSeq, sessiontree.WorkOrigin{TurnID: in.TurnID.String(), RunID: in.RunID.String(), ToolCallID: in.ToolCallID, EffectAttemptID: in.EffectAttemptID})
+	if err != nil {
+		return HostWork{}, HostWorkOutputChunkPage{}, runtimeHostError(err)
+	}
+	return publicHostWork(w), workChunkPage(in.AfterSeq, page), nil
+}
+
+func workChunkPage(after int64, page sessiontree.HostWorkOutputChunks) HostWorkOutputChunkPage {
+	var out HostWorkOutputChunkPage
 	out.ToolOutputRetention = outputRetention(page.Source)
-	out.LastSeq, out.LatestSeq, out.HasMore = in.AfterSeq, page.Source.Chunks, page.HasMore
+	out.LastSeq, out.LatestSeq, out.HasMore = after, page.Source.Chunks, page.HasMore
 	out.Chunks = make([]HostWorkOutputChunk, 0, len(page.Chunks))
 	for _, chunk := range page.Chunks {
 		out.Chunks = append(out.Chunks, HostWorkOutputChunk{Seq: chunk.Seq, Offset: chunk.Offset, Text: chunk.Text})
 		out.LastSeq = chunk.Seq
 	}
-	return out, nil
+	return out
 }
 func (s *threadRuntimeService) SearchToolOutput(ctx context.Context, in ToolOutputSearchInput) (ToolOutputSearchResult, error) {
 	out := ToolOutputSearchResult{Ref: in.Ref, NextOffset: in.Offset, Matches: []ToolOutputMatch{}}

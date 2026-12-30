@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.180.0
+
+- Add the optional ThreadSettledHostWorkReader for hosts with permission to
+  inspect sealed output by exact original invocation after message edits.
+
 ## v7.179.0
 
 - Keep host-work results, observations and stop authority consistent when

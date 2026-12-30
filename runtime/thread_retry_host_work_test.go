@@ -24,7 +24,7 @@ func TestRetryAdmitsCompletedHostWorkWithoutReplayingEffect(t *testing.T) {
 				florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "observed completion"}, {Type: provider.EventDone, Reason: "stop"}}},
 				florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "retained completion"}, {Type: provider.EventDone, Reason: "stop"}}})
 			var service ThreadService
-			open, executions := workTestHost(t, gateway, &service, storage.SQLite)
+			open, executions := workTestHost(t, gateway, &service, storage.SQLite, nil)
 			host := open()
 			t.Cleanup(func() { _ = host.Shutdown(context.Background()) })
 			created, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
@@ -104,7 +104,8 @@ func TestEditDoesNotAdmitReplacedHostWork(t *testing.T) {
 				florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "observed completion"}, {Type: provider.EventDone, Reason: "stop"}}},
 				florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "retained completion"}, {Type: provider.EventDone, Reason: "stop"}}})
 			var service ThreadService
-			open, executions := workTestHost(t, gateway, &service, storage.ThreadSQLite)
+			var originalBinding BindHostWorkInput
+			open, executions := workTestHost(t, gateway, &service, storage.ThreadSQLite, &originalBinding)
 			host := open()
 			t.Cleanup(func() { _ = host.Shutdown(context.Background()) })
 			created, err := service.Create(t.Context(), CreateThreadInput{RequestKey: "create"})
@@ -124,13 +125,20 @@ func TestEditDoesNotAdmitReplacedHostWork(t *testing.T) {
 			if original.Failure != nil {
 				t.Fatal(original.Failure)
 			}
+			if !restart {
+				for i, text := range []string{"part1", "part2"} {
+					if _, err := service.(ThreadOutputService).AppendHostWorkOutput(ctx, AppendHostWorkOutputInput{ThreadID: created.ThreadID, WorkID: originalBinding.WorkID, Text: text, Offset: int64(i * 5)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
 			if restart {
 				if err := host.SuspendExecution(ctx); err != nil {
 					t.Fatal(err)
 				}
 			}
 			output := "COMPLETION_7319"
-			if err := service.(ThreadHostWorkService).CompleteHostWork(ctx, CompleteHostWorkInput{ThreadID: created.ThreadID, WorkID: "process-once", Notice: output, Notify: restart, Output: &output}); err != nil {
+			if err := service.(ThreadHostWorkService).CompleteHostWork(ctx, CompleteHostWorkInput{ThreadID: created.ThreadID, WorkID: "process-once", Notice: output, Notify: restart, OutputReason: "interrupted"}); err != nil {
 				t.Fatal(err)
 			}
 			if restart {
@@ -159,6 +167,50 @@ func TestEditDoesNotAdmitReplacedHostWork(t *testing.T) {
 			if settled.Failure != nil {
 				t.Fatal(settled.Failure)
 			}
+			query := HostWorkOutputChunksInput{ThreadID: created.ThreadID, WorkID: originalBinding.WorkID, MaxBytes: 5}
+			if _, err := service.(ThreadOutputService).ReadHostWorkOutputChunks(ctx, query); err == nil {
+				t.Fatal("discarded binding became current")
+			}
+			read := service.(ThreadSettledHostWorkReader)
+			proof := SettledHostWorkOutputInput{HostWorkOutputChunksInput: query, TurnID: originalBinding.TurnID, RunID: originalBinding.RunID, ToolCallID: originalBinding.ToolCallID, EffectAttemptID: originalBinding.EffectAttemptID}
+			work, page, err := read.ReadSettledHostWorkOutput(ctx, proof)
+			if err != nil || work.State != "completed" || !page.Sealed || page.Complete || page.Reason != "interrupted" {
+				t.Fatalf("settled: %+v %+v %v", work, page, err)
+			}
+			if restart {
+				if page.LatestSeq != 0 || page.HasMore || len(page.Chunks) != 0 {
+					t.Fatal(page)
+				}
+			} else {
+				if !page.HasMore || len(page.Chunks) != 1 || page.Chunks[0].Text != "part1" {
+					t.Fatal(page)
+				}
+				proof.AfterSeq = page.LastSeq
+				_, page, err = read.ReadSettledHostWorkOutput(ctx, proof)
+				if err != nil || page.HasMore || len(page.Chunks) != 1 || page.Chunks[0].Text != "part2" {
+					t.Fatal(page, err)
+				}
+			}
+			for i := range 6 {
+				wrong := proof
+				switch i {
+				case 0:
+					wrong.ToolCallID += "wrong"
+				case 1:
+					wrong.EffectAttemptID += "wrong"
+				case 2:
+					wrong.RunID += "wrong"
+				case 3:
+					wrong.TurnID += "wrong"
+				case 4:
+					wrong.ThreadID += "wrong"
+				case 5:
+					wrong.WorkID += "wrong"
+				}
+				if _, p, e := read.ReadSettledHostWorkOutput(ctx, wrong); e == nil || p.Sealed {
+					t.Fatalf("bad origin %d: %+v %v", i, p, e)
+				}
+			}
 			same, err := editor.EditLastUserMessage(ctx, request)
 			if err != nil || same.TurnID != ack.TurnID {
 				t.Fatalf("lost receipt: %v %v", same, err)
@@ -183,13 +235,17 @@ func TestEditDoesNotAdmitReplacedHostWork(t *testing.T) {
 	}
 }
 
-func workTestHost(t *testing.T, gateway *florettest.ScriptedGateway, service *ThreadService, backend func(string) storage.Source) (func() *Host, *atomic.Int32) {
+func workTestHost(t *testing.T, gateway *florettest.ScriptedGateway, service *ThreadService, backend func(string) storage.Source, stream *BindHostWorkInput) (func() *Host, *atomic.Int32) {
 	t.Helper()
 	var binding BindHostWorkInput
 	executions := new(atomic.Int32)
 	tool := tools.Define[map[string]any](tools.Definition{Name: "shell", InputSchema: tools.StrictObject(nil, nil), Effects: []tools.Effect{tools.EffectWrite}, Permission: tools.PermissionSpec{Mode: tools.PermissionAllow}}, nil, nil, func(ctx context.Context, _ tools.Invocation[map[string]any]) (tools.Result, error) {
 		executions.Add(1)
 		binding.WorkID = "process-once"
+		if stream != nil {
+			binding.StreamOutput = true
+			*stream = binding
+		}
 		if err := (*service).(ThreadHostWorkService).BindHostWork(ctx, binding); err != nil {
 			return tools.Result{}, err
 		}

@@ -90,6 +90,18 @@ func TestHostWorkStreamForkPinsPrefixAndReleasesReferences(t *testing.T) {
 		t.Fatalf("last contiguous chunk: %+v %v", last, err)
 	}
 	req.MaxBytes = 8000
+	if _, err := repo.Fork(t.Context(), ForkOptions{SourceThreadID: "thread", NewThreadID: "inherited", Now: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	copied := work.Invocation
+	copied.ThreadID = "inherited"
+	origin := WorkOrigin{TurnID: copied.TurnID, RunID: copied.RunID, ToolCallID: copied.ToolCallID, EffectAttemptID: effectAttemptID(copied)}
+	if _, _, err := repo.ReadSettledWorkOutput(t.Context(), HostWorkOutputRequest{ThreadID: "inherited", WorkID: work.ID, MaxBytes: 8000}, 0, origin); !errors.Is(err, ErrInvalidThreadAuthority) {
+		t.Fatal("accepted inherited binding", err)
+	}
+	if _, err := repo.DeleteRootTree(t.Context(), "inherited"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := repo.DeleteRootTree(t.Context(), "thread"); err != nil {
 		t.Fatal(err)
 	}
@@ -152,10 +164,24 @@ func TestHostWorkStreamAppendRollbackAndCorruptPage(t *testing.T) {
 	if _, err := repo.AppendHostWorkOutput(t.Context(), in); err != nil {
 		t.Fatal(err)
 	}
+	origin := WorkOrigin{TurnID: work.Invocation.TurnID, RunID: work.Invocation.RunID, ToolCallID: work.Invocation.ToolCallID, EffectAttemptID: attempt.EffectAttemptID}
+	req := HostWorkOutputRequest{ThreadID: "thread", WorkID: work.ID, MaxBytes: 8000}
+	if _, _, err := repo.ReadSettledWorkOutput(t.Context(), req, 0, origin); err == nil {
+		t.Fatal("read unsettled work")
+	}
+	if _, err := repo.SettleHostWork(t.Context(), HostWorkSettlement{ID: work.ID, ThreadID: "thread", ExecutorID: work.ExecutorID, State: "unknown", OutputUnavailable: true, Notice: "unknown"}); err != nil {
+		t.Fatal(err)
+	}
+	if w, p, err := repo.ReadSettledWorkOutput(t.Context(), req, 0, origin); err != nil || w.State != "unknown" || !p.Source.Sealed || p.Source.Reason != "interrupted" {
+		t.Fatal(w, p, err)
+	}
 	if err := backend.Update(t.Context(), func(tx spi.WriteTx) error {
 		return putOutputRecord(tx, outputChunkKey(work.OutputStream, 1), OutputSourceChunk{Seq: 1, Text: "corrupted", SHA256: strings.Repeat("0", 64)})
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if _, p, err := repo.ReadSettledWorkOutput(t.Context(), req, 0, origin); !errors.Is(err, ErrAuthorityCorrupt) || len(p.Chunks) != 0 {
+		t.Fatal("returned damaged evidence", p, err)
 	}
 	if _, err := repo.ReadHostWorkOutputPage(t.Context(), HostWorkOutputRequest{ThreadID: "thread", WorkID: work.ID, MaxBytes: 8000}); !errors.Is(err, ErrAuthorityCorrupt) {
 		t.Fatal("corruption presented as EOF", err)

@@ -823,6 +823,12 @@ with no eviction or TTL for referenced text. Fork pins its readable watermark.
 See [tool output retention](okf/architecture/tool-output-retention.md) for budgets,
 failure behavior, compatibility and the 50 MiB qualification command.
 
+Hosts with independent permission to inspect an original dispatch can use
+`runtime.ThreadSettledHostWorkReader` for sealed stream pages across message
+edits. Supply the exact thread, turn, run, tool call, effect attempt and work ID.
+Check the work state and capture completeness separately. This read does not
+restore work membership, admit a notice or authorize replay.
+
 Ask User `runtime.InputPresentation` exposes optional `ReasonCode`,
 `RequiredFromUser`, and `EvidenceRefs` from the validated control signal in current,
 summary, and historical views. Evidence associates facts; it grants no access or

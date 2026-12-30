@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-30: Specify [settled work history](architecture/host-work.md#historical-output) across edits.
+
 - 2026-12-28: Document [public positions across attempts](architecture/host-work.md) after restart.
 
 - 2026-12-28: Clarify [bounded settlement and pending answers](architecture/host-work.md).
