@@ -1570,6 +1570,15 @@ func (r *MemoryRepo) MoveLeaf(ctx context.Context, threadID, entryID string) err
 	if err != nil {
 		return err
 	}
+	if len(works) != 0 && meta.LeafID != entryID {
+		previous, err := r.canonicalPathLocked(ctx, threadID, meta.LeafID)
+		if err != nil {
+			return err
+		}
+		if err := validateWritableWorkMove(previous, works, func(cancel Entry) (bool, error) { return containsEntry(path, cancel.ID), nil }); err != nil {
+			return err
+		}
+	}
 	for _, w := range pendingHostWorks(works) {
 		if _, ok := r.entryOrdinals[threadID][hostWorkEntryID(w.ID, true)]; ok {
 			return ErrRequestConflict

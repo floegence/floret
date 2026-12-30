@@ -142,3 +142,40 @@ func (p *workProjection) apply(e Entry) error {
 	}
 	return nil
 }
+
+// Selecting history cannot grant a new control right. Compare bindings, not
+// executions: two works from the same run can be observed independently.
+func validateWritableWorkMove(previous []Entry, target []HostWork, retained func(Entry) (bool, error)) error {
+	before, _, err := hostWorksFromPath(previous)
+	if err != nil {
+		return err
+	}
+	controls := make(map[string]HostWorkExecution)
+	for _, w := range before {
+		controls[w.ID] = stopWorkExecution(w)
+	}
+	turns := make(map[string]bool)
+	for _, w := range target {
+		source := stopWorkExecution(w)
+		if source.TurnID == "" {
+			continue
+		}
+		if controls[w.ID] != source {
+			return ErrRequestConflict
+		}
+		turns[source.TurnID] = true
+	}
+	for _, e := range previous {
+		if e.Type != EntryCancelRequested || !turns[e.TurnID] {
+			continue
+		}
+		ok, err := retained(e)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrRequestConflict
+		}
+	}
+	return nil
+}

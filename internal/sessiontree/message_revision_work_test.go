@@ -15,10 +15,11 @@ import (
 )
 
 func TestMessageRevisionWorkProjection(t *testing.T) {
-	for _, mode := range []string{"drop-binding", "prior-consumed", "prior-settled-late", "prior-observed-in-suffix", "prior-observed-in-prefix", "recheck-revision", "earlier-pending", "prior-unknown-admitted", "reject-skipped-projection", "prior-observed-before-settlement"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, scenario := range []string{"drop-binding/rollback", "prior-consumed/rollback", "prior-settled-late/rollback", "prior-consumed/rebuild-first", "prior-settled-late/rebuild-first", "prior-consumed/move", "prior-stopped/move", "prior-observed-in-suffix/move", "drop-binding", "prior-consumed", "prior-settled-late", "prior-observed-in-suffix", "prior-observed-in-prefix", "recheck-revision", "earlier-pending", "prior-unknown-admitted", "reject-skipped-projection", "prior-observed-before-settlement"} {
+		t.Run(scenario, func(t *testing.T) {
+			mode, operation, _ := strings.Cut(scenario, "/")
 			ctx := t.Context()
-			repo, _ := newTestMemberRepo(t)
+			repo, catalog := newTestMemberRepo(t)
 			const th = "thread"
 			check := func(err error) {
 				t.Helper()
@@ -77,6 +78,11 @@ func TestMessageRevisionWorkProjection(t *testing.T) {
 			if mode != "prior-settled-late" && mode != "prior-observed-in-prefix" && mode != "earlier-pending" {
 				settle()
 			}
+			settledLeaf, e := repo.Thread(ctx, th)
+			check(e)
+			if mode == "prior-stopped" {
+				check(repo.StopHostWork(ctx, th, HostWorkStop{TurnID: "turn", Runs: []string{"run"}, SnapshotKey: "stop"}))
+			}
 			var old Entry
 			if mode != "drop-binding" && mode != "reject-skipped-projection" {
 				source = send("second", "second-run", Entry{})
@@ -102,6 +108,24 @@ func TestMessageRevisionWorkProjection(t *testing.T) {
 			}
 			if mode == "prior-settled-late" {
 				settle()
+			}
+			if operation == "move" {
+				before, e := repo.Thread(ctx, th)
+				check(e)
+				_, e = repo.Path(ctx, th, settledLeaf.LeafID)
+				check(e)
+				check(repo.MoveLeaf(ctx, th, before.LeafID))
+				moved := repo.MoveLeaf(ctx, th, settledLeaf.LeafID)
+				after, e := repo.Thread(ctx, th)
+				check(e)
+				key, wake, e := repo.HostWorkContinuationKey(ctx, th)
+				check(e)
+				stops, e := repo.HostWorkStopSources(ctx, th)
+				check(e)
+				if !errors.Is(moved, ErrRequestConflict) || before.LeafID != after.LeafID || key != "" || wake || len(stops) != 0 {
+					t.Fatalf("consumed work restored by writable move: move=%v wake=%v key=%q stops=%v", moved, wake, key, stops)
+				}
+				return
 			}
 			if mode == "reject-skipped-projection" {
 				before, e := repo.Thread(ctx, th)
@@ -136,7 +160,33 @@ func TestMessageRevisionWorkProjection(t *testing.T) {
 				}
 				return
 			}
+			if operation == "rollback" {
+				before, e := repo.Thread(ctx, th)
+				check(e)
+				injected := errors.New("reject staged revision before commit")
+				req := AcceptTurnRequest{ThreadID: th, TurnID: "edit", RunID: "edit-run", LogicalRequestID: "edit", RequestFingerprint: "edit", InputRequestFingerprint: "edit-in", Input: session.Message{Role: session.User, Content: "edit"}, EditSourceEntryID: source.ID, EditExpectedInput: source.Message}
+				e = repo.canonicalJournalUpdateConfigured(ctx, th, func(m *canonicalJournalMutation) error { return m.acceptTurn(req, &AcceptTurnResult{}) }, nil, func(spi.WriteTx) error { return injected }, true)
+				if !errors.Is(e, injected) {
+					t.Fatalf("expected late failure, got %v", e)
+				}
+				check(repo.backend.(interface{ Close() error }).Close())
+				repo, _ = openDiskMemberRepo(t, catalog, false)
+				after, e := repo.Thread(ctx, th)
+				check(e)
+				_, found, e := repo.FindTurnRequest(ctx, th, "edit")
+				check(e)
+				works, e := repo.HostWorks(ctx, th)
+				check(e)
+				if before.LeafID != after.LeafID || found || len(works) != 1 || works[0].State != "completed" {
+					t.Fatal("partial revision survived reopen")
+				}
+			}
 			edited := send("edit", "edit-run", source)
+			if operation == "rebuild-first" {
+				meta, e := repo.Thread(ctx, th)
+				check(e)
+				check(repo.updateThreadRecords(ctx, th, func(tx spi.WriteTx) error { _, err := rebuildCanonicalQuery(ctx, tx, meta); return err }))
+			}
 			if mode == "recheck-revision" {
 				rev, e := repo.Entry(ctx, th, "message-edit:edit")
 				check(e)

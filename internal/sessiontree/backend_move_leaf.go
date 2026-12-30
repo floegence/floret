@@ -26,6 +26,7 @@ func (repo *BackendRepo) MoveLeaf(ctx context.Context, threadID, entryID string)
 				return ErrAuthorityCorrupt
 			}
 		}
+		original := mutation.meta
 		mutation.meta.LeafID, mutation.meta.UpdatedAt = entryID, time.Now()
 		path, err := canonicalHostWorkEntries(ctx, mutation.tx, mutation.meta)
 		if err != nil {
@@ -34,6 +35,23 @@ func (repo *BackendRepo) MoveLeaf(ctx context.Context, threadID, entryID string)
 		works, _, err := hostWorksFromPath(path)
 		if err != nil {
 			return err
+		}
+		if len(works) != 0 && original.LeafID != entryID {
+			previous, err := canonicalHostWorkPath(ctx, mutation.tx, original)
+			if err != nil {
+				return err
+			}
+			err = validateWritableWorkMove(previous, works, func(cancel Entry) (bool, error) {
+				tip, err := readEntryLocator(mutation.tx, threadID, entryID)
+				if err != nil || cancel.PathDepth > tip.Depth {
+					return false, err
+				}
+				ancestor, err := entryAncestor(ctx, mutation.tx, threadID, tip, cancel.PathDepth)
+				return ancestor.ID == cancel.ID, err
+			})
+			if err != nil {
+				return err
+			}
 		}
 		for _, w := range pendingHostWorks(works) {
 			if _, err := readEntryLocator(mutation.tx, threadID, hostWorkEntryID(w.ID, true)); err == nil {

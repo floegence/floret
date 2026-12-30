@@ -25,7 +25,9 @@ reexecution; editing never undoes external effects or cancels independent work.
 [Host work](host-work.md) uses the same branch boundary. A revision cannot
 publish a reading window while the work ledger still points at the old leaf.
 Read-only historical projections keep their own time boundary. Moving the
-writable leaf to a prefix that would revive a settled binding is rejected.
+writable leaf cannot reinstate a settled binding or add stop or wake rights.
+Check each work ID against the outgoing path and retain relevant cancellation
+facts even when several bindings share one execution.
 
 The member-backed edit path keeps the same storage owner while bounding its
 work to the selected source, control barriers after that source, compacted
