@@ -27,7 +27,10 @@ publish a reading window while the work ledger still points at the old leaf.
 Read-only historical projections keep their own time boundary. Moving the
 writable leaf cannot reinstate a settled binding or add stop or wake rights.
 Check each work ID against the outgoing path and retain relevant cancellation
-facts even when several bindings share one execution.
+facts even when several bindings share one execution. If a later input is
+edited past a stop for an earlier execution, its revision anchors the stop on
+the new path. Stop and wake readers use the same proof. Reading a historical
+leaf before the stop still shows the original eligibility.
 
 The member-backed edit path keeps the same storage owner while bounding its
 work to the selected source, control barriers after that source, compacted

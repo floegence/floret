@@ -143,6 +143,37 @@ func (p *workProjection) apply(e Entry) error {
 	return nil
 }
 
+// A thread-wide stop also covers non-notifying work. Targeted stops and
+// automatic continuation share the narrower execution eligibility rule.
+func workControlExecution(work HostWork, continuationsOnly bool) HostWorkExecution {
+	if work.Inherited || work.carriedAt != "" || work.observedAt != "" {
+		return HostWorkExecution{}
+	}
+	if continuationsOnly && work.State != "bound" && !(work.State == "completed" && work.Notify) {
+		return HostWorkExecution{}
+	}
+	return HostWorkExecution{work.Invocation.TurnID, work.Invocation.RunID}
+}
+
+// A stop belongs to its execution even when it was recorded after a later
+// input. Keep the on-path proof for writable moves. A turn locator can also
+// supply the original stop, which must not displace its revision anchor.
+func workCancellationProofs(path []Entry) map[string]*Entry {
+	proofs := make(map[string]*Entry)
+	for i := range path {
+		e := &path[i]
+		if e.Type == EntryCancelRequested && proofs[e.TurnID] == nil {
+			proofs[e.TurnID] = e
+		}
+		for _, source := range e.revisionWork {
+			if source.Type == EntryCancelRequested {
+				proofs[source.TurnID] = e
+			}
+		}
+	}
+	return proofs
+}
+
 // Selecting history cannot grant a new control right. Compare bindings, not
 // executions: two works from the same run can be observed independently.
 func validateWritableWorkMove(previous []Entry, target []HostWork, retained func(Entry) (bool, error)) error {
@@ -165,11 +196,11 @@ func validateWritableWorkMove(previous []Entry, target []HostWork, retained func
 		}
 		turns[source.TurnID] = true
 	}
-	for _, e := range previous {
-		if e.Type != EntryCancelRequested || !turns[e.TurnID] {
+	for turn, e := range workCancellationProofs(previous) {
+		if !turns[turn] {
 			continue
 		}
-		ok, err := retained(e)
+		ok, err := retained(*e)
 		if err != nil {
 			return err
 		}

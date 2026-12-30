@@ -9,6 +9,10 @@ import (
 	"github.com/floegence/floret/v7/storage/spi"
 )
 
+func revisionWorkSource(e Entry) bool {
+	return e.Type == EntryCancelRequested || sparseSourceCategory(e) == "host_work"
+}
+
 // A revision replaces the last ordinary input. Consequently all older
 // revision boundaries are in its prefix. Only work in this one cut can
 // change. An inherited revision cannot traverse the source thread.
@@ -46,7 +50,7 @@ func loadRevisionWork(ctx context.Context, tx spi.ReadTx, entry *Entry) error {
 		if e.Type == EntryUserMessage || e.Type == EntryMessageRevision {
 			return ErrAuthorityCorrupt
 		}
-		if sparseSourceCategory(e) != "host_work" {
+		if !revisionWorkSource(e) {
 			return nil
 		}
 		if e.Type == EntryHostWork || e.Type == EntryHostWorkAdmitted {
@@ -118,7 +122,7 @@ func (r *MemoryRepo) loadRevisionWorkLocked(thread string, e *Entry, ordinal int
 		if source.Type == EntryUserMessage || source.Type == EntryMessageRevision {
 			return ErrAuthorityCorrupt
 		}
-		if sparseSourceCategory(source) == "host_work" {
+		if revisionWorkSource(source) {
 			if complete {
 				source, err = r.completeEntryLocked(source)
 				if err != nil {

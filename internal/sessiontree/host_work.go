@@ -81,26 +81,18 @@ type HostWorkStop struct {
 }
 
 func hostWorkSources(path []Entry, continuationsOnly bool) ([]HostWorkExecution, error) {
-	works, admitted, err := hostWorksFromPath(path)
+	works, _, err := hostWorksFromPath(path)
 	if err != nil {
 		return nil, err
 	}
-	stopped := map[string]bool{}
-	for _, entry := range path {
-		if entry.Type == EntryCancelRequested {
-			stopped[entry.TurnID] = true
-		}
-	}
+	stopped := workCancellationProofs(path)
 	var sources []HostWorkExecution
 	seen := map[HostWorkExecution]bool{}
 	for _, w := range works {
-		if continuationsOnly && w.State != "bound" && !(w.State == "completed" && w.Notify) {
+		source := workControlExecution(w, continuationsOnly)
+		if source.TurnID == "" || stopped[source.TurnID] != nil {
 			continue
 		}
-		if w.Inherited || w.carriedAt != "" || admitted[w.ID] || stopped[w.Invocation.TurnID] {
-			continue
-		}
-		source := HostWorkExecution{w.Invocation.TurnID, w.Invocation.RunID}
 		if !seen[source] {
 			seen[source] = true
 			sources = append(sources, source)
@@ -429,16 +421,13 @@ func (b *workNoticeBatch) entry(threadID, turnID, runID string) Entry {
 // HostWorkContinuation never wakes unknown work or a stopped execution. The
 // canonical notice admission is the deduplication fact, including after restart.
 func HostWorkContinuation(path []Entry) (string, bool, error) {
-	works, admitted, err := hostWorksFromPath(path)
+	works, _, err := hostWorksFromPath(path)
 	if err != nil {
 		return "", false, err
 	}
 	active := false
-	cancelled := map[string]bool{}
+	stopped := workCancellationProofs(path)
 	for _, e := range path {
-		if e.Type == EntryCancelRequested {
-			cancelled[e.TurnID] = true
-		}
 		if e.Type == EntryTurnMarker {
 			if e.TurnStatus == TurnStarted {
 				active = true
@@ -451,7 +440,7 @@ func HostWorkContinuation(path []Entry) (string, bool, error) {
 		return "", false, nil
 	}
 	for _, w := range works {
-		if w.carriedAt == "" && !w.Inherited && w.State == "completed" && w.Notify && !admitted[w.ID] && !cancelled[w.Invocation.TurnID] {
+		if source := stopWorkExecution(w); w.State == "completed" && source.TurnID != "" && stopped[source.TurnID] == nil {
 			return "host-work-continuation:" + StableHash(w.ID)[:32], true, nil
 		}
 	}

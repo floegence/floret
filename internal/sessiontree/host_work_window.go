@@ -25,10 +25,7 @@ type windowWorkBinding struct {
 }
 
 func stopWorkExecution(work HostWork) HostWorkExecution {
-	if work.carriedAt == "" && work.observedAt == "" && !work.Inherited && (work.State == "bound" || work.State == "completed" && work.Notify) {
-		return HostWorkExecution{work.Invocation.TurnID, work.Invocation.RunID}
-	}
-	return HostWorkExecution{}
+	return workControlExecution(work, true)
 }
 
 func (window *workAdmissionWindow) stopSources(tx spi.ReadTx, thread string) ([]HostWorkExecution, error) {

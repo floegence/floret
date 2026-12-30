@@ -315,3 +315,101 @@ func TestRevisionNoticeBudgetAndIdentity(t *testing.T) {
 		})
 	}
 }
+
+// A stop can belong to a retained execution but be recorded after the next
+// user input. Editing that input must not grant the old execution a wake.
+func TestMessageRevisionRetainsEarlierWorkCancellation(t *testing.T) {
+	for _, storage := range []string{"memory", "member"} {
+		t.Run(storage, func(t *testing.T) {
+			ctx := t.Context()
+			const th = "thread"
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			var repo lateHostWorkRepo = NewMemoryRepo()
+			rebuild := func() {}
+			if storage == "member" {
+				disk, catalog := newTestMemberRepo(t)
+				repo = disk
+				rebuild = func() {
+					meta, err := disk.Thread(ctx, th)
+					check(err)
+					check(disk.updateThreadRecords(ctx, th, func(tx spi.WriteTx) error { _, err := rebuildCanonicalQuery(ctx, tx, meta); return err }))
+					check(disk.backend.(interface{ Close() error }).Close())
+					disk, _ = openDiskMemberRepo(t, catalog, false)
+					repo = disk
+				}
+			}
+			_, err := repo.CreateThread(ctx, ThreadMeta{ID: th})
+			check(err)
+			send := func(turn string, source Entry) Entry {
+				t.Helper()
+				a, err := repo.AcceptTurn(ctx, AcceptTurnRequest{ThreadID: th, TurnID: turn, RunID: turn + "-run", LogicalRequestID: turn, RequestFingerprint: turn, InputRequestFingerprint: turn + "-in", Input: session.Message{Role: session.User, Content: turn}, EditSourceEntryID: source.ID, EditExpectedInput: source.Message})
+				check(err)
+				return a.UserMessage
+			}
+			appendEntry := func(e Entry) { t.Helper(); _, err := repo.Append(ctx, e, AppendOptions{}); check(err) }
+			done := func(turn string) {
+				t.Helper()
+				appendEntry(Entry{ThreadID: th, TurnID: turn, RunID: turn + "-run", Type: EntryTurnMarker, TurnStatus: TurnCompleted})
+			}
+			send("first", Entry{})
+			appendEntry(Entry{ID: "call", ThreadID: th, TurnID: "first", RunID: "first-run", Type: EntryToolCall, Message: session.Message{Role: session.Assistant, ToolCallID: "call", ToolName: "shell", ToolArgs: "{}"}})
+			inv := EffectInvocationIdentity{ThreadID: th, TurnID: "first", RunID: "first-run", ToolCallID: "call", ToolName: "shell", ArgumentHash: StableHash("{}")}
+			prepared, err := repo.PrepareEffectAttempt(ctx, PrepareEffectAttemptRequest{Invocation: inv, RequestFingerprint: "effect"})
+			check(err)
+			_, err = repo.BeginEffectDispatch(ctx, BeginEffectDispatchRequest{EffectAttemptID: prepared.Attempt.EffectAttemptID, RequestFingerprint: "effect", AuthorizationProofHash: "proof"})
+			check(err)
+			_, err = repo.BindHostWork(ctx, HostWork{ID: "work", State: "bound", ExecutorID: "executor", Invocation: inv})
+			check(err)
+			finish := canonicalEffectRequest(prepared.Attempt)
+			finish.Result.TurnID, finish.Result.RunID = inv.TurnID, inv.RunID
+			_, err = repo.FinishEffectDispatch(ctx, finish)
+			check(err)
+			done("first")
+			_, err = repo.SettleHostWork(ctx, HostWorkSettlement{ThreadID: th, ID: "work", ExecutorID: "executor", State: "completed", Notice: "result", Notify: true})
+			check(err)
+			original, err := repo.Thread(ctx, th)
+			check(err)
+			source := send("second", Entry{})
+			done("second")
+			check(repo.StopHostWork(ctx, th, HostWorkStop{TurnID: "first", Runs: []string{"first-run"}, SnapshotKey: "stop"}))
+			assertStopped := func() {
+				t.Helper()
+				path, err := repo.Path(ctx, th, "")
+				check(err)
+				full, err := hostWorkSources(path, true)
+				check(err)
+				stops, err := repo.HostWorkStopSources(ctx, th)
+				check(err)
+				key, wake, err := HostWorkContinuation(path)
+				check(err)
+				k2, w2, err := repo.HostWorkContinuationKey(ctx, th)
+				check(err)
+				if len(full)+len(stops) > 0 || wake || w2 || key != "" || k2 != "" {
+					t.Fatalf("stopped work restored: full=%v index=%v key=%q wake=%v index_key=%q index_wake=%v", full, stops, key, wake, k2, w2)
+				}
+			}
+			assertStopped()
+			for _, turn := range []string{"edit", "again"} {
+				source = send(turn, source)
+				done(turn)
+				assertStopped()
+				rebuild()
+				assertStopped()
+				historical, err := repo.Path(ctx, th, original.LeafID)
+				check(err)
+				if _, wake, err := HostWorkContinuation(historical); err != nil || !wake {
+					t.Fatalf("earlier view lost original work: %v", err)
+				}
+				if err := repo.MoveLeaf(ctx, th, original.LeafID); !errors.Is(err, ErrRequestConflict) {
+					t.Fatalf("writable move before cancellation: %v", err)
+				}
+				assertStopped()
+			}
+		})
+	}
+}
