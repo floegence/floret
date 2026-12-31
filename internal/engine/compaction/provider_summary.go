@@ -750,8 +750,8 @@ func (g ProviderSummaryGenerator) PrepareSummaryRequest(ctx context.Context, req
 			return prepared, SummaryInput{Tokens: count, Source: "prepared_count"}, nil
 		}
 		if estimate.Confidence != provider.EstimateExact && estimate.Breakdown.OpaqueBytes == 0 && estimate.Breakdown.AttachmentTokens == 0 && estimate.AttachmentTokens == 0 {
-			if tokens, ok := g.measuredPrefixInput(req, prepared); ok {
-				return prepared, SummaryInput{Tokens: tokens, Source: "native_prefix_suffix_estimate"}, nil
+			if input, ok := g.measuredPrefixInput(req, prepared); ok {
+				return prepared, input, nil
 			}
 		}
 		return prepared, SummaryInput{Tokens: estimate.EstimatedInputTokens, Source: "prepared_estimate"}, nil

@@ -319,3 +319,50 @@ func TestNativeOnlyReferenceRequiresCommittedMatchingInput(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoredSummaryInputReference(t *testing.T) {
+	req, history, usage := measurementFixture(t)
+	req.RawPlan.MeasurementPrefix = usage.Measurement.Input
+	usage.Measurement.Input.Boundary = requestmeasure.ExecutionInputBoundary
+	usage.Measurement.CompleteInput, usage.Measurement.OpaqueInput = false, false
+	tr := NewContextPressureTracker("scope")
+	_, anchor := tr.ObserveSuccess(req, history, usage, "response")
+	if len(tr.summaryMeasurements()) != 1 {
+		t.Fatal("missing live reference")
+	}
+	request := cache.ProviderRequestRecord{ID: anchor.RequestID, PromptScopeID: "scope", AttemptID: req.AttemptID, MeasurementPrefix: req.RawPlan.MeasurementPrefix, Provider: req.Provider, Model: req.Model}
+	response := cache.ProviderResponseRecord{RequestID: anchor.RequestID, PromptScopeID: "scope", AttemptID: req.AttemptID, ProviderResponseID: "response", Measurement: usage.Measurement, PressureAnchor: anchor, WindowInputTokens: usage.Normalized().WindowInputTokens, InputTokens: usage.InputTokens, CacheReadTokens: usage.CacheReadTokens, InputTokensReported: true, InputTokenScope: usage.InputTokenScope, UsageAvailable: true, UsageSource: "native", MeasurementCommitted: true}
+	for _, name := range []string{"valid", "attempt", "commit", "missing", "opaque", "hosted", "media", "overlay"} {
+		t.Run(name, func(t *testing.T) {
+			r, c := request, response
+			switch name {
+			case "attempt":
+				c.AttemptID = "different"
+			case "commit":
+				c.MeasurementCommitted = false
+			case "missing":
+				c.Measurement = nil
+			case "opaque":
+				r.RequestEstimate.Breakdown.OpaqueBytes = 1
+			case "hosted":
+				r.TurnSurface.HostedTools = []cache.HostedToolDefinition{{Name: "search"}}
+			case "media":
+				r.RequestEstimate.Breakdown.AttachmentTokens = 1
+			case "overlay":
+				r.HasEphemeralOverlay = true
+			}
+			store := cache.NewMemoryStore()
+			store.AppendProviderRequest(t.Context(), r)
+			store.AppendProviderResponse(t.Context(), c)
+			restored := NewContextPressureTracker("scope")
+			e := &Engine{prompt: store}
+			if err := e.restorePressureAnchor(t.Context(), restored, Options{PromptScopeID: "scope", ProviderName: req.Provider, Model: req.Model}); err != nil {
+				t.Fatal(err)
+			}
+			results := restored.summaryMeasurements()
+			if (len(results) > 0) != (name == "valid") || len(results) > 0 && results[0] != tr.summaryMeasurements()[0] {
+				t.Fatalf("unexpected summary reference %+v", results)
+			}
+		})
+	}
+}

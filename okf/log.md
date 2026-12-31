@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2026-12-31: Describe [summary headroom](api/runtime.md#visual-compaction-and-media-locators) with verified execution inputs.
+
 - 2026-12-31: Specify [object updates and replay](decisions/managed-model-context.md).
 
 - 2026-12-30: Specify [settled work history](architecture/host-work.md#historical-output) across edits.

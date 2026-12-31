@@ -260,3 +260,51 @@ func TestSummaryCannotDiscardExplicitReasoningBudget(t *testing.T) {
 		t.Fatal("invalid reasoning budget reached preparation")
 	}
 }
+
+func TestSummaryExecutionReferenceOnlyTightensApproximateBudget(t *testing.T) {
+	for _, mode := range []string{"match", "lower", "changed", "exact", "hosted"} {
+		t.Run(mode, func(t *testing.T) {
+			wire := &stableToolWriter{}
+			wire.count = func(provider.Request) (int64, bool) { return 33, mode == "exact" }
+			g := fittedGenerator(&wire.clientSummaryWire)
+			g.Provider = wire
+			g.Policy.ContextWindowTokens = 295040
+			head := []session.Message{{Role: session.User, Content: "earlier input"}}
+			f, err := wire.PrepareRequest(t.Context(), provider.Request{Model: g.Model, Messages: head})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ref := Measurement{Prefix: wire.frozen[0].InputMeasurementPrefix(), Tokens: 274093, Scope: "scope", Provider: g.ProviderName, Model: g.Model, ExecutionReference: true}
+			f.Close()
+			switch mode {
+			case "lower":
+				ref.Tokens = 1
+			case "changed":
+				head[0].Content = "changed"
+			case "hosted":
+				g.Base.HostedTools = []provider.HostedToolDefinition{{Name: "search"}}
+			}
+			g.Measurements = []Measurement{ref}
+			if mode == "lower" {
+				req := provider.Request{Model: g.Model, Provider: g.ProviderName, PromptScopeID: "scope", Messages: head}
+				frozen, input, err := g.PrepareSummaryRequest(t.Context(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				frozen.Close()
+				if input.Tokens != 100 || input.Source != "prepared_estimate" {
+					t.Fatal(input)
+				}
+				return
+			}
+			_, details, err := g.GenerateSummaryWithDetails(t.Context(), sessioncompaction.Preparation{Request: sessioncompaction.Request{Details: map[string]string{"prompt_scope_id": "scope"}}, CompactedHead: head})
+			want := int64(20000)
+			if mode == "match" {
+				want = 8192
+			}
+			if err != nil || len(wire.sent) != 1 || wire.sent[0].MaxOutputTokens != want || details.OutputCap != want {
+				t.Fatalf("unsafe summary fit: %+v err=%v", details, err)
+			}
+		})
+	}
+}

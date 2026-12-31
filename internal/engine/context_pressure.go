@@ -70,6 +70,23 @@ func (t *ContextPressureTracker) summaryMeasurements() []summarywriter.Measureme
 	return t.summaryInputs
 }
 
+func canReferenceSummaryInput(b contextpolicy.ContextBreakdown, overlay bool, hosted int, evidence *requestmeasure.Evidence) bool {
+	return !overlay && hosted == 0 && b.OpaqueBytes == 0 && b.AttachmentTokens == 0 &&
+		evidence != nil && evidence.Input.Boundary == requestmeasure.ExecutionInputBoundary
+}
+
+// A cut can predate the newest request. Keep bounded input boundaries only.
+func (t *ContextPressureTracker) retainSummaryInput(m summarywriter.Measurement) {
+	if m.Scope != t.promptScopeID || !m.Prefix.Valid() || m.Prefix.Boundary != "input" || m.Tokens <= 0 {
+		return
+	}
+	const maxInputs = 8
+	t.summaryInputs = append(t.summaryInputs, m)
+	if len(t.summaryInputs) > maxInputs {
+		t.summaryInputs = t.summaryInputs[1:]
+	}
+}
+
 func (t *ContextPressureTracker) SetAnchor(anchor PressureAnchorState, request cache.ProviderRequestRecord) {
 	if t == nil || !anchor.InputMeasurementQualified || anchor.WindowInputTokens < 0 {
 		return
@@ -165,15 +182,14 @@ func (t *ContextPressureTracker) ObserveSuccess(req provider.Request, history []
 	pressure.RequestOutputTokens = req.ContextPressure.RequestOutputTokens
 	pressure.OutputControl = req.ContextPressure.OutputControl
 	pressure.SafetyMarginTokens = req.ContextPressure.SafetyMarginTokens
-	// A cut usually predates the most recent request. Retain a small set of
-	// input-only proofs for this run, never transcripts or execution references.
-	if source == contextpolicy.PressureSourceProviderUsage && prefix.Valid() && prefix.Boundary == "input" &&
-		req.PromptScopeID == t.promptScopeID && req.EphemeralUser == nil && req.RequestEstimate.Breakdown.OpaqueBytes == 0 && req.RequestEstimate.Breakdown.AttachmentTokens == 0 {
-		const maxProofs = 8
-		t.summaryInputs = append(t.summaryInputs, summarywriter.Measurement{Prefix: prefix, Tokens: normalized.WindowInputTokens, Provider: req.Provider, Model: req.Model, Scope: req.PromptScopeID})
-		if len(t.summaryInputs) > maxProofs {
-			t.summaryInputs = t.summaryInputs[1:]
-		}
+	b := req.RequestEstimate.Breakdown
+	native := source == contextpolicy.PressureSourceProviderUsage && req.EphemeralUser == nil && b.OpaqueBytes == 0 && b.AttachmentTokens == 0
+	reference := source == contextpolicy.PressureSourceExecutionReference && canReferenceSummaryInput(b, req.EphemeralUser != nil, len(req.HostedTools), usage.Measurement)
+	if native || reference {
+		t.retainSummaryInput(summarywriter.Measurement{
+			Prefix: prefix, Tokens: normalized.WindowInputTokens, Provider: req.Provider,
+			Model: req.Model, Scope: req.PromptScopeID, ExecutionReference: reference,
+		})
 	}
 	anchor := pressureAnchorForRequest(req, history, normalized, pressure, prefix)
 	if anchor.InputMeasurementQualified {
@@ -269,6 +285,17 @@ func (e *Engine) restorePressureAnchor(ctx context.Context, tracker *ContextPres
 	if evidence.Response != nil {
 		tracker.inputReferenceTokens = evidence.Response.WindowInputTokens
 		tracker.inputReferenceScope = evidence.Response.InputTokenScope
+		// Only a committed, validated execution reference can make the next
+		// summary more conservative. Never import output or treat it as exact.
+		r, m := evidence.Request, evidence.Response.Measurement
+		if evidence.Anchor.PressureSource == contextpolicy.PressureSourceExecutionReference &&
+			r.Model == opts.Model && r.Provider == opts.ProviderName &&
+			canReferenceSummaryInput(r.RequestEstimate.Breakdown, r.HasEphemeralOverlay, len(r.TurnSurface.HostedTools), m) {
+			tracker.retainSummaryInput(summarywriter.Measurement{
+				Prefix: r.MeasurementPrefix, Tokens: evidence.Response.WindowInputTokens, Provider: r.Provider,
+				Model: r.Model, Scope: r.PromptScopeID, ExecutionReference: true,
+			})
+		}
 	}
 	return nil
 }

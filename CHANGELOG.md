@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## v7.181.1
+
+- Reserve summary capacity from a verified execution input prefix across
+  turns when the local estimate undercounts. Keep exact counts authoritative.
+
 ## v7.181.0
 
 - Add runtime.NewObjectModelContextSectionV1 for compact, identity-bound

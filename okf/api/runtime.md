@@ -993,6 +993,12 @@ The writer tries the configured reserve first. Client-controlled gateways with a
 known ceiling can fit a complete remaining prefix at 8,192 or 4,096 tokens.
 Truncation discards that output and restores full-budget ordered splitting.
 Native calibration requires a verified frozen input boundary within the run.
+A validated execution input reference can also raise an approximate summary
+estimate, including across turns with a committed matching request and response.
+The execution identity, model, scope and entire frozen input prefix must match.
+Count only the new suffix. Exclude hosted tools, attachments, opaque input and
+ephemeral overlays. Exact counts take precedence. This capacity check does not
+change the ordinary compaction trigger.
 `CompactionProgress` exposes `FirstTextMS`, `Retries` and `RetryReason` for host
 details. The metadata-only `stream_finished` phase records timing and usage.
 
