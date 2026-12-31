@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/floegence/floret/v7/internal/provider"
+	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/providerattempt"
 	"github.com/floegence/floret/v7/internal/providerretry"
 	"github.com/floegence/floret/v7/internal/providertransport"
@@ -27,6 +28,8 @@ const (
 )
 
 type ProviderSummaryGenerator struct {
+	RecordResponse func(context.Context, cache.ProviderResponseRecord) error
+
 	Candidate     *Candidate
 	Measurements  []Measurement
 	InputLimit    int64
@@ -355,6 +358,11 @@ func (g ProviderSummaryGenerator) tryBatch(ctx context.Context, req provider.Req
 		if input.Tokens <= limit {
 			if g.Candidate != nil && details.Attempts == 0 {
 				if text, ok := g.Candidate.take(ctx, req, frozen, details); ok {
+					if g.RecordResponse != nil && g.Candidate.response != nil {
+						if err := g.RecordResponse(context.WithoutCancel(ctx), *g.Candidate.response); err != nil {
+							return "", 0, errors.Join(err, frozen.Close())
+						}
+					}
 					return text, input.Tokens, frozen.Close()
 				}
 				if ctx.Err() != nil {
@@ -479,7 +487,20 @@ func (g ProviderSummaryGenerator) generateBatch(ctx context.Context, req provide
 			}
 			g.progress("requesting", details.Batches+1, details.Attempts, nil)
 			evidence := summaryStreamEvidence{started: time.Now()}
-			text, truncated, err := g.streamSummary(attemptCtx, attempt, current, details.Batches+1, &evidence)
+			streamCtx, capture := providertransport.WithCapture(attemptCtx)
+			text, truncated, err := g.streamSummary(streamCtx, attempt, current, details.Batches+1, &evidence)
+			if g.RecordResponse != nil {
+				record := provider.TerminalResponse(attempt, attempt.LogicalRequestID, "", evidence.usage, capture, err)
+				if truncated && err == nil {
+					record.AttemptEvidence.Outcome = "truncated"
+				}
+				if writeErr := g.RecordResponse(context.WithoutCancel(ctx), record); writeErr != nil {
+					if current != nil {
+						writeErr = errors.Join(writeErr, current.Close())
+					}
+					return summaryOutput{}, providerretry.WithAdvice(writeErr, providerretry.Advice{Category: providerretry.Permanent})
+				}
+			}
 			g.progress("stream_finished", details.Batches+1, details.Attempts, evidence.metadata(err, truncated))
 			usage := evidence.usage
 			if usage.Source == provider.UsageNative {

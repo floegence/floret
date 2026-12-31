@@ -37,6 +37,8 @@ func CountPreparedInput(ctx context.Context, prepared PreparedRequest) (int64, b
 }
 
 type Request struct {
+	CompactionOperationID string `json:"-"`
+
 	Compaction                               bool
 	CompactionConsumed, CompactionFragmented []session.Message
 	// DisableProviderState fences auxiliary generations from native continuation.

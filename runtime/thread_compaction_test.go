@@ -180,11 +180,22 @@ func seedCompactionHistory(t *testing.T, service ThreadService, threadID identit
 }
 
 func TestIndependentThreadCompactionInstallsOnceAndInvalidatesContinuation(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) { testCompactionHistory(t, storage.SQLite) })
+	t.Run("thread_sqlite", func(t *testing.T) { testCompactionHistory(t, storage.ThreadSQLite) })
+}
+func testCompactionHistory(t *testing.T, source func(string) storage.Source) {
+	followStep := compactionTestStep("CERULEAN-739")
+	followStep.Events = append(followStep.Events, provider.Event{Type: provider.EventDone})
+	followStep.Events[1] = provider.Event{Type: provider.EventUsage, Usage: provider.Usage{InputTokens: 500, InputTokensReported: true, CacheReadTokensReported: true, CacheWriteTokens: 3, OutputTokens: 5, OutputTokensReported: true, TotalTokens: 508, TotalTokensReported: true, Available: true}}
 	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "compact", StateCompatibilityKey: "test:compact"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported},
-		compactionTestStep("Seed acknowledged."), compactionTestStep("Seed acknowledged."), compactionTestStep("Seed acknowledged."), compactionTestStep("The launch code is CERULEAN-739. Work in /work/first. All previous filler was acknowledged."), compactionTestStep("CERULEAN-739"))
-	path := filepath.Join(t.TempDir(), "threads.sqlite")
+		compactionTestStep("Seed acknowledged."), compactionTestStep("Seed acknowledged."), compactionTestStep("Seed acknowledged."), compactionTestStep("The launch code is CERULEAN-739. Work in /work/first. All previous filler was acknowledged."), followStep, compactionTestStep("Another response."))
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "threads.sqlite")
 	open := func() (*Host, ThreadService) {
-		host, err := Open(t.Context(), Options{Storage: storage.SQLite(path)})
+		host, err := Open(t.Context(), Options{Storage: source(path)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -262,12 +273,19 @@ func TestIndependentThreadCompactionInstallsOnceAndInvalidatesContinuation(t *te
 	if err := host.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	_, service = open()
+	host, service = open()
 	restored, err := service.(ThreadContextReader).Context(t.Context(), created.ThreadID)
 	if err != nil || len(restored.Compactions) != 1 || !reflect.DeepEqual(restored.Compactions[0].Decision, decision) {
 		t.Fatalf("decision lost on restart: %+v %v", restored, err)
 	}
 
+	scope := threadquery.Scope{Authority: "owner", ThreadIDs: []identity.ThreadID{created.ThreadID}}
+	query := CompactionAttemptQuery{ThreadID: created.ThreadID, OperationID: restored.Compactions[0].OperationID, Limit: 1}
+	reader := service.(ThreadCompactionAttemptReader)
+	summaries, err := reader.CompactionAttempts(t.Context(), scope, query)
+	if err != nil || len(summaries.Attempts) != 1 || summaries.Attempts[0].Role != "summary" || summaries.Attempts[0].Outcome != "success" || summaries.Attempts[0].AttemptID == "" || summaries.Attempts[0].RequestID == restored.Compactions[0].RequestID {
+		t.Fatalf("summary after restart: %+v %v", summaries, err)
+	}
 	replay, err := service.(ThreadContextCompactor).CompactContext(t.Context(), CompactContextInput{ThreadID: created.ThreadID, RequestKey: "compact"})
 	if err != nil || replay.TurnID != admitted.TurnID || len(gateway.Requests()) != 4 {
 		t.Fatalf("restart replay=%+v err=%v", replay, err)
@@ -290,6 +308,54 @@ func TestIndependentThreadCompactionInstallsOnceAndInvalidatesContinuation(t *te
 	if err != nil || replay.TurnID != latest.TurnID || len(gateway.Requests()) != 5 {
 		t.Fatal("old request replay rolled view back or executed")
 	}
+	later, err := service.Send(t.Context(), SendInput{ThreadID: created.ThreadID, RequestKey: "later", Input: UserInput{Text: "Continue."}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool {
+		return v.TurnID == later.TurnID && v.Activity == ThreadActivityIdle && v.LastOutcome != nil
+	})
+	if err := host.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	_, service = open()
+	reader = service.(ThreadCompactionAttemptReader)
+	newest, err := reader.CompactionAttempts(t.Context(), scope, query)
+	if err != nil || len(newest.Attempts) != 1 || newest.Attempts[0].TurnID != later.TurnID || newest.NextThrough == 0 {
+		t.Fatalf("latest %+v %v", newest, err)
+	}
+	query.Through = newest.NextThrough
+	page, err := reader.CompactionAttempts(t.Context(), scope, query)
+	if err != nil || len(page.Attempts) != 1 || page.NextThrough == 0 || page.Attempts[0].Role != "generation" || page.Attempts[0].CompactionID != summaries.Attempts[0].CompactionID || page.Attempts[0].Generation != 1 || page.Attempts[0].TurnID != follow.TurnID {
+		t.Fatalf("generation after restart: %+v %v", page, err)
+	}
+	byRequest := CompactionAttemptQuery{ThreadID: created.ThreadID, RequestID: page.Attempts[0].RequestID}
+	selected, err := reader.CompactionAttempts(t.Context(), scope, byRequest)
+	if err != nil || byRequest.RequestID == "" || !reflect.DeepEqual(selected.Attempts, page.Attempts) {
+		t.Fatalf("request lookup: %+v %v", selected, err)
+	}
+	byRequest.OperationID = "unrelated"
+	selected, err = reader.CompactionAttempts(t.Context(), scope, byRequest)
+	if err != nil || len(selected.Attempts) != 0 {
+		t.Fatalf("operation mismatch: %+v %v", selected, err)
+	}
+	usage := page.Attempts[0].Usage
+	if !usage.Available || !usage.CacheReadTokensReported || usage.CacheReadTokens != 0 || usage.CacheWriteTokens != 3 || !usage.TotalTokensReported || usage.TotalTokens != 508 || usage.InputTokens != 500 || !usage.InputTokensReported {
+		t.Fatalf("historical usage %+v", usage)
+	}
+	query.Through = page.NextThrough
+	if _, err := reader.CompactionAttempts(t.Context(), threadquery.Scope{Authority: "owner", ThreadIDs: []identity.ThreadID{"other"}}, query); !errors.Is(err, threadquery.ErrRecordUnavailable) {
+		t.Fatalf("scope: %v", err)
+	}
+	older, err := reader.CompactionAttempts(t.Context(), scope, query)
+	if err != nil || !reflect.DeepEqual(older, summaries) {
+		t.Fatalf("historical summary: %+v %v", older, err)
+	}
+	query.Limit = 33
+	if _, err := reader.CompactionAttempts(t.Context(), scope, query); !errors.Is(err, threadquery.ErrInvalidQuery) {
+		t.Fatalf("limit: %v", err)
+	}
+
 }
 
 func TestIndependentThreadCompactionCancellationPreservesContext(t *testing.T) {
@@ -327,6 +393,11 @@ func TestIndependentThreadCompactionCancellationPreservesContext(t *testing.T) {
 	}
 	if len(snapshot.Compactions) != 1 || snapshot.Compactions[0].Status != "cancelled" {
 		t.Fatalf("cancel lifecycle=%+v", snapshot.Compactions)
+	}
+	scope := threadquery.Scope{Authority: "owner", ThreadIDs: []identity.ThreadID{created.ThreadID}}
+	page, err := service.(ThreadCompactionAttemptReader).CompactionAttempts(t.Context(), scope, CompactionAttemptQuery{ThreadID: created.ThreadID, OperationID: snapshot.Compactions[0].OperationID})
+	if err != nil || len(page.Attempts) != 1 || page.Attempts[0].Outcome != "cancelled" || page.Attempts[0].Usage.Available || len(page.Attempts[0].Sends) != 0 {
+		t.Fatalf("cancelled attempt %+v %v", page, err)
 	}
 	state, err := host.store.repo.(sessiontree.ProviderStateReader).ProviderState(t.Context(), created.ThreadID.String())
 	if err != nil || state.State.ID != "continuation" {

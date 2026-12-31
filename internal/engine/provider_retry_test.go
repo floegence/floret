@@ -10,6 +10,7 @@ import (
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/providerretry"
+	"github.com/floegence/floret/v7/internal/providertransport"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
 	"io"
 	"testing"
@@ -268,8 +269,12 @@ func TestProviderRecoveryPermitsDeclaredReadOnlyHostedRequests(t *testing.T) {
 
 type usageRecoveryProvider struct{ calls int }
 
-func (p *usageRecoveryProvider) Stream(context.Context, provider.Request) (<-chan provider.StreamEvent, error) {
+func (p *usageRecoveryProvider) Stream(ctx context.Context, _ provider.Request) (<-chan provider.StreamEvent, error) {
 	p.calls++
+	providertransport.Report(ctx, providertransport.WebSocket, true, 17)
+	if p.calls == 2 {
+		providertransport.Report(ctx, providertransport.HTTPSSE, false, 123)
+	}
 	events := make(chan provider.StreamEvent, 4)
 	events <- provider.StreamEvent{Type: provider.UsageEvent, Usage: provider.Usage{Available: true, InputTokens: 10, OutputTokens: 2}}
 	if p.calls == 1 {
@@ -296,6 +301,10 @@ func TestProviderRecoveryCountsKnownUsageOncePerPhysicalAttempt(t *testing.T) {
 	}
 	if responses[0].AttemptID == responses[1].AttemptID || responses[0].InputTokens != 10 || responses[1].InputTokens != 10 {
 		t.Fatalf("attempt usage=%+v", responses)
+	}
+	a, b := responses[0].AttemptEvidence, responses[1].AttemptEvidence
+	if a == nil || b == nil || a.Outcome != "interrupted" || b.Outcome != "success" || len(a.Sends) != 1 || len(b.Sends) != 2 || a.Sends[0].Mode != "incremental" || b.Sends[1].Mode != "full" || b.Sends[1].PayloadBytes != 123 || a.LogicalRequestID != b.LogicalRequestID || b.TotalReported {
+		t.Fatalf("attempts %+v %+v", a, b)
 	}
 	totals := int64(0)
 	for _, ev := range rec.Events {

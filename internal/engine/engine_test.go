@@ -4128,6 +4128,14 @@ func TestRequestEstimateTriggersPreRequestCompaction(t *testing.T) {
 	if decision.After != nil {
 		t.Fatal("terminal event mutated earlier start evidence")
 	}
+	responses, err := e.Prompt.ProviderResponses(context.Background(), "run")
+	if err != nil || len(responses) != 1 {
+		t.Fatalf("terminal attempts=%d, err=%v", len(responses), err)
+	}
+	link := responses[0].AttemptEvidence
+	if link == nil || link.OperationID == "" || link.OperationID != meta["operation_id"] || link.Role != "generation" {
+		t.Fatalf("missing explicit operation link on dispatched replacement: %+v, operation=%v", link, meta["operation_id"])
+	}
 	before, ok := meta["before_pressure"].(contextpolicy.ContextPressure)
 	if !ok ||
 		before.ProjectedInputTokens != 1000 ||

@@ -444,3 +444,38 @@ func TestPromptLookupRejectsMismatchedSourcesAndCoverage(t *testing.T) {
 		})
 	}
 }
+
+func TestCompactionResponseCursorAcrossCheckpoint(t *testing.T) {
+	backend, err := storagebridge.Open(t.Context(), storagebridge.Source(publicstorage.Memory()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer backend.Close()
+	kernel, err := NewBackendKernel(t.Context(), backend, time.Now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record := cache.ProviderResponseRecord{PromptScopeID: "thread", ThreadID: "thread", RequestID: "operation", AttemptEvidence: &cache.AttemptEvidence{OperationID: "operation"}}
+	write := func() {
+		if err := kernel.AppendProviderResponse(t.Context(), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	record.AttemptEvidence = nil // A matching legacy request ID is not a link.
+	for range 128 {
+		write()
+	}
+	page, next, err := kernel.CompactionResponses(t.Context(), "thread", "operation", "", 0, 32)
+	if err != nil || len(page) != 0 || next != 1 {
+		t.Fatalf("bounded scan %v %d %v", page, next, err)
+	}
+	if err := kernel.Checkpoint(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	write()
+	page, next, err = kernel.CompactionResponses(t.Context(), "thread", "operation", "", next, 32)
+	if err != nil || len(page) != 1 || next != 0 || page[0].AttemptEvidence == nil {
+		t.Fatalf("continuation %v %d %v", page, next, err)
+	}
+}

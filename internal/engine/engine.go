@@ -24,6 +24,7 @@ import (
 	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/providerattempt"
 	"github.com/floegence/floret/v7/internal/providerretry"
+	"github.com/floegence/floret/v7/internal/providertransport"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/session/artifact"
@@ -388,6 +389,7 @@ type RunDecision struct {
 }
 
 type StepOutput struct {
+	response        *cache.ProviderResponseRecord
 	toolOrder       []toolInvocationOrder
 	Sources         []citation.Source
 	Text            string
@@ -1106,6 +1108,12 @@ steps:
 			return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginProvider), metrics, started, RunDecision{})
 		}
 		if opts.Steering != nil && rootCtx.Err() == nil && ctx.Err() != nil {
+			// A superseded result is still a completed provider attempt, but must not anchor pressure.
+			if !supplementalTurn {
+				if err := e.prompt.AppendProviderResponse(rootCtx, *stepOutput.response); err != nil {
+					return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginStorage), metrics, started, RunDecision{})
+				}
+			}
 			continue
 		}
 		stepText := stepOutput.Text
@@ -1126,29 +1134,9 @@ steps:
 		if err := persistResponse(); err != nil {
 			return e.end(state, opts, step, Failed, output, withFailureOrigin(err, FailureOriginStorage), metrics, started, RunDecision{})
 		}
-		responseRecord := cache.ProviderResponseRecord{
-			Measurement: normalizedUsage.Measurement, OutputTokensReported: normalizedUsage.OutputTokensReported,
-			InputTokensReported: normalizedUsage.InputTokensReported, InputTokenScope: normalizedUsage.InputTokenScope, OutputIncludesReasoning: normalizedUsage.OutputIncludesReasoning,
-			AttemptID: req.AttemptID, AttemptEpoch: req.AttemptEpoch,
-			RequestID:          fmt.Sprintf("%s:req:%d", opts.RunID, step),
-			PromptScopeID:      opts.PromptScopeID,
-			RunID:              opts.RunID,
-			ThreadID:           opts.ThreadID,
-			TurnID:             opts.TurnID,
-			ProviderResponseID: stepOutput.ResponseID,
-			InputTokens:        normalizedUsage.InputTokens,
-			WindowInputTokens:  normalizedUsage.WindowInputTokens,
-			OutputTokens:       normalizedUsage.OutputTokens,
-			ReasoningTokens:    normalizedUsage.ReasoningTokens,
-			CacheReadTokens:    normalizedUsage.CacheReadTokens,
-			CacheWriteTokens:   normalizedUsage.CacheWriteTokens,
-			TotalTokens:        normalizedUsage.TotalTokens,
-			UsageSource:        string(normalizedUsage.Source),
-			UsageAvailable:     normalizedUsage.Available,
-			NativePressure:     nativePressure,
-
-			CreatedAt: time.Now(),
-		}
+		responseRecord := *stepOutput.response
+		responseRecord.Measurement = normalizedUsage.Measurement
+		responseRecord.NativePressure = nativePressure
 		if !supplementalTurn {
 			pendingResponse = &responseRecord
 		}
@@ -3272,6 +3260,15 @@ func (e *Engine) buildProjectedProviderRequest(ctx context.Context, opts Options
 			req.Messages, req.PreviewUsage = messages, nil
 		}
 	}
+	// Materialized transport messages need not include the canonical checkpoint.
+	if req.RawPlan.CompactionGeneration > 0 {
+		for _, m := range history {
+			if m.Kind == session.MessageKindCompactionSummary && m.CompactionID == req.RawPlan.CompactionEntryID && m.CompactionGeneration == req.RawPlan.CompactionGeneration {
+				req.CompactionOperationID = m.CompactionOperationID
+				break
+			}
+		}
+	}
 	return req, nil
 }
 
@@ -3362,7 +3359,16 @@ func (e *Engine) sendPhysicalProviderAttempt(ctx context.Context, opts Options, 
 	e.emit(opts, event.Event{Type: event.ProviderRequest, TraceID: opts.TraceID, RunID: opts.RunID, ThreadID: opts.ThreadID, Step: step, Provider: opts.ProviderName, Model: opts.Model, Message: fmt.Sprintf("%d messages, %d raw segments, %d local tools, %d hosted tools, prefix %s", messageCount, len(req.RawPlan.Segments), len(req.Tools), len(req.HostedTools), shortHash(req.RawPlan.PrefixHash)), Metadata: mergeAnyMetadata(providerRequestMetadata(req), toolSurfaceMetadata(opts))})
 	attempt := providerattempt.StartAttempt(ctx, opts.ProviderRequestTimeoutPolicy, req)
 	defer attempt.Close()
-	ctx = attempt.Context()
+	ctx, capture := providertransport.WithCapture(attempt.Context())
+	defer func() {
+		record := provider.TerminalResponse(req, requestID(opts.RunID, step), out.ResponseID, out.Usage, capture, retErr)
+		evidence := record.AttemptEvidence
+		evidence.Role = "generation"
+		evidence.OperationID = req.CompactionOperationID
+		evidence.CompactionID = req.RawPlan.CompactionEntryID
+		evidence.Generation = req.RawPlan.CompactionGeneration
+		out.response = &record
+	}()
 	started := time.Now()
 	var stream <-chan provider.StreamEvent
 	var err error
@@ -4091,6 +4097,7 @@ func providerRequestWithCommittedCompaction(req provider.Request, committed comm
 		req.RawPlan.Segments[i].CompactionWindowID = result.CompactionWindowID
 		req.RawPlan.Segments[i].CompactionEntryID = result.CompactionID
 	}
+	req.CompactionOperationID = result.OperationID
 	req.RawPlan.CompactionGeneration = result.CompactionGeneration
 	req.RawPlan.CompactionWindowID = result.CompactionWindowID
 	req.RawPlan.CompactionEntryID = result.CompactionID

@@ -525,6 +525,7 @@ field RenderedRequest.Provider string
 field RenderedRequest.Model string
 field RenderedRequest.Format github.com/floegence/floret/v7/provider.RequestFormat
 field RenderedRequest.Payload []byte
+func ReportDispatch func(ctx context.Context, transport github.com/floegence/floret/v7/provider.TransportKind, incremental bool, payloadBytes int64)
 type Request struct
 field Request.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id\""
 field Request.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id,omitempty\""
@@ -811,6 +812,34 @@ type CompactContextInput struct
 field CompactContextInput.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
 field CompactContextInput.RequestKey github.com/floegence/floret/v7/runtime.RequestKey tag="json:\"request_key\""
 field CompactContextInput.ContinueGoal bool tag="json:\"continue_goal,omitempty\""
+type CompactionAttempt struct
+field CompactionAttempt.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
+field CompactionAttempt.TurnID github.com/floegence/floret/v7/identity.TurnID tag="json:\"turn_id\""
+field CompactionAttempt.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id\""
+field CompactionAttempt.OperationID string tag="json:\"operation_id\""
+field CompactionAttempt.CompactionID string tag="json:\"compaction_id\""
+field CompactionAttempt.Generation int tag="json:\"generation\""
+field CompactionAttempt.Role string tag="json:\"role\""
+field CompactionAttempt.Step int tag="json:\"step\""
+field CompactionAttempt.RequestID string tag="json:\"request_id\""
+field CompactionAttempt.LogicalRequestID github.com/floegence/floret/v7/identity.LogicalRequestID tag="json:\"logical_request_id\""
+field CompactionAttempt.AttemptID string tag="json:\"attempt_id\""
+field CompactionAttempt.AttemptEpoch int tag="json:\"attempt_epoch\""
+field CompactionAttempt.Attempt int tag="json:\"attempt\""
+field CompactionAttempt.Outcome string tag="json:\"outcome\""
+field CompactionAttempt.ObservedAt time.Time tag="json:\"observed_at\""
+field CompactionAttempt.Sends []github.com/floegence/floret/v7/runtime.ProviderDispatch tag="json:\"sends,omitempty\""
+field CompactionAttempt.OmittedSends int tag="json:\"omitted_sends,omitempty\""
+field CompactionAttempt.Usage github.com/floegence/floret/v7/provider.Usage tag="json:\"usage\""
+type CompactionAttemptPage struct
+field CompactionAttemptPage.Attempts []github.com/floegence/floret/v7/runtime.CompactionAttempt tag="json:\"attempts\""
+field CompactionAttemptPage.NextThrough uint64 tag="json:\"next_through,omitempty\""
+type CompactionAttemptQuery struct
+field CompactionAttemptQuery.ThreadID github.com/floegence/floret/v7/identity.ThreadID tag="json:\"thread_id\""
+field CompactionAttemptQuery.OperationID string tag="json:\"operation_id,omitempty\""
+field CompactionAttemptQuery.RequestID string tag="json:\"request_id,omitempty\""
+field CompactionAttemptQuery.Through uint64 tag="json:\"through,omitempty\""
+field CompactionAttemptQuery.Limit int tag="json:\"limit,omitempty\""
 type CompactionProgress struct
 field CompactionProgress.OperationID string tag="json:\"operation_id\""
 field CompactionProgress.Phase string tag="json:\"phase\""
@@ -1299,6 +1328,10 @@ field PromoteQueuedInput.ThreadID github.com/floegence/floret/v7/identity.Thread
 field PromoteQueuedInput.QueueItemID string tag="json:\"queue_item_id\""
 field PromoteQueuedInput.RequestKey github.com/floegence/floret/v7/runtime.RequestKey tag="json:\"request_key\""
 field PromoteQueuedInput.ExpectedInputSHA256 string tag="json:\"expected_input_sha256,omitempty\""
+type ProviderDispatch struct
+field ProviderDispatch.Transport github.com/floegence/floret/v7/provider.TransportKind tag="json:\"transport\""
+field ProviderDispatch.Mode string tag="json:\"mode\""
+field ProviderDispatch.PayloadBytes int64 tag="json:\"payload_bytes\""
 type ProviderRequestProgress struct
 field ProviderRequestProgress.LogicalRequestID github.com/floegence/floret/v7/identity.LogicalRequestID tag="json:\"logical_request_id\""
 field ProviderRequestProgress.AttemptID string tag="json:\"attempt_id\""
@@ -1702,6 +1735,7 @@ field ThreadCommandAck.TurnID github.com/floegence/floret/v7/identity.TurnID tag
 field ThreadCommandAck.RunID github.com/floegence/floret/v7/identity.RunID tag="json:\"run_id,omitempty\""
 field ThreadCommandAck.ViewVersion uint64 tag="json:\"view_version,omitempty\""
 type ThreadCommandService interface interface{CancelAck(context.Context, github.com/floegence/floret/v7/runtime.CancelInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); CreateAck(context.Context, github.com/floegence/floret/v7/runtime.CreateThreadInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); DeleteQueuedAck(context.Context, github.com/floegence/floret/v7/runtime.DeleteQueuedInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); EditQueuedAck(context.Context, github.com/floegence/floret/v7/runtime.EditQueuedInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); ForkAck(context.Context, github.com/floegence/floret/v7/runtime.ForkThreadInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); PromoteQueuedAck(context.Context, github.com/floegence/floret/v7/runtime.PromoteQueuedInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); ReorderQueueAck(context.Context, github.com/floegence/floret/v7/runtime.ReorderQueueInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); RespondAck(context.Context, github.com/floegence/floret/v7/runtime.RespondInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); RetryAck(context.Context, github.com/floegence/floret/v7/runtime.RetryInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); SendAck(context.Context, github.com/floegence/floret/v7/runtime.SendInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); SendQueuedNowAck(context.Context, github.com/floegence/floret/v7/runtime.PromoteQueuedInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error); SetTitleAck(context.Context, github.com/floegence/floret/v7/runtime.SetTitleInput) (github.com/floegence/floret/v7/runtime.ThreadCommandAck, error)}
+type ThreadCompactionAttemptReader interface interface{CompactionAttempts(context.Context, github.com/floegence/floret/v7/threadquery.Scope, github.com/floegence/floret/v7/runtime.CompactionAttemptQuery) (github.com/floegence/floret/v7/runtime.CompactionAttemptPage, error)}
 type ThreadComponent struct
 field ThreadComponent.Value T tag="json:\"value\""
 type ThreadContextCompaction struct

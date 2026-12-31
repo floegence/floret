@@ -81,6 +81,7 @@ func (p GoogleInteractionsProvider) streamGoogleInteractions(ctx context.Context
 	request.Header.Set("x-goog-api-key", p.APIKey)
 	request.Header.Set("content-type", "application/json")
 	request.Header.Set("accept", "text/event-stream")
+	providertransport.Report(ctx, providertransport.HTTPSSE, false, int64(len(prepared.body)))
 	response, err := client.Do(request)
 	if err != nil {
 		return nil, err

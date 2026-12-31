@@ -1892,6 +1892,7 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 		strings.TrimSpace(previous.Summary) != strings.TrimSpace(req.PreviousSummary) {
 		return compaction.Result{}, nil, errors.New("journal compaction identity does not match active context")
 	}
+	compactionID := m.thread.harness.nextID("compaction")
 	generator := m.thread.harness.options.CompactionGenerator
 	var base provider.Request
 	if generator == nil {
@@ -1902,6 +1903,12 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 			}
 		}
 		generator = enginecompaction.ProviderSummaryGenerator{
+			RecordResponse: func(ctx context.Context, r cache.ProviderResponseRecord) error {
+				r.PromptScopeID, r.ThreadID, r.TurnID = req.PromptScopeID, req.ThreadID, req.TurnID
+				a := r.AttemptEvidence
+				a.Role, a.OperationID, a.CompactionID, a.Generation = "summary", req.OperationID, compactionID, req.PreviousGeneration+1
+				return m.thread.harness.options.PromptStore.AppendProviderResponse(ctx, r)
+			},
 			InputLimit:   req.SummaryInputLimit,
 			Measurements: req.SummaryMeasurements,
 			Candidate:    req.SummaryCandidate,
@@ -1916,7 +1923,6 @@ func (m *durableCompactionManager) Compact(ctx context.Context, req engine.Compa
 			PromptOptions: m.thread.harness.options.CompactionPrompt,
 		}
 	}
-	compactionID := m.thread.harness.nextID("compaction")
 	prep, err := compaction.Prepare(ctx, compaction.Request{
 
 		CompactionID:              compactionID,

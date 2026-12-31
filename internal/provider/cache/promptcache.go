@@ -272,6 +272,7 @@ type TurnSurfaceSnapshot struct {
 }
 
 type ProviderResponseRecord struct {
+	AttemptEvidence         *AttemptEvidence              `json:"attempt_evidence,omitempty"`
 	MeasurementCommitted    bool                          `json:"measurement_committed,omitempty"`
 	InputTokensReported     bool                          `json:"input_tokens_reported,omitempty"`
 	InputTokenScope         string                        `json:"input_token_scope,omitempty"`
@@ -2226,6 +2227,11 @@ func safePath(value string) string {
 }
 
 func cloneProviderResponseRecord(record ProviderResponseRecord) ProviderResponseRecord {
+	if record.AttemptEvidence != nil {
+		evidence := *record.AttemptEvidence
+		evidence.Sends = slices.Clone(evidence.Sends)
+		record.AttemptEvidence = &evidence
+	}
 	if record.Measurement != nil {
 		evidence := *record.Measurement
 		record.Measurement = &evidence

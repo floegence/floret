@@ -471,6 +471,7 @@ func buildActiveMessages(result Result, keptUsers, tail []session.Message) []ses
 	checkpoint := BuildCheckpointMessage(result.Summary, keptUsers, tail)
 	checkpoint.GoalContextBaseline = result.GoalContextBaseline
 	checkpoint.ModelContextSnapshot = session.CloneModelContext(result.ModelContextBaseline)
+	checkpoint.CompactionOperationID = result.OperationID
 	checkpoint.CompactionID = result.CompactionID
 	checkpoint.CompactionGeneration = result.CompactionGeneration
 	checkpoint.CompactionWindowID = result.CompactionWindowID

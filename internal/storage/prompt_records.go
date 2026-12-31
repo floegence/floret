@@ -336,6 +336,7 @@ func (kernel *BackendKernel) flushPrompt(tx spi.WriteTx, scopes ...string) error
 func (kernel *BackendKernel) clearPending(scopes ...string) {
 	for _, scope := range scopes {
 		delete(kernel.pending, scope)
+		delete(kernel.pendingResponses, scope)
 	}
 }
 func (kernel *BackendKernel) pendingScopes() []string {

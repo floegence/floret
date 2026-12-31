@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/floegence/floret/v7/internal/provider"
+	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/providerretry"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
 	sessioncompaction "github.com/floegence/floret/v7/internal/session/compaction"
@@ -13,6 +14,7 @@ import (
 // Candidate belongs to a single run. Only the worker writes the result, and
 // only the foreground reader can consume it after joining the worker.
 type Candidate struct {
+	response            *cache.ProviderResponseRecord
 	cancel              context.CancelFunc
 	done                chan struct{}
 	started             time.Time
@@ -55,6 +57,8 @@ func (g ProviderSummaryGenerator) StartCandidate(ctx context.Context, req provid
 		fingerprint: frozen.PayloadFingerprint(), scope: req.PromptScopeID, model: req.Model, route: req.Provider, cap: req.MaxOutputTokens}
 	g.RetryPolicy = providerretry.Policy{Disabled: true}
 	g.Progress = nil
+	// The operation is not known until the foreground adopts this result.
+	g.RecordResponse = func(_ context.Context, r cache.ProviderResponseRecord) error { c.response = &r; return nil }
 	go func() {
 		defer close(c.done)
 		defer cancel()

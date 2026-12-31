@@ -32,8 +32,10 @@ import (
 const (
 	logicalSchemaNamespace            = "floret.system"
 	logicalSchemaKey                  = "logical-schema"
-	logicalSchemaVersion              = "23"
-	logicalSchemaFingerprint          = "sha256:1a81ce5318c54f9b7b3622eece09ccef03b01b74bc443ec293b229f38f9e9bcc"
+	logicalSchemaVersion              = "24"
+	logicalSchemaFingerprint          = "sha256:a9d4de55ebc89be9c09c1dec53375cb00283c40acbd26fe3500680be7e2aeffe"
+	legacyV23LogicalSchemaVersion     = "23"
+	legacyV23LogicalSchemaFingerprint = "sha256:1a81ce5318c54f9b7b3622eece09ccef03b01b74bc443ec293b229f38f9e9bcc"
 	legacyV22LogicalSchemaVersion     = "22"
 	legacyV22LogicalSchemaFingerprint = "sha256:25549782f87a32cfd9ac199e23605b689b87866dede7078fd06d880b380431ed"
 	legacyV21LogicalSchemaVersion     = "21"
@@ -383,7 +385,7 @@ func Open(ctx context.Context, options Options) (*Host, error) {
 		layout, separateThreads := tx.(interface{ EmptyThreadCatalog() (bool, error) })
 		if separateThreads {
 			switch logicalState {
-			case logicalSchemaCurrent:
+			case logicalSchemaCurrent, logicalSchemaV23:
 				if err := sessiontree.ValidateThreadCatalogBaseline(tx); err != nil {
 					return err
 				}
@@ -408,7 +410,7 @@ func Open(ctx context.Context, options Options) (*Host, error) {
 				return ErrUnsupportedSchema
 			}
 		}
-		if logicalState == logicalSchemaCurrent || logicalState == logicalSchemaV22 || logicalState == logicalSchemaV21 || logicalState == logicalSchemaV20 || logicalState == logicalSchemaV19 || logicalState == logicalSchemaV18 || logicalState == logicalSchemaV17 || logicalState == logicalSchemaV15 || logicalState == logicalSchemaV14 || logicalState == logicalSchemaV13 || logicalState == logicalSchemaV12 || logicalState == logicalSchemaV11 || logicalState == logicalSchemaV10 || logicalState == logicalSchemaV9 {
+		if logicalState == logicalSchemaCurrent || logicalState == logicalSchemaV23 || logicalState == logicalSchemaV22 || logicalState == logicalSchemaV21 || logicalState == logicalSchemaV20 || logicalState == logicalSchemaV19 || logicalState == logicalSchemaV18 || logicalState == logicalSchemaV17 || logicalState == logicalSchemaV15 || logicalState == logicalSchemaV14 || logicalState == logicalSchemaV13 || logicalState == logicalSchemaV12 || logicalState == logicalSchemaV11 || logicalState == logicalSchemaV10 || logicalState == logicalSchemaV9 {
 			var current bool
 			currentKernel, current, inspectErr = internalstorage.NewCurrentBackendKernelInTransaction(ctx, coordinatedBackend, tx, time.Now, options.EnableParentEvents)
 			if !current {
@@ -914,6 +916,7 @@ type logicalSchemaState string
 const (
 	logicalSchemaMissing logicalSchemaState = "missing"
 	logicalSchemaCurrent logicalSchemaState = "current"
+	logicalSchemaV23     logicalSchemaState = "v23"
 	logicalSchemaV22     logicalSchemaState = "v22"
 	logicalSchemaV21     logicalSchemaState = "v21"
 	logicalSchemaV20     logicalSchemaState = "v20"
@@ -967,6 +970,12 @@ func inspectLogicalSchemaTransaction(tx spi.ReadTx) (logicalSchemaState, error) 
 	}
 	if envelope.Version == "16" {
 		return "", &MigrationRequiredError{Version: envelope.Version}
+	}
+	if envelope.Version == legacyV23LogicalSchemaVersion {
+		if envelope.Fingerprint != legacyV23LogicalSchemaFingerprint {
+			return "", fmt.Errorf("%w: version 23 fingerprint mismatch", ErrUnsupportedSchema)
+		}
+		return logicalSchemaV23, nil
 	}
 	if envelope.Version == legacyV22LogicalSchemaVersion {
 		if envelope.Fingerprint != legacyV22LogicalSchemaFingerprint {

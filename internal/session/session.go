@@ -140,6 +140,9 @@ type Message struct {
 	Activity             *ActivityPresentation `json:"activity,omitempty"`
 	ControlSignal        *ControlSignalView    `json:"control_signal,omitempty"`
 	CompactionID         string
+
+	CompactionOperationID string `json:"-"`
+
 	CompactionGeneration int
 	CompactionWindowID   string
 }

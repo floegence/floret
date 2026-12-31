@@ -11,7 +11,6 @@ import (
 
 	"github.com/floegence/floret/v7/internal/event"
 	"github.com/floegence/floret/v7/internal/provider"
-	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/providerretry"
 	"github.com/floegence/floret/v7/internal/requestmeasure"
 	"github.com/floegence/floret/v7/internal/session"
@@ -68,6 +67,7 @@ func (e *Engine) sendProviderRequestWithRetry(ctx context.Context, opts Options,
 			// Source intervals are transient canonical projection metadata and
 			// intentionally absent from the serialized request envelope.
 			next.Messages = session.CloneMessages(frozenMessages)
+			next.CompactionOperationID = initial.CompactionOperationID
 			if err := e.prepareProviderAttempt(&next); err != nil {
 				return providerAttemptResult{request: current}, err
 			}
@@ -112,14 +112,12 @@ func (e *Engine) sendProviderRequestWithRetry(ctx context.Context, opts Options,
 			if errors.As(err, &origin) && origin.origin != FailureOriginProvider {
 				err = providerretry.WithAdvice(err, providerretry.Advice{Category: providerretry.Permanent})
 			}
-			if out.Usage.Available {
-				usage := out.Usage.Normalized()
-				if current.EphemeralUser == nil {
-					recordErr := e.prompt.AppendProviderResponse(ctx, cache.ProviderResponseRecord{RequestID: fmt.Sprintf("%s:req:%d", opts.RunID, step), AttemptID: current.AttemptID, AttemptEpoch: current.AttemptEpoch, RunID: opts.RunID, ThreadID: opts.ThreadID, TurnID: opts.TurnID, PromptScopeID: opts.PromptScopeID, ProviderResponseID: out.ResponseID, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, ReasoningTokens: usage.ReasoningTokens, CacheReadTokens: usage.CacheReadTokens, CacheWriteTokens: usage.CacheWriteTokens, TotalTokens: usage.TotalTokens, UsageSource: string(usage.Source), UsageAvailable: true, CreatedAt: time.Now()})
-					if recordErr != nil {
-						return providerAttemptResult{current, out, latency, overflow}, providerretry.WithAdvice(withFailureOrigin(recordErr, FailureOriginStorage), providerretry.Advice{Category: providerretry.Permanent})
-					}
+			if out.response != nil && current.EphemeralUser == nil {
+				if recordErr := e.prompt.AppendProviderResponse(context.WithoutCancel(ctx), *out.response); recordErr != nil {
+					return providerAttemptResult{current, out, latency, overflow}, providerretry.WithAdvice(withFailureOrigin(recordErr, FailureOriginStorage), providerretry.Advice{Category: providerretry.Permanent})
 				}
+			}
+			if out.Usage.Available {
 				if metrics != nil {
 					metrics.Usage = metrics.Usage.Add(out.Usage)
 				}

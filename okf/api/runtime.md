@@ -661,6 +661,50 @@ indistinguishable to its caller. Current indexed stores check membership before
 projecting the summary. An explicit wait reads only its targets; an unfiltered
 wait enumerates once and then observes only the group it discovered.
 
+### Compaction attempt history
+
+Use the operation ID from `ThreadContextReader.Context` rather than comparing
+lifecycle request keys with provider IDs or the latest usage snapshot. Require
+host authorization for the exact thread on **every** call. For example, given
+an authorized `scope` and a `runtime.ThreadCompactionAttemptReader`:
+
+```go
+q := runtime.CompactionAttemptQuery{ThreadID: threadID, OperationID: op, Limit: 10}
+page, err := reader.CompactionAttempts(ctx, scope, q)
+```
+
+Supply `RequestID` instead of or together with `OperationID` to select a
+provider request or their intersection. A logical ID may span several steps.
+Pass `page.NextThrough` as `q.Through` for the next page until zero, including
+on empty pages. Each call examines at most 128 response ordinals newest first
+and returns at most 32 matches (default 10). A cursor grants no access. Results
+include queued observations; durability follows the existing checkpoint, not a
+new synchronous write. Earlier records without explicit links are skipped.
+
+`summary` names a provider summary attempt for a proposed checkpoint (including
+an adopted background result); installation is determined by the lifecycle,
+not provider success. `generation` names an ordinary request using that exact
+checkpoint generation, including subsequent turns. Group by logical request,
+then inspect the individual attempt IDs and epochs. Outcome describes the stream:
+`success`, `failed`, `cancelled`, `interrupted` or a `truncated` summary.
+Preparation snapshots on the decision are not evidence of a send. Unadopted
+speculation, ephemeral input and attempts lost before settlement are not a
+history of an installed operation.
+
+Call `provider.ReportDispatch` with the streaming context immediately before
+each application send, using the byte length of the already serialized final
+payload, not headers, wire framing or an estimate. The ordered list retains
+16 reports per attempt plus an omitted count. Incremental means only a delta
+was sent. A handoff does not establish delivery. Empty means unobserved;
+transport-internal retries and uninstrumented gateways cannot be inferred.
+Usage is the existing provider accounting, not a tokenization of these bytes.
+Check source, availability, input scope and reporting flags. An absent native
+total is not synthesized here. Zero without reporting evidence (including a
+zero cache write) is unknown. Do not add overlapping reasoning to output or
+count this diagnostic history a second time in thread totals.
+
+### Thread usage
+
 `ThreadContextReader.Context` keeps two scopes explicit: `Usage` is the latest
 context-pressure status, while `UsageTotals` folds disjoint input, output,
 cache-read, and cache-write counts from canonical final provider-usage entries

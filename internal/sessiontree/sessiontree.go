@@ -2524,6 +2524,7 @@ func checkpointContextMessages(entry Entry, tail []session.Message, userSource f
 	summary.EntryID, summary.ParentEntryID = entry.ID, entry.ParentID
 	summary.ModelContextSnapshot = session.CloneModelContext(entry.ModelContextBaseline)
 	summary.GoalContextBaseline = entry.GoalContextBaseline
+	summary.CompactionOperationID = entry.CompactionOperationID
 	summary.CompactionID, summary.CompactionGeneration, summary.CompactionWindowID = entry.CompactionID, entry.CompactionGeneration, entry.CompactionWindowID
 	return append([]session.Message{summary}, tail...), nil
 }

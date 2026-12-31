@@ -15,6 +15,7 @@ import (
 	"github.com/floegence/floret/v7/internal/provider"
 	"github.com/floegence/floret/v7/internal/provider/cache"
 	"github.com/floegence/floret/v7/internal/provider/catalog"
+	"github.com/floegence/floret/v7/internal/providertransport"
 	"github.com/floegence/floret/v7/internal/session"
 	"github.com/floegence/floret/v7/internal/toolrender"
 	"github.com/floegence/floret/v7/tools"
@@ -215,6 +216,7 @@ func (p OpenAICompatibleProvider) streamRendered(ctx context.Context, body []byt
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+p.APIKey)
 	httpReq.Header.Set("Content-Type", "application/json")
+	providertransport.Report(ctx, providertransport.HTTPSSE, false, int64(len(body)))
 	httpResp, err := client.Do(httpReq)
 	receivedAt := time.Now()
 	if err != nil {

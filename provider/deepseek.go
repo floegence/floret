@@ -587,6 +587,7 @@ func (g *deepSeekGateway) streamRendered(ctx context.Context, body []byte, histo
 	request.Header.Set("Authorization", "Bearer "+g.apiKey)
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Accept", "text/event-stream")
+	ReportDispatch(ctx, TransportHTTPSSE, false, int64(len(body)))
 	response, err := g.client.Do(request)
 	receivedAt := time.Now()
 	if err != nil {

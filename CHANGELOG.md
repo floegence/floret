@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v7.182.0
+
+- Add `runtime.ThreadCompactionAttemptReader` and `provider.ReportDispatch` for
+  bounded metadata-only reconciliation of summary and generation attempts.
+  Logical fence 24 admits optional response evidence without backfilling old
+  operations. Domain schema 46 and existing service interfaces are unchanged.
+
 ## v7.181.1
 
 - Reserve summary capacity from a verified execution input prefix across

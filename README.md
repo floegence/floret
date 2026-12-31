@@ -92,6 +92,13 @@ request window ratio via `runtime.ThreadUsageReader`. Separate native reasoning 
 only when outside the normalized output. Older totals without
 coverage cannot establish a cache hit rate. See [runtime usage](okf/api/runtime.md).
 
+To inspect a past compaction, pass its operation ID and a fresh authorized
+thread scope to `runtime.ThreadCompactionAttemptReader`. The optional reader
+returns settled summary and generation attempts, not preparation estimates.
+Gateways can call `provider.ReportDispatch` at each final transport handoff.
+See [attempt history](okf/api/runtime.md#compaction-attempt-history) for bounds,
+usage coverage and the distinction between a send and delivery.
+
 `ThreadRunProgress.Compaction` exposes the operation, batch, physical attempt,
 generation, phase and server timestamps. The ordinary phase stays compatible.
 Progress events exclude summary content and disappear on settlement.

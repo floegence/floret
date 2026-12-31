@@ -190,6 +190,9 @@ func downgradeCurrentFence(t *testing.T, file string, version int) {
 	if version == 22 {
 		marker = logicalSchemaEnvelope{Version: legacyV22LogicalSchemaVersion, Fingerprint: legacyV22LogicalSchemaFingerprint}
 	}
+	if version == 23 {
+		marker = logicalSchemaEnvelope{Version: legacyV23LogicalSchemaVersion, Fingerprint: legacyV23LogicalSchemaFingerprint}
+	}
 	logical, err := json.Marshal(marker)
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +280,9 @@ func TestLogicalV21DomainUpgradeAndFencePreserveRecords(t *testing.T) {
 func TestLogicalV22DomainUpgradeAndFencePreserveRecords(t *testing.T) {
 	testDomainUpgradeAndFencePreserveRecords(t, 22)
 }
+func TestLogicalV23DomainUpgradeAndFencePreserveRecords(t *testing.T) {
+	testDomainUpgradeAndFencePreserveRecords(t, 23)
+}
 func testDomainUpgradeAndFencePreserveRecords(t *testing.T, version int) {
 	file := logicalFenceFixture(t, true)
 	downgradeCurrentFence(t, file, version)
@@ -335,6 +341,9 @@ func TestLogicalV21DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
 }
 func TestLogicalV22DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
 	testDomainUpgradeAndFenceRollBackTogether(t, 22)
+}
+func TestLogicalV23DomainUpgradeAndFenceRollBackTogether(t *testing.T) {
+	testDomainUpgradeAndFenceRollBackTogether(t, 23)
 }
 func testDomainUpgradeAndFenceRollBackTogether(t *testing.T, version int) {
 	for _, failure := range []string{"write", "cancel", "panic", "fingerprint", "future-domain"} {
@@ -653,4 +662,7 @@ func TestLogicalV21RequiresExactReleasedFingerprint(t *testing.T) {
 }
 func TestLogicalV22RequiresExactReleasedFingerprint(t *testing.T) {
 	testReleasedLogicalFingerprint(t, legacyV22LogicalSchemaVersion, legacyV22LogicalSchemaFingerprint)
+}
+func TestLogicalV23RequiresExactReleasedFingerprint(t *testing.T) {
+	testReleasedLogicalFingerprint(t, legacyV23LogicalSchemaVersion, legacyV23LogicalSchemaFingerprint)
 }

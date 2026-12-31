@@ -30,6 +30,7 @@ func (p AnthropicProvider) streamAnthropic(ctx context.Context, prepared *anthro
 	req.Header.Set("x-api-key", p.APIKey)
 	req.Header.Set("anthropic-version", "2023-06-01")
 	req.Header.Set("content-type", "application/json")
+	providertransport.Report(ctx, providertransport.HTTPSSE, false, int64(len(prepared.body)))
 	response, err := client.Do(req)
 	if err != nil {
 		return nil, err

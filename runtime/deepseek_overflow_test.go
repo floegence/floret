@@ -19,18 +19,22 @@ import (
 	"time"
 
 	"github.com/floegence/floret/v7/config"
+	"github.com/floegence/floret/v7/identity"
 	"github.com/floegence/floret/v7/provider"
+	"github.com/floegence/floret/v7/threadquery"
 	"github.com/floegence/floret/v7/tools"
 )
 
 func TestDeepSeekHTTPOverflowCompactsAndContinuesSameThread(t *testing.T) {
 	var requests atomic.Int32
+	var lastSize atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
 			return
 		}
+		lastSize.Store(r.ContentLength)
 		if requests.Add(1) == 2 {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			fmt.Fprint(w, `{"error":{"code":"request_too_large","message":"Request body is too large"}}`)
@@ -74,6 +78,19 @@ func TestDeepSeekHTTPOverflowCompactsAndContinuesSameThread(t *testing.T) {
 	}
 	if requests.Load() < 3 {
 		t.Fatal("provider did not continue after overflow")
+	}
+	snapshot, err := service.(ThreadContextReader).Context(t.Context(), created.ThreadID)
+	if err != nil || len(snapshot.Compactions) != 1 {
+		t.Fatalf("compactions: %d, %v", len(snapshot.Compactions), err)
+	}
+	scope := threadquery.Scope{Authority: "owner", ThreadIDs: []identity.ThreadID{created.ThreadID}}
+	page, err := service.(ThreadCompactionAttemptReader).CompactionAttempts(t.Context(), scope, CompactionAttemptQuery{ThreadID: created.ThreadID, OperationID: snapshot.Compactions[0].OperationID})
+	if err != nil || len(page.Attempts) < 2 {
+		t.Fatalf("attempts: %+v %v", page, err)
+	}
+	result := page.Attempts[0]
+	if result.Role != "generation" || result.Outcome != "success" || result.Usage.Available || len(result.Sends) != 1 || lastSize.Load() <= 0 || result.Sends[0] != (ProviderDispatch{Transport: provider.TransportHTTPSSE, Mode: "full", PayloadBytes: lastSize.Load()}) {
+		t.Fatalf("dispatch: %+v, received %d", result, lastSize.Load())
 	}
 	if len(view.Items) < 4 {
 		t.Fatal("compaction erased the visible conversation")

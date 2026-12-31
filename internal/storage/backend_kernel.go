@@ -19,10 +19,11 @@ const backendDomainNamespace = "floret.domain"
 // BackendKernel is the single domain kernel shared by every public Backend.
 type BackendKernel struct {
 	*sessiontree.BackendRepo
-	promptMu       sync.Mutex
-	promptBackend  spi.Backend
-	pending        map[string]promptBatch
-	promptDeletion uint64
+	promptMu         sync.Mutex
+	promptBackend    spi.Backend
+	pending          map[string]promptBatch
+	pendingResponses map[string][]int // offsets into pending, never copies of response records
+	promptDeletion   uint64
 }
 
 // NewDeferredBackendKernel creates the stable runtime facade before domain
@@ -248,6 +249,12 @@ func (kernel *BackendKernel) appendPrompt(ctx context.Context, scope string, cat
 	defer kernel.promptMu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if category == promptResponse {
+		if kernel.pendingResponses == nil {
+			kernel.pendingResponses = make(map[string][]int)
+		}
+		kernel.pendingResponses[scope] = append(kernel.pendingResponses[scope], len(kernel.pending[scope]))
 	}
 	kernel.pending[scope] = append(kernel.pending[scope], record)
 	return nil
