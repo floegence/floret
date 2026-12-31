@@ -1246,6 +1246,7 @@ type ModelContextSnapshot struct
 field ModelContextSnapshot.Sections []github.com/floegence/floret/v7/runtime.ModelContextSection tag="json:\"sections\""
 method ModelContextSnapshot.Validate func() error
 func NewAgent func(configuration github.com/floegence/floret/v7/config.AgentConfig, gateway github.com/floegence/floret/v7/provider.Gateway, options ...github.com/floegence/floret/v7/runtime.AgentOption) (*github.com/floegence/floret/v7/runtime.Agent, error)
+func NewObjectModelContextSectionV1 func(key string, title string, identityField string, value []byte) (github.com/floegence/floret/v7/runtime.ModelContextSection, error)
 func Open func(ctx context.Context, options github.com/floegence/floret/v7/runtime.Options) (*github.com/floegence/floret/v7/runtime.Host, error)
 type Options struct
 field Options.Storage github.com/floegence/floret/v7/storage.Source

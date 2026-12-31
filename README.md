@@ -1213,6 +1213,11 @@ more than 128 sections, 64,000 characters per section or 256 KiB of encoded data
 Facts cannot contain secrets or grant resource access. Existing `UserInput.Context`
 keeps its message-attached semantics; managed snapshots are a separate contract.
 
+Use `runtime.NewObjectModelContextSectionV1` for a complete JSON object with
+an immutable string identity. Its versioned text stores the entire object.
+Only provider history may use [field updates](okf/decisions/managed-model-context.md).
+Keep the current reader installed when reverting to ordinary sections.
+
 One canonical owner appends changed full snapshots and projects a full baseline,
 then changed sections and explicit removals as marked user-role context messages.
 They never become user bubbles, title inputs or retry anchors. System text keeps

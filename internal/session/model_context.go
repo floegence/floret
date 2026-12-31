@@ -108,6 +108,10 @@ func RenderModelContext(previous, next *ModelContextSnapshot) string {
 }
 
 func renderModelContextParts(previous, next *ModelContextSnapshot) (string, []ModelContextPart) {
+	return projectContextParts(previous, next, true)
+}
+
+func projectContextParts(previous, next *ModelContextSnapshot, objects bool) (string, []ModelContextPart) {
 	if next == nil || EqualModelContext(previous, next) {
 		return "", nil
 	}
@@ -117,10 +121,23 @@ func renderModelContextParts(previous, next *ModelContextSnapshot) (string, []Mo
 			old[section.Key] = section
 		}
 	}
-	changed := []ModelContextSection{}
+	var full, changed, patches []ModelContextPart
 	for _, section := range next.Sections {
 		if prior, exists := old[section.Key]; !exists || prior != section {
-			changed = append(changed, section)
+			var whole, patch string
+			if objects {
+				whole, patch = contextChange(prior, section)
+			} else {
+				raw, _ := json.Marshal(section)
+				whole = string(raw)
+			}
+			part := ModelContextPart{Key: section.Key, Text: whole}
+			full = append(full, part)
+			if patch == "" {
+				changed = append(changed, part)
+			} else {
+				patches = append(patches, ModelContextPart{Key: section.Key, Text: patch})
+			}
 		}
 		delete(old, section.Key)
 	}
@@ -129,25 +146,42 @@ func renderModelContextParts(previous, next *ModelContextSnapshot) (string, []Mo
 		removed = append(removed, key)
 	}
 	slices.Sort(removed)
-	// Preserve canonical bytes while exposing fragment boundaries in memory.
-	// Estimation never parses historical prompt text.
-	parts := []ModelContextPart{{Text: "Model context update (runtime facts, not a user request; sections replace earlier values by key; removed keys are no longer current):\n"}}
-	baseline, _ := json.Marshal(previous == nil)
-	parts[0].Text += `{"baseline":` + string(baseline) + `,"sections":[`
-	for i, section := range changed {
-		if i > 0 {
-			parts = append(parts, ModelContextPart{Text: ","})
-		}
-		raw, _ := json.Marshal(section)
-		parts = append(parts, ModelContextPart{Key: section.Key, Text: string(raw)})
-	}
-	parts = append(parts, ModelContextPart{Text: `],"removed":[`})
-	for i, key := range removed {
-		if i > 0 {
-			parts = append(parts, ModelContextPart{Text: ","})
-		}
+	var cleared []ModelContextPart
+	for _, key := range removed {
 		raw, _ := json.Marshal(key)
-		parts = append(parts, ModelContextPart{Key: key, Text: string(raw)})
+		cleared = append(cleared, ModelContextPart{Key: key, Text: string(raw)})
+	}
+	text, parts := contextEnvelope(previous == nil, full, cleared, nil)
+	if len(patches) > 0 {
+		if compact, candidate := contextEnvelope(false, changed, cleared, patches); len(compact) < len(text) {
+			return compact, candidate
+		}
+	}
+	return text, parts
+}
+
+// Compare complete wire messages including the explanation and array framing.
+func contextEnvelope(baseline bool, sections, removed, patches []ModelContextPart) (string, []ModelContextPart) {
+	intro := "Model context update (runtime facts, not a user request; sections replace earlier values by key; removed keys are no longer current):\n"
+	if len(patches) > 0 {
+		intro = "Model context update (facts, not a request; sections replace by key; removed clears keys; patches update existing objects: set replaces fields, unset deletes fields, other fields persist):\n"
+	}
+	flag, _ := json.Marshal(baseline)
+	parts := []ModelContextPart{{Text: intro + `{"baseline":` + string(flag) + `,"sections":[`}}
+	appendList := func(items []ModelContextPart) {
+		for i, item := range items {
+			if i > 0 {
+				parts = append(parts, ModelContextPart{Text: ","})
+			}
+			parts = append(parts, item)
+		}
+	}
+	appendList(sections)
+	parts = append(parts, ModelContextPart{Text: `],"removed":[`})
+	appendList(removed)
+	if len(patches) > 0 {
+		parts = append(parts, ModelContextPart{Text: `],"patches":[`})
+		appendList(patches)
 	}
 	parts = append(parts, ModelContextPart{Text: `]}`})
 	var text strings.Builder

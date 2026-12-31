@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.181.0
+
+- Add runtime.NewObjectModelContextSectionV1 for compact, identity-bound
+  updates of complete JSON objects. Projection v16 verifies previous request
+  prefixes. Keep the v16 reader installed when disabling object updates.
+
 ## v7.180.0
 
 - Add the optional ThreadSettledHostWorkReader for hosts with permission to

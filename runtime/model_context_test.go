@@ -31,14 +31,22 @@ func TestModelContextRefreshAfterToolAndRestart(t *testing.T) {
 
 func testModelContextRefreshAfterToolAndRestart(t *testing.T, member bool) {
 	done := florettest.Step{Events: []provider.Event{{Type: provider.EventDelta, Text: "done"}, {Type: provider.EventDone, Reason: "stop"}}}
-	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "scripted", StateCompatibilityKey: "test:scripted:v1"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported}, florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "read", Name: "read", Args: `{}`}}}, {Type: provider.EventDone, Reason: "tool_calls"}}}, done, done)
+	gateway := florettest.NewScriptedGateway(provider.Identity{Provider: "test", Model: "scripted", StateCompatibilityKey: "test:scripted:v1"}, provider.Capabilities{Reasoning: provider.ReasoningUnsupported}, florettest.Step{Events: []provider.Event{{Type: provider.EventToolCalls, ToolCalls: []provider.ToolCall{{ID: "read", Name: "read", Args: `{}`}}}, {Type: provider.EventDone, Reason: "tool_calls"}}}, done, done, done)
 	var revision atomic.Int32
 	snapshot := func() *ModelContextSnapshot {
 		text := "old repository"
 		if revision.Load() > 0 {
 			text = "new repository"
 		}
-		return &ModelContextSnapshot{Sections: []ModelContextSection{{Key: "repository", Title: "Repository", Text: text}, {Key: "skills", Title: "Skills", Text: "STABLE_SKILL_CATALOG"}}}
+		value, _ := json.Marshal(map[string]string{"id": "a", "catalog": strings.Repeat("only-on-baseline", 30), "state": text})
+		row, err := NewObjectModelContextSectionV1("item", "Object", "id", value)
+		if err != nil {
+			panic(err)
+		}
+		if revision.Load() == 2 {
+			row.Text = string(value)
+		}
+		return &ModelContextSnapshot{Sections: []ModelContextSection{row, {Key: "repository", Title: "Repository", Text: text}, {Key: "skills", Title: "Skills", Text: "STABLE_SKILL_CATALOG"}}}
 	}
 	tool := tools.Define[map[string]any](tools.Definition{Name: "read", InputSchema: tools.StrictObject(nil, nil), Permission: tools.PermissionSpec{Mode: tools.PermissionAllow}}, nil, nil, func(context.Context, tools.Invocation[map[string]any]) (tools.Result, error) {
 		revision.Add(1)
@@ -93,7 +101,7 @@ func testModelContextRefreshAfterToolAndRestart(t *testing.T, member bool) {
 			last = message.Text
 		}
 	}
-	if !strings.Contains(last, "new repository") || strings.Contains(last, "STABLE_SKILL_CATALOG") {
+	if !strings.Contains(last, `"patches":[{`) || strings.Contains(last, "only-on-baseline") || !strings.Contains(last, "new repository") || strings.Contains(last, "STABLE_SKILL_CATALOG") {
 		t.Fatalf("update=%s", last)
 	}
 	entries, err := host.store.repo.Entries(t.Context(), created.ThreadID.String())
@@ -158,6 +166,27 @@ func testModelContextRefreshAfterToolAndRestart(t *testing.T, member bool) {
 	}
 	if updates != 1 {
 		t.Fatalf("restart duplicated unchanged snapshot: %d", updates)
+	}
+	requests = gateway.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("request count after restart %d", len(requests))
+	}
+	revision.Store(2)
+	if _, err := service.Send(t.Context(), SendInput{ThreadID: created.ThreadID, RequestKey: "ordinary", Input: UserInput{Text: "read ordinary", ModelContextSnapshot: snapshot()}}); err != nil {
+		t.Fatal(err)
+	}
+	view = waitThreadView(t, service, created.ThreadID, func(v ThreadView) bool { return v.Activity == ThreadActivityIdle && v.LastOutcome != nil })
+	requests = gateway.Requests()
+	if view.Failure != nil || len(requests) != 4 {
+		t.Fatalf("rollback: %+v, requests %d", view.Failure, len(requests))
+	}
+	for _, msg := range requests[3].Messages {
+		if strings.Contains(msg.Text, "Model context update") {
+			last = msg.Text
+		}
+	}
+	if !strings.Contains(last, "only-on-baseline") || strings.Contains(last, "patches") {
+		t.Fatal(last)
 	}
 }
 

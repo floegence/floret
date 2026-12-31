@@ -881,6 +881,8 @@ complete keyed facts. Collect at logical provider preparation or manual compacti
 using the same resolved permission state. `ThreadContextSnapshot.ModelContext`
 reports admitted facts and latest request usage. Required failure wraps
 `runtime.ErrModelContextUnavailable`; safe Retry follows normal effect rules.
+For object updates use `runtime.NewObjectModelContextSectionV1` and return
+its immutable section on every complete refresh.
 See [ownership and compaction](../decisions/managed-model-context.md).
 
 ## Answer Fork Anchors

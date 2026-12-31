@@ -124,3 +124,41 @@ func TestResumeProjectionUpgradeKeepsOnlyMatchingPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func TestObjectProjectionUpgradeProvesPriorPrefix(t *testing.T) {
+	for _, variant := range []string{"plain", "declared", "altered"} {
+		source := []session.Message{{Role: session.User, Content: "start"}}
+		if variant != "plain" {
+			section, err := session.NewObjectContextV1("row", "Row", "id", []byte(`{"id":"a"}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			source[0].ModelContextSnapshot = &session.ModelContextSnapshot{Sections: []session.ModelContextSection{section}}
+		}
+		store := NewMemoryStore()
+		old := lineagePlan("test", "model", "ns", "old")
+		old.ContextProjectionRevision = contextProjectionV15
+		if err := ValidateCanonicalLineage(t.Context(), store, "scope", &old, "", nil, nil, nil, session.ProjectPreObjectHistory(source), nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := RecordRequest(t.Context(), store, PromptScopeRef{PromptScopeID: "scope", RunID: "previous"}, 1, "test", "model", CachePolicy{}, old); err != nil {
+			t.Fatal(err)
+		}
+		if variant == "altered" {
+			source[0].Content = "different"
+		}
+		history, _, err := session.ProjectProviderHistory(source, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		next := lineagePlan("test", "model", "ns", "new")
+		err = ValidateCanonicalLineage(t.Context(), store, "scope", &next, "", nil, nil, nil, history, source)
+		if variant == "altered" {
+			if !errors.Is(err, ErrContextPrefixDrift) {
+				t.Fatal(err)
+			}
+		} else if err != nil || next.CanonicalLineageReset != (variant == "declared") {
+			t.Fatalf("%s: reset %t error %v", variant, next.CanonicalLineageReset, err)
+		}
+	}
+}

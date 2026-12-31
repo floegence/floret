@@ -14,20 +14,26 @@ func HasRetryEligibleDurableInput(message Message) bool {
 // ProjectProviderHistory derives the complete provider history from canonical facts.
 // The returned insertion index is relative to the projected non-system history.
 func ProjectProviderHistory(history []Message, supplementalAnchorEntryID string) ([]Message, int, error) {
-	return projectProviderHistory(history, supplementalAnchorEntryID, true)
+	return projectProviderHistory(history, supplementalAnchorEntryID, true, true)
 }
 
 // ProjectPreRangeHistory reproduces the pre-v7.125 v12 content for prefix
 // verification only. Never send this projection or persist it as new history.
 func ProjectPreRangeHistory(history []Message) []Message {
-	projected, _, _ := projectProviderHistory(history, "", false) // no supplemental anchor to resolve
+	projected, _, _ := projectProviderHistory(history, "", false, false) // no supplemental anchor to resolve
 	return projected
 }
 
-func projectProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange bool) ([]Message, int, error) {
+// ProjectPreObjectHistory is solely for proving a released v15 prefix.
+func ProjectPreObjectHistory(history []Message) []Message {
+	projected, _, _ := projectProviderHistory(history, "", true, false)
+	return projected
+}
+
+func projectProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange, objects bool) ([]Message, int, error) {
 	// Reserve room for the system prefix when a private projection is reused.
 	out := make([]Message, 0, len(history)+1)
-	index, err := visitProviderHistory(history, supplementalAnchorEntryID, includeReadRange, func(m Message) { out = append(out, m) })
+	index, err := visitProviderHistory(history, supplementalAnchorEntryID, includeReadRange, objects, func(m Message) { out = append(out, m) })
 	if err != nil {
 		return nil, -1, err
 	}
@@ -37,10 +43,10 @@ func projectProviderHistory(history []Message, supplementalAnchorEntryID string,
 // VisitProviderHistory emits exactly the same projection as ProjectProviderHistory
 // without retaining an extra transcript for counts and estimates.
 func VisitProviderHistory(history []Message, visit func(Message)) {
-	_, _ = visitProviderHistory(history, "", true, visit)
+	_, _ = visitProviderHistory(history, "", true, true, visit)
 }
 
-func visitProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange bool, visit func(Message)) (int, error) {
+func visitProviderHistory(history []Message, supplementalAnchorEntryID string, includeReadRange, objects bool, visit func(Message)) (int, error) {
 	anchor := strings.TrimSpace(supplementalAnchorEntryID)
 	insertAt := -1
 	anchorMatches := 0
@@ -62,7 +68,7 @@ func visitProviderHistory(history []Message, supplementalAnchorEntryID string, i
 		if message.Kind == MessageKindCompactionSummary && message.ModelContextSnapshot != nil {
 			current = nil
 		}
-		update, parts := renderModelContextParts(current, message.ModelContextSnapshot)
+		update, parts := projectContextParts(current, message.ModelContextSnapshot, objects)
 		if message.ModelContextSnapshot != nil {
 			current = CloneModelContext(message.ModelContextSnapshot)
 		}
