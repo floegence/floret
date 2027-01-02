@@ -1,5 +1,7 @@
 # Floret OKF Update Log
 
+- 2027-01-02: Document [remote dispatch ownership](api/runtime.md#compaction-attempt-history).
+
 - 2026-12-31: Define [compaction attempt history](api/runtime.md#compaction-attempt-history) and its [logical fence](api/storage.md).
 
 - 2026-12-31: Describe [summary headroom](api/runtime.md#visual-compaction-and-media-locators) with verified execution inputs.

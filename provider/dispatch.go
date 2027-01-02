@@ -13,3 +13,11 @@ import (
 func ReportDispatch(ctx context.Context, transport TransportKind, incremental bool, payloadBytes int64) {
 	providertransport.Report(ctx, transport, incremental, payloadBytes)
 }
+
+// WithDispatchRelay forwards ReportDispatch metadata synchronously on a remote
+// executor that cannot share the caller's Stream context. It leaves an existing
+// capture or relay intact. Use one context per attempt; the callback must be
+// safe for concurrent sends and must not report back into the same context.
+func WithDispatchRelay(ctx context.Context, relay func(TransportKind, bool, int64)) context.Context {
+	return providertransport.WithRelay(ctx, relay)
+}

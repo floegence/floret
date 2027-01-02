@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v7.183.0
+
+- Add `provider.WithDispatchRelay` for remote executors without a local
+  attempt capture. Preserve validated native DeepSeek totals, including zero,
+  separately from derived totals.
+
 ## v7.182.0
 
 - Add `runtime.ThreadCompactionAttemptReader` and `provider.ReportDispatch` for

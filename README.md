@@ -96,6 +96,8 @@ To inspect a past compaction, pass its operation ID and a fresh authorized
 thread scope to `runtime.ThreadCompactionAttemptReader`. The optional reader
 returns settled summary and generation attempts, not preparation estimates.
 Gateways can call `provider.ReportDispatch` at each final transport handoff.
+Remote executors can use `provider.WithDispatchRelay` to forward only these metadata to the caller.
+
 See [attempt history](okf/api/runtime.md#compaction-attempt-history) for bounds,
 usage coverage and the distinction between a send and delivery.
 

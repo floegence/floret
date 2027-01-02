@@ -1131,7 +1131,11 @@ func (g *deepSeekGateway) readStream(ctx context.Context, response *http.Respons
 					return true
 				}
 				usage := Usage{CacheReadTokensReported: u.InputDetails.Cached != nil, InputTokensReported: u.Input != nil, OutputTokensReported: u.Output != nil, InputTokenScope: "request_input", InputTokens: input - cached, CacheReadTokens: cached, OutputTokens: output - reason, ReasoningTokens: reason, TotalTokens: input + output, WindowInputTokens: input, Source: "native", Available: true}
-				if measurement != nil && r.Status == "completed" && len(searches) == 0 && input > 0 && u.Output != nil && u.Total != nil && *u.Total >= input && *u.Total-input == output {
+				// Only claim a native total if it agrees with the available components.
+				if u.Total != nil && *u.Total >= input && *u.Total-input >= output && (u.Input == nil || u.Output == nil || *u.Total-input == output) {
+					usage.TotalTokens, usage.TotalTokensReported = *u.Total, true
+				}
+				if measurement != nil && r.Status == "completed" && len(searches) == 0 && input > 0 && u.Output != nil && usage.TotalTokensReported {
 					measurement.ResponseID = r.ID
 					usage.Measurement = measurement
 				}

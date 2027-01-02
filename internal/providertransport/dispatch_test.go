@@ -20,3 +20,23 @@ func TestDispatchBoundAndIsolation(t *testing.T) {
 		t.Fatalf("%+v omitted=%d", sends, omitted)
 	}
 }
+
+func TestDispatchRelayHasOneOwner(t *testing.T) {
+	var sizes []int64
+	relay := func(k Kind, delta bool, n int64) {
+		if k != WebSocket || !delta {
+			t.Fatalf("unexpected relay %q %v", k, delta)
+		}
+		sizes = append(sizes, n)
+	}
+	remote := WithRelay(t.Context(), relay)
+	Report(remote, Kind("invalid"), true, 1)
+	Report(remote, WebSocket, true, -1)
+	Report(WithRelay(remote, func(Kind, bool, int64) { t.Fatal("replaced relay") }), WebSocket, true, 17)
+	local, c := WithCapture(remote)
+	Report(WithRelay(local, relay), HTTP, false, 20)
+	sends, omitted := c.Snapshot()
+	if len(sizes) != 1 || sizes[0] != 17 || len(sends) != 1 || sends[0].PayloadBytes != 20 || omitted != 0 {
+		t.Fatalf("relay=%v local=%v omitted=%d", sizes, sends, omitted)
+	}
+}

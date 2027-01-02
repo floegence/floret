@@ -723,6 +723,7 @@ field Usage.WindowInputTokens int64 tag="json:\"window_input_tokens,omitempty\""
 method *Usage.ReportCacheReadTokens func(tokens int64)
 method Usage.Normalized func() github.com/floegence/floret/v7/provider.Usage
 method Usage.HasInputUsage func() bool
+func WithDispatchRelay func(ctx context.Context, relay func(github.com/floegence/floret/v7/provider.TransportKind, bool, int64)) context.Context
 func WithFailureDetails func(cause error, details github.com/floegence/floret/v7/provider.FailureDetails) error
 func WithRetryAdvice func(cause error, advice github.com/floegence/floret/v7/provider.RetryAdvice) error
 

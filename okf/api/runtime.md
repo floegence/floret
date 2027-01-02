@@ -697,6 +697,9 @@ payload, not headers, wire framing or an estimate. The ordered list retains
 16 reports per attempt plus an omitted count. Incremental means only a delta
 was sent. A handoff does not establish delivery. Empty means unobserved;
 transport-internal retries and uninstrumented gateways cannot be inferred.
+Remote executors can install `provider.WithDispatchRelay` per attempt to
+forward only transport, mode and length to the original streaming context.
+An existing local capture takes precedence; never relay into the same context.
 Usage is the existing provider accounting, not a tokenization of these bytes.
 Check source, availability, input scope and reporting flags. An absent native
 total is not synthesized here. Zero without reporting evidence (including a
